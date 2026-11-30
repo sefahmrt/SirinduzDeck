@@ -30,6 +30,7 @@ function placeholderIcon(media, big) {
   return big ? 'musical-notes' : 'musical-note';
 }
 import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './theme';
+import { PixelBackground, PixelTexture } from './PixelBackground';
 import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './settings';
 import { pushHistory } from './metrics';
 import Home from './Home';
@@ -368,11 +369,15 @@ function Tile({ item, onAction, width }) {
     <Animated.View
       style={[
         s.tile,
-        { width, transform: [{ scale }] },
+        { width },
+        shape.pixel
+          ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0], extrapolate: 'clamp' }) }] }
+          : { transform: [{ scale }] },
         item.accent && s.tileAccent,
         item.danger && s.tileDanger,
       ]}
     >
+      {shape.pixel ? <PixelTexture kind={item.danger ? 'redstone' : item.accent ? 'grass' : 'stone'} seed={item.id} w={width} h={100} /> : null}
       <Pressable style={s.tileFill} {...handlers}>
         <View
           style={[
@@ -411,20 +416,268 @@ function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
   );
 }
 
-function Grid({ items, onAction, tileW, footer, emptyText }) {
-  const { s } = useTheme();
+/* Hazır menüde kaydedilmiş tuş sırası varsa uygular */
+const resolveItems = (p, ids) =>
+  Array.isArray(ids) ? ids.map((id) => p.items.find((i) => i.id === id) || ALL_ITEMS[id]).filter(Boolean) : p.items;
+
+/* Sekme simgeleri (Ionicons) — kategorilere ayrılmış */
+const ICON_SETS = [
+  { title: 'Genel', icons: ['star-outline', 'heart-outline', 'home-outline', 'flag-outline', 'bookmark-outline', 'bulb-outline', 'rocket-outline', 'flame-outline', 'flash-outline', 'diamond-outline', 'trophy-outline', 'gift-outline', 'key-outline', 'lock-closed-outline', 'notifications-outline', 'pin-outline', 'location-outline', 'time-outline', 'calendar-outline', 'search-outline', 'settings-outline', 'options-outline', 'sparkles-outline', 'color-palette-outline', 'ribbon-outline', 'planet-outline', 'infinite-outline', 'eye-outline'] },
+  { title: 'Medya', icons: ['musical-notes-outline', 'musical-note-outline', 'headset-outline', 'mic-outline', 'videocam-outline', 'film-outline', 'camera-outline', 'image-outline', 'images-outline', 'play-circle-outline', 'radio-outline', 'tv-outline', 'volume-high-outline', 'disc-outline', 'albums-outline', 'aperture-outline', 'easel-outline', 'logo-youtube', 'logo-twitch', 'logo-vimeo'] },
+  { title: 'Oyun', icons: ['game-controller-outline', 'dice-outline', 'extension-puzzle-outline', 'shield-outline', 'skull-outline', 'trophy-outline', 'rocket-outline', 'flash-outline', 'logo-steam', 'logo-playstation', 'logo-xbox', 'logo-discord', 'logo-twitch', 'sparkles-outline', 'flame-outline', 'diamond-outline'] },
+  { title: 'İş & Ofis', icons: ['briefcase-outline', 'document-text-outline', 'folder-outline', 'folder-open-outline', 'clipboard-outline', 'calculator-outline', 'mail-outline', 'print-outline', 'attach-outline', 'create-outline', 'newspaper-outline', 'book-outline', 'library-outline', 'school-outline', 'pencil-outline', 'copy-outline', 'save-outline', 'archive-outline', 'layers-outline', 'stats-chart-outline', 'bar-chart-outline', 'pie-chart-outline', 'trending-up-outline', 'analytics-outline'] },
+  { title: 'Teknoloji', icons: ['desktop-outline', 'laptop-outline', 'phone-portrait-outline', 'tablet-portrait-outline', 'hardware-chip-outline', 'terminal-outline', 'code-slash-outline', 'bug-outline', 'wifi-outline', 'bluetooth-outline', 'battery-full-outline', 'power-outline', 'globe-outline', 'link-outline', 'qr-code-outline', 'finger-print-outline', 'shield-checkmark-outline', 'speedometer-outline', 'cube-outline', 'server-outline', 'cloud-outline', 'cloud-upload-outline', 'cloud-download-outline', 'git-branch-outline', 'git-merge-outline', 'git-pull-request-outline', 'git-commit-outline', 'sync-outline', 'construct-outline', 'build-outline', 'hammer-outline', 'flask-outline', 'magnet-outline'] },
+  { title: 'Uygulama', icons: ['logo-chrome', 'logo-firefox', 'logo-edge', 'logo-windows', 'logo-apple', 'logo-android', 'logo-google', 'logo-github', 'logo-whatsapp', 'logo-instagram', 'logo-facebook', 'logo-twitter', 'logo-linkedin', 'logo-reddit', 'logo-slack', 'logo-skype', 'logo-tiktok', 'logo-pinterest', 'logo-snapchat', 'logo-amazon', 'logo-dropbox', 'logo-paypal', 'logo-bitcoin', 'logo-wordpress', 'logo-python', 'logo-javascript', 'logo-react', 'logo-nodejs', 'logo-html5', 'logo-css3', 'logo-docker', 'logo-vue', 'logo-angular', 'logo-npm'] },
+  { title: 'İletişim', icons: ['chatbubble-outline', 'chatbubbles-outline', 'call-outline', 'send-outline', 'megaphone-outline', 'people-outline', 'person-outline', 'person-circle-outline', 'share-social-outline', 'at-outline', 'happy-outline', 'thumbs-up-outline', 'thumbs-down-outline', 'hand-left-outline', 'hand-right-outline'] },
+  { title: 'Ulaşım & Doğa', icons: ['airplane-outline', 'car-outline', 'bicycle-outline', 'bus-outline', 'boat-outline', 'train-outline', 'walk-outline', 'navigate-outline', 'compass-outline', 'map-outline', 'earth-outline', 'sunny-outline', 'moon-outline', 'rainy-outline', 'snow-outline', 'thunderstorm-outline', 'umbrella-outline', 'water-outline', 'leaf-outline', 'flower-outline', 'paw-outline', 'fish-outline', 'rose-outline', 'flame-outline'] },
+  { title: 'Yemek', icons: ['restaurant-outline', 'cafe-outline', 'pizza-outline', 'fast-food-outline', 'beer-outline', 'wine-outline', 'ice-cream-outline', 'nutrition-outline', 'fish-outline', 'leaf-outline', 'flame-outline', 'water-outline'] },
+  { title: 'Spor & Sağlık', icons: ['fitness-outline', 'barbell-outline', 'football-outline', 'basketball-outline', 'tennisball-outline', 'baseball-outline', 'american-football-outline', 'golf-outline', 'bicycle-outline', 'walk-outline', 'stopwatch-outline', 'timer-outline', 'medal-outline', 'medkit-outline', 'medical-outline', 'pulse-outline', 'bandage-outline', 'body-outline', 'heart-outline', 'happy-outline'] },
+  { title: 'Alışveriş', icons: ['cart-outline', 'bag-outline', 'basket-outline', 'card-outline', 'cash-outline', 'wallet-outline', 'pricetag-outline', 'receipt-outline', 'storefront-outline', 'shirt-outline', 'glasses-outline', 'watch-outline', 'gift-outline', 'diamond-outline'] },
+  { title: 'Semboller', icons: ['add-circle-outline', 'checkmark-circle-outline', 'close-circle-outline', 'alert-circle-outline', 'help-circle-outline', 'information-circle-outline', 'remove-circle-outline', 'ellipse-outline', 'square-outline', 'triangle-outline', 'shapes-outline', 'apps-outline', 'grid-outline', 'list-outline', 'menu-outline', 'hourglass-outline', 'refresh-outline', 'swap-horizontal-outline', 'arrow-up-circle-outline', 'arrow-down-circle-outline'] },
+];
+
+/*
+ * Basılı tutup sürükleyerek sıralama (dikey liste ve çok satırlı ızgara için).
+ * Sürükleme sırasında sıra yerelde tutulur, bırakınca onReorder(yeniSıra) bir kez çağrılır.
+ * renderItem(key, beginDrag, dragging) — beginDrag, öğenin onLongPress'ine bağlanır.
+ */
+function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemStyle }) {
+  const rects = useRef({});
+  const dragRef = useRef(null);
+  const orderRef = useRef(keys);
+  const cb = useRef({});
+  cb.current = { keys, onReorder, onDragChange };
+  const [local, setLocal] = useState(null);
+  const [dragKey, setDragKey] = useState(null);
+  const tr = useRef(new Animated.ValueXY()).current;
+
+  const end = useCallback(() => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragKey(null);
+    setLocal(null);
+    tr.setValue({ x: 0, y: 0 });
+    const { keys: k, onReorder: fn, onDragChange: dc } = cb.current;
+    dc && dc(false);
+    const next = orderRef.current;
+    if (next.length === k.length && next.some((x, i) => x !== k[i])) fn(next);
+  }, [tr]);
+  const endRef = useRef(end);
+  endRef.current = end;
+
+  const begin = useCallback(
+    (key) => {
+      const r = rects.current[key];
+      if (!r || dragRef.current) return;
+      orderRef.current = cb.current.keys;
+      dragRef.current = { key, cx: r.x + r.width / 2, cy: r.y + r.height / 2, lock: 0 };
+      tr.setValue({ x: 0, y: 0 });
+      setLocal(cb.current.keys);
+      setDragKey(key);
+      cb.current.onDragChange && cb.current.onDragChange(true);
+      Vibration.vibrate(10);
+    },
+    [tr]
+  );
+
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponderCapture: () => !!dragRef.current,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, g) => {
+        const d = dragRef.current;
+        if (!d) return;
+        const px = d.cx + g.dx;
+        const py = d.cy + g.dy;
+        const cur = rects.current[d.key];
+        if (cur) tr.setValue({ x: px - (cur.x + cur.width / 2), y: py - (cur.y + cur.height / 2) });
+        if (Date.now() < d.lock) return; // yerleşim güncellenene kadar bekle
+        const list = orderRef.current;
+        const hit = list.find((k) => {
+          const r = rects.current[k];
+          return k !== d.key && r && px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height;
+        });
+        if (hit) {
+          const next = list.filter((k) => k !== d.key);
+          const to = next.indexOf(hit) + (list.indexOf(hit) > list.indexOf(d.key) ? 1 : 0);
+          next.splice(to, 0, d.key);
+          orderRef.current = next;
+          d.lock = Date.now() + 150;
+          setLocal(next);
+        }
+      },
+      onPanResponderRelease: () => endRef.current(),
+      onPanResponderTerminate: () => endRef.current(),
+    })
+  ).current;
+
+  const list = local || keys;
   return (
-    <ScrollView
-      contentContainerStyle={s.grid}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-    >
-      {items.map((it) => (
-        <Tile key={it.id} item={it} onAction={onAction} width={tileW} />
-      ))}
-      {footer ? <Tile item={footer} onAction={() => { }} width={tileW} /> : null}
-      {items.length === 0 && emptyText ? <Text style={s.emptyText}>{emptyText}</Text> : null}
-    </ScrollView>
+    <View style={style} onTouchEnd={end} onTouchCancel={end} {...pan.panHandlers}>
+      {list.map((k) => {
+        const dragging = k === dragKey;
+        return (
+          <Animated.View
+            key={k}
+            onLayout={(e) => {
+              rects.current[k] = e.nativeEvent.layout;
+            }}
+            style={[
+              itemStyle,
+              dragging && {
+                zIndex: 20,
+                elevation: 10,
+                opacity: 0.92,
+                transform: [...tr.getTranslateTransform(), { scale: 1.05 }],
+              },
+            ]}
+          >
+            {renderItem(k, () => begin(k), dragging)}
+          </Animated.View>
+        );
+      })}
+    </View>
+  );
+}
+
+/* Düzenleme modunda tuş: basılı tut = sürükle, köşedeki ✕ = kaldır */
+function EditTile({ item, width, begin, onRemove }) {
+  const { RED } = useTheme();
+  const noop = useRef(() => { }).current;
+  const dummy = useMemo(() => ({ ...item, run: noop, repeat: false, confirm: false }), [item, noop]);
+  return (
+    <View>
+      <View pointerEvents="none">
+        <Tile item={dummy} onAction={noop} width={width} />
+      </View>
+      <Pressable style={StyleSheet.absoluteFill} onLongPress={begin} delayLongPress={160} />
+      <Pressable
+        onPress={onRemove}
+        hitSlop={8}
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          width: 26,
+          height: 26,
+          borderRadius: 13,
+          backgroundColor: RED,
+          justifyContent: 'center',
+          alignItems: 'center',
+          zIndex: 5,
+        }}
+      >
+        <Ionicons name="close" size={16} color="#fff" />
+      </Pressable>
+    </View>
+  );
+}
+
+function Grid({ items, onAction, tileW, footer, emptyText, onReorder, onRemove, onReset, resettable }) {
+  const { s, C, ACCENT } = useTheme();
+  const [edit, setEdit] = useState(false);
+  const [lock, setLock] = useState(false);
+  const editable = !!(onReorder && onRemove);
+  const list = items.filter((it, i, a) => a.findIndex((x) => x.id === it.id) === i);
+  const chip = {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    marginLeft: 6,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  };
+  return (
+    <View style={{ flex: 1 }}>
+      {editable && (
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 12, paddingTop: 2, paddingBottom: 2 }}>
+          {edit && <Text style={{ color: C.sub, fontSize: 12, flex: 1 }}>Basılı tutup sürükle · ✕ ile kaldır</Text>}
+          {edit && resettable && onReset ? (
+            <Pressable onPress={onReset} style={chip}>
+              <Ionicons name="refresh-outline" size={15} color={C.sub} />
+              <Text style={{ color: C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>Varsayılan</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={() => setEdit((e) => !e)} style={[chip, edit && { backgroundColor: ACCENT }]}>
+            <Ionicons name={edit ? 'checkmark' : 'create-outline'} size={15} color={edit ? C.onAccent : C.sub} />
+            <Text style={{ color: edit ? C.onAccent : C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>
+              {edit ? 'Bitti' : 'Düzenle'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+      <ScrollView
+        contentContainerStyle={edit ? undefined : s.grid}
+        scrollEnabled={!lock}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {edit ? (
+          <>
+            <Reorderable
+              style={s.grid}
+              keys={list.map((it) => it.id)}
+              onReorder={onReorder}
+              onDragChange={setLock}
+              renderItem={(id, begin) => {
+                const it = list.find((x) => x.id === id);
+                return it ? <EditTile item={it} width={tileW} begin={begin} onRemove={() => onRemove(id)} /> : null;
+              }}
+            />
+            {list.length === 0 ? <Text style={s.emptyText}>Hiç tuş kalmadı. “Varsayılan” ile geri getirebilirsin.</Text> : null}
+          </>
+        ) : (
+          <>
+            {list.map((it) => (
+              <Tile key={it.id} item={it} onAction={onAction} width={tileW} />
+            ))}
+            {footer ? <Tile item={footer} onAction={() => { }} width={tileW} /> : null}
+            {list.length === 0 && emptyText ? <Text style={s.emptyText}>{emptyText}</Text> : null}
+          </>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+/* Sekme düzenleyicideki simge seçici */
+function IconPicker({ icon, onPick }) {
+  const { C, ACCENT, ed } = useTheme();
+  const [ci, setCi] = useState(0);
+  const set = ICON_SETS[ci];
+  return (
+    <>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
+        {ICON_SETS.map((c, i) => (
+          <Pressable key={c.title} onPress={() => setCi(i)} style={[ed.cat, ci === i && ed.catActive]}>
+            <Text style={[ed.catText, { marginLeft: 0 }, ci === i && { color: C.onAccent }]}>{c.title}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      <ScrollView contentContainerStyle={ed.grid}>
+        {set.icons.map((n) => (
+          <Pressable
+            key={n}
+            onPress={() => onPick(n)}
+            style={{
+              width: 62,
+              height: 62,
+              margin: 4,
+              borderRadius: 16,
+              backgroundColor: C.key,
+              borderWidth: 1.5,
+              borderColor: icon === n ? ACCENT : 'transparent',
+              justifyContent: 'center',
+              alignItems: 'center',
+            }}
+          >
+            <Ionicons name={n} size={26} color={icon === n ? ACCENT : '#fff'} />
+          </Pressable>
+        ))}
+      </ScrollView>
+    </>
   );
 }
 
@@ -547,6 +800,8 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
   const [title, setTitle] = useState(initial.title);
   const [ids, setIds] = useState(initial.items.filter((id) => ALL_ITEMS[id]));
   const [cat, setCat] = useState(initial.items.length ? 'sel' : CATS[0].key);
+  const [icon, setIcon] = useState(initial.icon || 'star-outline');
+  const [picking, setPicking] = useState(false);
   const isNew = !initial.id;
 
   const toggle = (id) => setIds((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]));
@@ -582,7 +837,10 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
       <View style={ed.screen}>
         <View style={ed.head}>
           <View style={ed.inputWrap}>
-            <Ionicons name="star-outline" size={16} color={C.sub} />
+            <Pressable onPress={() => setPicking((p) => !p)} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Ionicons name={icon} size={22} color={ACCENT} />
+              <Ionicons name={picking ? 'chevron-up' : 'chevron-down'} size={12} color={C.sub} style={{ marginLeft: 3 }} />
+            </Pressable>
             <TextInput
               style={ed.input}
               value={title}
@@ -600,11 +858,21 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
           <Pressable style={ed.hBtn} onPress={onClose}>
             <Text style={ed.hText}>İptal</Text>
           </Pressable>
-          <Pressable style={[ed.hBtn, ed.hBtnPrimary]} onPress={() => onSave(title.trim() || 'Yeni Sekme', ids)}>
+          <Pressable style={[ed.hBtn, ed.hBtnPrimary]} onPress={() => onSave(title.trim() || 'Yeni Sekme', ids, icon)}>
             <Text style={[ed.hText, { color: C.onAccent }]}>Kaydet</Text>
           </Pressable>
         </View>
 
+        {picking ? (
+          <IconPicker
+            icon={icon}
+            onPick={(n) => {
+              setIcon(n);
+              setPicking(false);
+            }}
+          />
+        ) : (
+          <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
           <Pressable onPress={() => setCat('sel')} style={[ed.cat, cat === 'sel' && ed.catActive]}>
             <Ionicons name="checkmark-circle-outline" size={15} color={cat === 'sel' ? C.onAccent : C.sub} />
@@ -648,6 +916,8 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
             );
           })}
         </ScrollView>
+          </>
+        )}
       </View>
     </Modal>
   );
@@ -833,7 +1103,7 @@ const LyricsBox = React.memo(function LyricsBox({ lyrics, pos }) {
 });
 
 function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
-  const { C, ACCENT, RED, s, shape } = useTheme();
+  const { C, ACCENT, RED, s, shape, railActive } = useTheme();
   const [pageKey, setPageKey] = useState('home');
   const navigated = useRef(false);
   const lastTouch = useRef(Date.now());
@@ -870,6 +1140,9 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const [customTabs, setCustomTabs] = useState([]);
   const [tabsLoaded, setTabsLoaded] = useState(false);
   const [editor, setEditor] = useState(null);
+  const [railDrag, setRailDrag] = useState(false);
+  const [undo, setUndo] = useState(null); // { pageKey, id, index, label }
+  const undoTimer = useRef(null);
 
   useEffect(() => {
     let alive = true;
@@ -915,14 +1188,14 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     if (!tabsLoaded) return showToast('Sunucuya bağlanınca sekme oluşturabilirsin');
     setEditor({ id: null, title: '', items: [] });
   };
-  const openEditTab = (tab) => setEditor({ id: tab.id, title: tab.title, items: tab.items });
+  const openEditTab = (tab) => setEditor({ id: tab.id, title: tab.title, items: tab.items, icon: tab.icon });
 
-  const onSaveTab = (title, items) => {
+  const onSaveTab = (title, items, icon) => {
     if (editor.id) {
-      saveTabs(customTabs.map((t) => (t.id === editor.id ? { ...t, title, items } : t)));
+      saveTabs(customTabs.map((t) => (t.id === editor.id ? { ...t, title, items, icon } : t)));
     } else {
       const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      saveTabs([...customTabs, { id, title, items }]);
+      saveTabs([...customTabs, { id, title, items, icon }]);
       goPage(id);
     }
     setEditor(null);
@@ -1138,24 +1411,87 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     { id: 'tm_45', label: '45 dk', mode: 'down', min: 45, icon: 'timer-outline' },
   ];
 
-  const allPages = useMemo(
+  const baseRest = useMemo(
     () => [
-      { key: 'home', title: 'Ana Sayfa', icon: 'home' },
-      { key: 'prefs', title: 'Ayarlar', icon: 'settings' },
-      ...PAGES,
+      ...PAGES.map((p) => (p.items ? { ...p, items: resolveItems(p, settings.pageItems && settings.pageItems[p.key]) } : p)),
       ...customTabs.map((t) => ({
         key: t.id,
         title: t.title || 'Sekme',
-        icon: 'star-outline',
+        icon: t.icon || 'star-outline',
         custom: true,
         tab: t,
         items: t.items.map((id) => ALL_ITEMS[id]).filter(Boolean),
       })),
+      { key: 'prefs', title: 'Ayarlar', icon: 'settings-outline' },
     ],
-    [customTabs]
+    [customTabs, settings.pageItems]
   );
+  const allPages = useMemo(() => [{ key: 'home', title: 'Ana Sayfa', icon: 'home' }, ...baseRest], [baseRest]);
   const page = allPages.find((p) => p.key === pageKey) || allPages[0];
-  const railPages = allPages.filter((p) => p.key !== 'home' && p.key !== 'prefs');
+  // Sağ menü sırası: kayıtlı sıra + (yeni eklenen) kalan sayfalar. Ayarlar da artık bu listenin içinde.
+  const railPages = useMemo(() => {
+    const left = {};
+    baseRest.forEach((p) => (left[p.key] = p));
+    const out = [];
+    (settings.railOrder || []).forEach((k) => {
+      if (left[k]) {
+        out.push(left[k]);
+        delete left[k];
+      }
+    });
+    baseRest.forEach((p) => {
+      if (left[p.key]) out.push(p);
+    });
+    // profil / kullanıcı tarafından gizlenen hazır menüler (özel sekmeler ve Ayarlar asla gizlenmez)
+    const hid = settings.railHidden || [];
+    return out.filter((p) => p.custom || p.key === 'prefs' || !hid.includes(p.key));
+  }, [baseRest, settings.railOrder, settings.railHidden]);
+
+  // açık olan sayfa gizlendiyse Ana Sayfa'ya dön
+  useEffect(() => {
+    if (pageKey !== 'home' && !railPages.some((p) => p.key === pageKey)) setPageKey('home');
+  }, [railPages, pageKey]);
+
+  const setUi = (sub) => updateSettings((p) => ({ ...p, ui: { ...p.ui, ...sub } }));
+  const onRailReorder = (keys) => updateSettings((p) => ({ ...p, railOrder: keys }));
+
+  /* Menü içindeki tuşları kaydet: özel sekme -> /tabs, hazır menü -> ayarlar */
+  const applyPageItems = (pg, ids) => {
+    if (pg.custom) saveTabs(customTabs.map((t) => (t.id === pg.key ? { ...t, items: ids } : t)));
+    else updateSettings((p) => ({ ...p, pageItems: { ...p.pageItems, [pg.key]: ids } }));
+  };
+  const removeItem = (pg, id) => {
+    const ids = pg.items.map((i) => i.id);
+    const index = ids.indexOf(id);
+    if (index < 0) return;
+    applyPageItems(pg, ids.filter((x) => x !== id));
+    setUndo({ pageKey: pg.key, id, index, label: pg.items[index].label });
+    clearTimeout(undoTimer.current);
+    undoTimer.current = setTimeout(() => setUndo(null), 5000);
+  };
+  const undoRemove = () => {
+    if (!undo) return;
+    const pg = allPages.find((p) => p.key === undo.pageKey);
+    clearTimeout(undoTimer.current);
+    setUndo(null);
+    if (!pg) return;
+    const ids = pg.items.map((i) => i.id);
+    if (!ids.includes(undo.id)) ids.splice(Math.min(undo.index, ids.length), 0, undo.id);
+    applyPageItems(pg, ids);
+  };
+  const gridEdit = (pg) => ({
+    onReorder: (ids) => applyPageItems(pg, ids),
+    onRemove: (id) => removeItem(pg, id),
+    onReset: pg.custom
+      ? undefined
+      : () =>
+        updateSettings((p) => {
+          const pi = { ...p.pageItems };
+          delete pi[pg.key];
+          return { ...p, pageItems: pi };
+        }),
+    resettable: !pg.custom && !!(settings.pageItems && Array.isArray(settings.pageItems[pg.key])),
+  });
 
   const onCmd = useCallback((id, label, extra) => onAction({ id, label, ...extra }), [onAction]);
   const onOrderChange = useCallback(
@@ -1177,6 +1513,11 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     reset: resetTimer,
   };
   const widgetsHidden = settings.widgets.hidden;
+  const railLabels = !!settings.ui.railLabels;
+  const railOpen = settings.ui.railOpen !== false;
+  const itemH = railLabels ? 66 : 54;
+  const railW = railLabels ? RAIL_W : 72;
+  const railBtn = { width: 24, height: 24, borderRadius: 12, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.07)' };
   const railFg = (active) => (!active ? C.sub : shape.indicator === 'fill' ? C.onAccent : ACCENT);
   const showIndicator = shape.indicator === 'side' || shape.indicator === 'bottom';
   const showMini = pageKey !== 'media' && hasTrack && !(pageKey === 'home' && !widgetsHidden.includes('media'));
@@ -1385,78 +1726,148 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
           tileW={tileW}
           footer={editItem}
           emptyText="Boş sekme — eleman eklemek için Düzenle'ye dokun."
+          {...gridEdit(page)}
         />
       );
     }
 
-    return <Grid key={pageKey} items={page.items} onAction={onAction} tileW={tileW} />;
+    return <Grid key={pageKey} items={page.items} onAction={onAction} tileW={tileW} {...gridEdit(page)} />;
   };
 
   return (
     <>
       <SafeAreaView style={s.container} edges={['top', 'bottom', 'left']} onTouchStart={() => { lastTouch.current = Date.now(); }}>
         <StatusBar hidden />
+        {shape.pixel ? <PixelBackground /> : null}
 
-        <View style={s.rail}>
-          <View style={s.railTop}>
-            <Pressable
-              onPress={() => goPage('home')}
-              style={[s.railItem, pageKey === 'home' && s.railItemActive, { marginBottom: 0 }]}
-            >
-              {pageKey === 'home' && showIndicator && <View style={s.railIndicator} />}
-              <Ionicons name={pageKey === 'home' ? 'home' : 'home-outline'} size={27} color={railFg(pageKey === 'home')} />
-              {settings.ui.railLabels && (
-                <Text style={[s.railLabel, pageKey === 'home' && s.railLabelActive]} numberOfLines={1}>
-                  Ana Sayfa
-                </Text>
-              )}
-            </Pressable>
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.railContent}>
-            {railPages.map((p) => {
-              const active = p.key === pageKey;
-              return (
-                <Pressable
-                  key={p.key}
-                  onPress={() => goPage(p.key)}
-                  onLongPress={p.custom ? () => openEditTab(p.tab) : undefined}
-                  style={[s.railItem, active && s.railItemActive]}
-                >
-                  {active && showIndicator && <View style={s.railIndicator} />}
-                  <Ionicons name={p.icon} size={26} color={railFg(active)} />
-                  {settings.ui.railLabels && (
-                    <Text style={[s.railLabel, active && s.railLabelActive]} numberOfLines={1}>
-                      {p.title}
-                    </Text>
-                  )}
+        {railOpen && (
+          <View style={[s.rail, { width: railW }]}>
+            {shape.pixel ? <PixelTexture kind="wood" seed="rail" w={railW} h={380} /> : null}
+            <View style={s.railTop}>
+              <Pressable
+                onPress={() => goPage('home')}
+                style={[s.railItem, pageKey === 'home' && s.railItemActive, { marginBottom: 0, height: itemH }]}
+              >
+                {pageKey === 'home' && showIndicator && <View style={s.railIndicator} />}
+                <Ionicons name={pageKey === 'home' ? 'home' : 'home-outline'} size={27} color={railFg(pageKey === 'home')} />
+                {railLabels && (
+                  <Text style={[s.railLabel, pageKey === 'home' && s.railLabelActive]} numberOfLines={1}>
+                    Ana Sayfa
+                  </Text>
+                )}
+              </Pressable>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                <Pressable onPress={() => setUi({ railLabels: !railLabels })} hitSlop={6} style={railBtn}>
+                  <Ionicons name={railLabels ? 'grid-outline' : 'text-outline'} size={14} color={C.sub} />
                 </Pressable>
-              );
-            })}
-            <Pressable onPress={openNewTab} style={s.railItem}>
-              <Ionicons name="add-circle-outline" size={26} color={C.sub} />
-              {settings.ui.railLabels && <Text style={s.railLabel}>Yeni</Text>}
-            </Pressable>
-          </ScrollView>
+                <Pressable onPress={() => setUi({ railOpen: false })} hitSlop={6} style={railBtn}>
+                  <Ionicons name="chevron-forward" size={14} color={C.sub} />
+                </Pressable>
+              </View>
+            </View>
 
-          <View style={s.railBottom}>
-            <Pressable
-              onPress={() => goPage('prefs')}
-              style={[s.railItem, pageKey === 'prefs' && s.railItemActive, { marginBottom: 0 }]}
-            >
-              {pageKey === 'prefs' && showIndicator && <View style={s.railIndicator} />}
-              <Ionicons name={pageKey === 'prefs' ? 'settings' : 'settings-outline'} size={26} color={railFg(pageKey === 'prefs')} />
-              {settings.ui.railLabels && (
-                <Text style={[s.railLabel, pageKey === 'prefs' && s.railLabelActive]} numberOfLines={1}>
-                  Ayarlar
-                </Text>
-              )}
-            </Pressable>
+            <ScrollView scrollEnabled={!railDrag} showsVerticalScrollIndicator={false} contentContainerStyle={s.railContent}>
+              <Reorderable
+                keys={railPages.map((p) => p.key)}
+                onReorder={onRailReorder}
+                onDragChange={setRailDrag}
+                itemStyle={{ paddingBottom: 6 }}
+                renderItem={(key, begin, dragging) => {
+                  const p = railPages.find((x) => x.key === key);
+                  if (!p) return null;
+                  const active = p.key === pageKey;
+                  return (
+                    <Pressable
+                      onPress={() => goPage(p.key)}
+                      onLongPress={begin}
+                      delayLongPress={350}
+                      style={[
+                        s.railItem,
+                        active && s.railItemActive,
+                        { marginBottom: 0, height: itemH },
+                        dragging && { backgroundColor: railActive || C.key },
+                      ]}
+                    >
+                      {active && showIndicator && <View style={s.railIndicator} />}
+                      <Ionicons name={p.icon} size={26} color={railFg(active)} />
+                      {railLabels && (
+                        <Text style={[s.railLabel, active && s.railLabelActive]} numberOfLines={1}>
+                          {p.title}
+                        </Text>
+                      )}
+                    </Pressable>
+                  );
+                }}
+              />
+              <Pressable onPress={openNewTab} style={[s.railItem, { height: itemH }]}>
+                <Ionicons name="add-circle-outline" size={26} color={C.sub} />
+                {railLabels && <Text style={s.railLabel}>Yeni</Text>}
+              </Pressable>
+            </ScrollView>
           </View>
-        </View>
+        )}
 
         <View style={s.main} onLayout={(e) => setContentW(e.nativeEvent.layout.width)}>
           <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
+
+          {!railOpen && (
+            <Pressable
+              onPress={() => setUi({ railOpen: true })}
+              hitSlop={8}
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: '50%',
+                marginTop: -28,
+                width: 28,
+                height: 56,
+                borderTopLeftRadius: 14,
+                borderBottomLeftRadius: 14,
+                backgroundColor: C.rail,
+                borderWidth: 1,
+                borderRightWidth: 0,
+                borderColor: C.line,
+                justifyContent: 'center',
+                alignItems: 'center',
+                zIndex: 30,
+              }}
+            >
+              <Ionicons name="chevron-back" size={20} color={ACCENT} />
+            </Pressable>
+          )}
+
+          {undo && (
+            <View
+              style={{
+                position: 'absolute',
+                top: 8,
+                alignSelf: 'center',
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingLeft: 16,
+                paddingRight: 6,
+                height: 46,
+                borderRadius: 23,
+                backgroundColor: 'rgba(48,48,52,0.97)',
+                borderWidth: 1,
+                borderColor: C.line,
+                zIndex: 40,
+                maxWidth: '85%',
+              }}
+            >
+              <Text style={{ color: '#fff', fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
+                “{undo.label}” kaldırıldı
+              </Text>
+              <Pressable
+                onPress={undoRemove}
+                hitSlop={8}
+                style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 12, height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: ACCENT }}
+              >
+                <Ionicons name="arrow-undo" size={15} color={C.onAccent} />
+                <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '700', marginLeft: 5 }}>Geri al</Text>
+              </Pressable>
+            </View>
+          )}
 
           {showMini && (
             <View style={s.mini}>
@@ -1543,7 +1954,7 @@ function makeStyles(base, tileH) {
     fill: { flex: 1, width: '100%', justifyContent: 'center', alignItems: 'center'},
 
     rail: { width: RAIL_W, overflow: 'hidden', ...railLook },
-    railContent: { paddingVertical: 8, paddingHorizontal: 10 },
+    railContent: { paddingVertical: 15, paddingHorizontal: 10 },
     railItem: {
       height: 66,
       marginBottom: 6,
@@ -1583,8 +1994,8 @@ function makeStyles(base, tileH) {
       alignItems: 'center',
       paddingHorizontal: rowTiles ? 10 : 0,
     },
-    tileAccent: { backgroundColor: ACCENT, borderColor: ACCENT },
-    tileDanger: { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' },
+    tileAccent: shape.pixel ? { backgroundColor: 'rgba(63,122,31,0.88)' } : { backgroundColor: ACCENT, borderColor: ACCENT }, // çimen
+    tileDanger: shape.pixel ? { backgroundColor: 'rgba(138,28,20,0.88)' } : { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' }, // kızıltaş
     tileIcon: {
       width: rowTiles ? 40 : tileH < 100 ? 44 : 50,
       height: rowTiles ? 40 : tileH < 100 ? 44 : 50,

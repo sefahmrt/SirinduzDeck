@@ -86,20 +86,29 @@ export const WORLD_CITIES = [
   { id: 'lax', title: 'Los Angeles', offset: -8, dst: 'us' },
 ];
 
+/* Ana düzen: saat (2x2) solda; sağında tarih + hava (1x1), altında PC performansı (2x1); gerisi mevcut sırada */
+const MAIN_ORDER = ['clock', 'date', 'weather', 'perf'];
+const DEFAULT_ORDER = [...MAIN_ORDER, ...WIDGETS.map((w) => w.id).filter((id) => !MAIN_ORDER.includes(id))];
+
 export const DEFAULT_SETTINGS = {
   theme: 'magenta',
   customAccent: null, // '#rrggbb' ya da null (temanın kendi vurgusu)
   startPage: 'home',
-  clock: { style: 'digital', h24: true, seconds: false },
-  weather: { city: 'İzmir', lat: 38.4237, lon: 27.1428, unit: 'C' },
-  widgets: { order: WIDGETS.map((w) => w.id), hidden: WIDGETS.filter((w) => w.extra).map((w) => w.id), locked: false },
+  clock: { style: 'stacked', h24: true, seconds: false },
+  weather: { city: 'Bafra', lat: 41.5667, lon: 35.9, unit: 'C' }, // Bafra, Samsun
+  widgets: { order: DEFAULT_ORDER, hidden: DEFAULT_ORDER.filter((id) => !MAIN_ORDER.includes(id)), locked: false },
   widgetSizes: {}, // { widgetId: '2x2' }
-  perf: { metrics: DEFAULT_METRICS, chart: 'cpu' }, // chart: metrik id | 'cores' | 'none'
+  perf: { metrics: DEFAULT_METRICS, chart: 'none' }, // chart: metrik id | 'cores' | 'none'
   world: ['ist', 'lon', 'nyc', 'tyo'],
   countdown: { label: '', date: '' }, // boşsa yılbaşı
   favorites: ['copy', 'paste', 'show_desktop', 'tool_shot', 'app_chrome', 'app_spotify', 'lock', 'alt_tab'],
   dim: { after: 0, level: 0.6 }, // after: dakika (0 = kapalı)
-  ui: { tileSize: 'normal', railLabels: true, headerStats: true, haptics: true },
+  ui: { tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true },
+  // railLabels: true = simge + isim, false = yalnızca simge · railOpen: sağ menü açık mı
+  profile: null, // seçili düzen profili id'si (null = özel / profilsiz)
+  railHidden: [], // sağ menüde gizlenen hazır sayfa anahtarları (özel sekmeler ve Ayarlar asla gizlenmez)
+  railOrder: [], // sağ menüdeki sayfa anahtarlarının sırası (boşsa varsayılan)
+  pageItems: {}, // { sayfaAnahtarı: [tuş id'leri] } — hazır menülerde kaldırılan/yeniden sıralanan tuşlar
   statsMs: 3000,
 };
 
@@ -151,6 +160,149 @@ export function mergeSettings(saved) {
     dim: { ...d.dim, ...obj(s.dim) },
     ui: { ...d.ui, ...obj(s.ui) },
     statsMs: [2000, 3000, 5000, 10000].includes(s.statsMs) ? s.statsMs : d.statsMs,
+    profile: typeof s.profile === 'string' && PROFILE_MAP[s.profile] ? s.profile : null,
+    railHidden: Array.isArray(s.railHidden) ? uniq(s.railHidden, RAIL_KEYS) : [],
+    railOrder: Array.isArray(s.railOrder)
+      ? s.railOrder.filter((x, i, a) => typeof x === 'string' && a.indexOf(x) === i)
+      : [],
+    pageItems: Object.fromEntries(
+      Object.entries(obj(s.pageItems))
+        .filter(([, v]) => Array.isArray(v))
+        .map(([k, v]) => [k, v.filter((x) => typeof x === 'string')])
+    ),
+  };
+}
+
+/* "Düzeni sıfırla": yalnızca Saat, Tarih, Hava, PC Performansı açık kalır; diğer tüm widget'lar gizlenir (Widget ekle'den geri eklenir). Sıra, boyutlar ve ilgili varsayılanlar sıfırlanır; kilit durumu korunur */
+export function resetLayout(p) {
+  const d = DEFAULT_SETTINGS;
+  return {
+    ...p,
+    widgets: { order: [...d.widgets.order], hidden: [...d.widgets.hidden], locked: !!(p.widgets && p.widgets.locked) },
+    widgetSizes: {},
+    clock: { ...p.clock, style: d.clock.style },
+    weather: { ...p.weather, city: d.weather.city, lat: d.weather.lat, lon: d.weather.lon },
+    perf: { metrics: [...d.perf.metrics], chart: d.perf.chart },
+  };
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  Sağ menüdeki hazır sayfalar (App.js PAGES ile aynı anahtarlar)      */
+/* ------------------------------------------------------------------ */
+export const RAIL_PAGES = [
+  { key: 'media', title: 'Çalıyor', icon: 'musical-notes' },
+  { key: 'search', title: 'Ara', icon: 'search' },
+  { key: 'mediaplus', title: 'Medya', icon: 'play-circle-outline' },
+  { key: 'time', title: 'Zaman', icon: 'timer-outline' },
+  { key: 'system', title: 'Sistem', icon: 'hardware-chip-outline' },
+  { key: 'windows', title: 'Windows', icon: 'logo-windows' },
+  { key: 'window', title: 'Pencere', icon: 'browsers-outline' },
+  { key: 'edit', title: 'Düzenle', icon: 'create-outline' },
+  { key: 'keys', title: 'Tuşlar', icon: 'keypad-outline' },
+  { key: 'browser', title: 'Tarayıcı', icon: 'globe-outline' },
+  { key: 'apps', title: 'Uygulamalar', icon: 'apps-outline' },
+  { key: 'folders', title: 'Klasörler', icon: 'folder-outline' },
+  { key: 'settings', title: 'Windows Ayarları', icon: 'cog-outline' },
+  { key: 'info', title: 'Bilgi', icon: 'information-circle-outline' },
+  { key: 'present', title: 'Sunum', icon: 'easel-outline' },
+  { key: 'mouse', title: 'Fare', icon: 'locate-outline' },
+  { key: 'code', title: 'VS Code', icon: 'code-slash-outline' },
+];
+export const RAIL_KEYS = RAIL_PAGES.map((p) => p.key);
+
+/* ------------------------------------------------------------------ */
+/*  Düzen profilleri                                                   */
+/*  widgets = görünür widget'lar [id, boyut] — ızgaraya bu sırayla      */
+/*            yerleşir (4 sütun); listede olmayan widget'lar gizlenir   */
+/*  rail    = sağ menüde AÇIK kalan sayfalar (bu sırayla); gerisi gizli */
+/* ------------------------------------------------------------------ */
+export const PROFILES = [
+  {
+    id: 'game', title: 'Oyun', icon: 'game-controller-outline',
+    desc: 'PC performansı, müzik ve hızlı kontrol',
+    widgets: [['perf', '2x2'], ['clock', '2x2'], ['media', '2x1'], ['quick', '2x1']],
+    rail: ['media', 'mediaplus', 'system', 'window', 'keys', 'apps', 'mouse'],
+  },
+  {
+    id: 'code', title: 'Kodlama (VS Code)', icon: 'code-slash-outline',
+    desc: 'VS Code, düzenleme ve sistem takibi',
+    widgets: [['clock', '2x2'], ['date', '1x1'], ['perf', '2x1'], ['timer', '1x1'], ['quick', '2x1']],
+    rail: ['code', 'edit', 'keys', 'window', 'browser', 'apps', 'info'],
+  },
+  {
+    id: 'present', title: 'Sunum', icon: 'easel-outline',
+    desc: 'Sade ekran, sunum kumandası',
+    widgets: [['clock', '2x2'], ['timer', '2x2'], ['system', '2x1'], ['quick', '2x1']],
+    rail: ['present', 'window', 'system', 'media', 'mediaplus'],
+  },
+  {
+    id: 'media', title: 'Medya ve Müzik', icon: 'musical-notes-outline',
+    desc: 'Müzik, ses ve hızlı kontrol',
+    widgets: [['media', '3x2'], ['clock', '1x1'], ['weather', '1x1'], ['quick', '4x1']],
+    rail: ['media', 'mediaplus', 'search', 'apps', 'system'],
+  },
+  {
+    id: 'focus', title: 'Çalışma / Odak', icon: 'hourglass-outline',
+    desc: 'Pomodoro ve dikkat dağıtmayan ekran',
+    widgets: [['timer', '2x2'], ['clock', '2x1'], ['date', '1x1'], ['system', '1x1']],
+    rail: ['time', 'edit', 'browser', 'apps', 'info'],
+  },
+  {
+    id: 'power', title: 'Tam Kontrol', icon: 'rocket-outline',
+    desc: 'Tüm widget\u2019lar ve tüm menüler açık',
+    widgets: 'all',
+    rail: RAIL_KEYS,
+  },
+  {
+    id: 'minimal', title: 'Minimal / Sade', icon: 'remove-circle-outline',
+    desc: 'Saat, tarih ve müzik',
+    widgets: [['clock', '2x2'], ['media', '2x1'], ['date', '2x1']],
+    rail: ['media', 'search', 'time', 'system'],
+  },
+  {
+    id: 'remote', title: 'Uzak Masaüstü / Fare', icon: 'desktop-outline',
+    desc: 'Fare, tuşlar ve pencere kontrolü',
+    widgets: [['clock', '2x2'], ['perf', '2x2'], ['system', '2x1'], ['quick', '2x1']],
+    rail: ['mouse', 'keys', 'window', 'windows', 'system', 'info'],
+  },
+  {
+    id: 'browse', title: 'Tarayıcı ve Araştırma', icon: 'globe-outline',
+    desc: 'Tarayıcı, arama ve takvim',
+    widgets: [['calendar', '2x2'], ['clock', '2x1'], ['weather', '1x1'], ['media', '1x1']],
+    rail: ['browser', 'edit', 'search', 'apps', 'folders'],
+  },
+  {
+    id: 'study', title: 'Ders / Not Alma', icon: 'school-outline',
+    desc: 'Takvim, zamanlayıcı ve not araçları',
+    widgets: [['calendar', '2x2'], ['clock', '2x1'], ['date', '1x1'], ['timer', '1x1'], ['weather', '2x1']],
+    rail: ['edit', 'browser', 'folders', 'time', 'apps'],
+  },
+];
+export const PROFILE_MAP = PROFILES.reduce((m, x) => ((m[x.id] = x), m), {});
+
+/* Profili uygular: widget düzeni/boyutları + sağ menü sırası/görünürlüğü.
+   Özel sekmeler (customTabs) ayrı saklanır, buradan etkilenmez; sağ menüde görünür kalır.
+   Kilit durumu, saat/hava/PC ayarları ve tuş düzenleri (pageItems) korunur. */
+export function applyProfile(p, id) {
+  const pr = PROFILE_MAP[id];
+  if (!pr) return p;
+  const all = WIDGETS.map((w) => w.id);
+  const shown = pr.widgets === 'all'
+    ? [...MAIN_ORDER, ...all.filter((x) => !MAIN_ORDER.includes(x))].map((x) => [x, null])
+    : pr.widgets.filter(([x]) => WIDGET_MAP[x]);
+  const ids = shown.map(([x]) => x);
+  const sizes = {};
+  shown.forEach(([x, sz]) => { if (sz && WIDGET_MAP[x].sizes.includes(sz)) sizes[x] = sz; });
+  // önceki sıradaki özel sekme anahtarlarını koru (hazır olmayanlar)
+  const custom = (p.railOrder || []).filter((k) => !RAIL_KEYS.includes(k) && k !== 'prefs');
+  return {
+    ...p,
+    profile: id,
+    widgets: { order: [...ids, ...all.filter((x) => !ids.includes(x))], hidden: all.filter((x) => !ids.includes(x)), locked: !!(p.widgets && p.widgets.locked) },
+    widgetSizes: sizes,
+    railOrder: [...pr.rail, ...custom],
+    railHidden: RAIL_KEYS.filter((k) => !pr.rail.includes(k)),
   };
 }
 

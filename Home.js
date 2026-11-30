@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from './theme';
+import { PixelTexture } from './PixelBackground';
 import { WIDGET_MAP, packLayout, sizeOf } from './settings';
 import ClockWidget from './clocks';
 import * as Wg from './widgets';
@@ -106,6 +107,7 @@ function DashWidget({
   id, rect, dragging, locked, haptics, scrollGet, registerUpdate,
   onDragStart, onDragMove, onDragEnd, cardStyle, editing, overlay, children,
 }) {
+  const { shape: pxShape } = useTheme();
   const pos = useRef(new Animated.ValueXY({ x: rect.x, y: rect.y })).current;
   const scale = useRef(new Animated.Value(1)).current;
   const st = useRef({ active: false, timer: null, startX: 0, startY: 0, scroll0: 0, g: { dx: 0, dy: 0, moveY: 0 } });
@@ -207,6 +209,7 @@ function DashWidget({
         dragging && { elevation: 16 }, // temanın kendi gölgesini yalnızca sürüklerken ezer
       ]}
     >
+      {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
       {children}
       {overlay}
     </Animated.View>

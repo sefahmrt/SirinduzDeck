@@ -153,11 +153,11 @@ function ButtonGrid({ items, iw, ih, st, theme, onPress }) {
 export function DateWidget({ w, h, now, st, C, ACCENT }) {
   const d = new Date(now);
   return (
-    <View style={{ flex: 1, justifyContent: 'space-between' }}>
-      <Text style={[st.kicker, { color: ACCENT }]} numberOfLines={1}>{DAYS[d.getDay()].toLocaleUpperCase('tr')}</Text>
-      <Text style={[st.bigNum, { fontSize: Math.max(30, Math.min(h * 0.45, 96)), color: C.title }]} numberOfLines={1}>{d.getDate()}</Text>
-      <Text style={st.subText} numberOfLines={1}>{MONTHS[d.getMonth()]} {d.getFullYear()}</Text>
-    </View>
+    <View style={{ flex: 1, justifyContent: 'space-between', alignItems: 'center' }}>
+  <Text style={[st.kicker, { color: ACCENT, textAlign: 'center' }]} numberOfLines={1}>{DAYS[d.getDay()].toLocaleUpperCase('tr')}</Text>
+  <Text style={[st.bigNum, { fontSize: Math.max(30, Math.min(h * 0.45, 96)), color: C.title, textAlign: 'center' }]} numberOfLines={1}>{d.getDate()}</Text>
+  <Text style={[st.subText, { textAlign: 'center' }]} numberOfLines={1}>{MONTHS[d.getMonth()]} {d.getFullYear()}</Text>
+</View>
   );
 }
 
@@ -645,7 +645,7 @@ export function PerfWidget({ w, h, stats, perf, perfMissing, hist, cfg, st, them
 /* CPU / RAM / GPU için tek odaklı kart */
 const FOCUS = {
   cpu: { title: 'İŞLEMCİ', main: 'cpu', side: ['cpuTemp', 'cpuClock', 'cpuPower', 'cpuVolt'] },
-  ram: { title: 'BELLEK', main: 'ram', side: ['ramTemp', 'ramUsed', 'ramFree', 'commit'] },
+  ram: { title: 'BELLEK', main: 'ram', side: ['ramUsed', 'ramFree', 'commit'] },
   gpu: { title: 'EKRAN KARTI', main: 'gpu', side: ['gpuTemp', 'vram', 'gpuPower', 'gpuClock'] },
 };
 
@@ -669,7 +669,7 @@ export function FocusWidget({ kind, w, h, stats, perf, perfMissing, hist, st, C,
           </Text>
           <Spark data={data} max={100} height={Math.max(14, ih * (tall ? 0.42 : 0.24))} st={st} ACCENT={ACCENT} RED={RED} />
           <Text style={[st.subText, temp.warn && { color: RED }]} numberOfLines={1}>
-            {temp.raw === null ? (note || 'Sıcaklık: —') : `${temp.value} ${temp.unit}`}
+            {temp.raw === null ? (note || (kind === 'ram' ? 'Kullanılan RAM: —' : 'Sıcaklık: —')) : `${temp.value} ${temp.unit}`}
           </Text>
         </View>
         {!narrow && (

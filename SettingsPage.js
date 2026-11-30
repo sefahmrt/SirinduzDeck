@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,14 +12,16 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ACCENT_PRESETS, THEMES, THEME_IDS, isHex, useTheme } from './theme';
-import { DEFAULT_SETTINGS, WIDGETS } from './settings';
+import { PixelTexture } from './PixelBackground';
+import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile } from './settings';
 
 const SCtx = React.createContext(null);
 
 function Card({ icon, title, children }) {
-  const { st, ACCENT } = React.useContext(SCtx);
+  const { st, ACCENT, px } = React.useContext(SCtx);
   return (
-    <View style={st.card}>
+    <View style={[st.card, px && { overflow: 'hidden' }]}>
+      {px ? <PixelTexture kind="dirt" seed={title} count={90} /> : null}
       <View style={st.cardTitle}>
         <Ionicons name={icon} size={15} color={ACCENT} />
         <Text style={st.cardTitleText}>{title}</Text>
@@ -70,7 +73,10 @@ function Toggle({ value, onChange }) {
 }
 
 export default function SettingsPage({ settings, update, connected, stats, serverUrl, apiUrl, onResetAll, showToast }) {
-  const { C, ACCENT, RED } = useTheme();
+  const { C, ACCENT, RED, shape } = useTheme();
+  const px = !!(shape && shape.pixel); // piksel/blok teması
+  const R = (n) => (px ? 0 : n);
+  const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
   const [hex, setHex] = useState(settings.customAccent || '');
   const [cityQ, setCityQ] = useState('');
   const [cityRes, setCityRes] = useState([]);
@@ -83,20 +89,21 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         scroll: { padding: 12, paddingBottom: 30 },
         card: {
           backgroundColor: C.card,
-          borderRadius: 20,
+          borderRadius: R(20),
           borderWidth: 1,
           borderColor: C.line,
           paddingHorizontal: 16,
           paddingTop: 12,
           paddingBottom: 6,
           marginBottom: 12,
+          ...(px ? { borderWidth: 3, borderTopWidth: 7, borderTopColor: '#5aa02c', borderLeftColor: '#8a5a33', borderRightColor: '#3a2412', borderBottomColor: '#24150a' } : null),
         },
         cardTitle: {
           flexDirection: 'row',
           alignItems: 'center',
           marginBottom: 4,
         },
-        cardTitleText: { color: ACCENT, fontSize: 12, fontWeight: '800', letterSpacing: 1, marginLeft: 8 },
+        cardTitleText: { ...F, color: ACCENT, fontSize: 12, fontWeight: '800', letterSpacing: 1, marginLeft: 8 },
         row: {
           flexDirection: 'row',
           alignItems: 'center',
@@ -111,38 +118,38 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: C.line,
         },
-        label: { color: C.text, fontSize: 15, fontWeight: '600' },
-        sub: { color: C.artist, fontSize: 12, marginTop: 2 },
+        label: { ...F, color: C.text, fontSize: 15, fontWeight: '600' },
+        sub: { ...F, color: C.artist, fontSize: 12, marginTop: 2 },
         seg: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1 },
         segItem: {
           paddingHorizontal: 14,
           height: 34,
           justifyContent: 'center',
-          borderRadius: 17,
+          borderRadius: R(17),
           marginLeft: 6,
           marginVertical: 2,
           backgroundColor: 'rgba(255,255,255,0.07)',
         },
         segItemOn: { backgroundColor: ACCENT },
-        segText: { color: C.sub, fontSize: 13, fontWeight: '700' },
-        themeGrid: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 8 },
+        segText: { ...F, color: C.sub, fontSize: 13, fontWeight: '700' },
+        themeGrid: { paddingTop: 8, paddingBottom: 6, paddingRight: 8 },
         themeTile: {
-          width: 118,
-          height: 84,
-          borderRadius: 16,
-          marginRight: 10,
-          marginBottom: 10,
+          width: 92,
+          height: 62,
+          borderRadius: R(14),
+          marginRight: 8,
+          marginBottom: 0,
           borderWidth: 2,
           borderColor: 'transparent',
           overflow: 'hidden',
         },
         themeTileOn: { borderColor: ACCENT },
-        themeName: { fontSize: 12, fontWeight: '700', marginTop: 8, marginLeft: 8 },
+        themeName: { fontSize: 11, fontWeight: '700', marginTop: 3, marginLeft: 7 },
         swatchRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 8 },
         swatch: {
           width: 34,
           height: 34,
-          borderRadius: 17,
+          borderRadius: R(17),
           marginRight: 10,
           marginBottom: 8,
           borderWidth: 2,
@@ -154,7 +161,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         input: {
           flex: 1,
           height: 42,
-          borderRadius: 12,
+          borderRadius: R(12),
           backgroundColor: C.key,
           borderWidth: 1,
           borderColor: C.line,
@@ -165,7 +172,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         btn: {
           height: 42,
           paddingHorizontal: 16,
-          borderRadius: 12,
+          borderRadius: R(12),
           justifyContent: 'center',
           alignItems: 'center',
           marginLeft: 8,
@@ -173,7 +180,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         },
         btnPrimary: { backgroundColor: ACCENT },
         btnDanger: { backgroundColor: 'rgba(255,69,58,0.2)' },
-        btnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+        btnText: { ...F, color: '#fff', fontSize: 14, fontWeight: '700' },
         wRow: {
           flexDirection: 'row',
           alignItems: 'center',
@@ -184,16 +191,50 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         wIcon: {
           width: 34,
           height: 34,
-          borderRadius: 17,
+          borderRadius: R(17),
           justifyContent: 'center',
           alignItems: 'center',
           backgroundColor: 'rgba(255,255,255,0.07)',
           marginRight: 12,
         },
         cityRow: { paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line },
-        dot: { width: 9, height: 9, borderRadius: 5, marginRight: 8 },
+        dot: { width: 9, height: 9, borderRadius: R(5), marginRight: 8 },
+        chipWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4, paddingBottom: 8 },
+        chip: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          height: 34,
+          paddingHorizontal: 11,
+          borderRadius: R(17),
+          marginRight: 6,
+          marginBottom: 6,
+          backgroundColor: 'rgba(255,255,255,0.07)',
+        },
+        chipOn: { backgroundColor: ACCENT },
+        profWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 6, paddingBottom: 4 },
+        profTile: {
+          width: '48.5%',
+          minHeight: 64,
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: R(16),
+          borderWidth: 2,
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(255,255,255,0.07)',
+          marginRight: '1.5%',
+          marginBottom: 8,
+        },
+        profTileOn: { borderColor: ACCENT, backgroundColor: 'rgba(255,255,255,0.14)' },
+        profIcon: { width: 36, height: 36, borderRadius: R(18), justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.08)', marginRight: 10 },
+        profTitle: { ...F, color: C.text, fontSize: 14, fontWeight: '800' },
+        profDesc: { ...F, color: C.artist, fontSize: 11, marginTop: 1 },
+        profBadge: { marginLeft: 6, paddingHorizontal: 7, height: 18, borderRadius: R(9), justifyContent: 'center', backgroundColor: ACCENT },
+        profBadgeText: { fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
+        chipText: { ...F, color: C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 6 },
       }),
-    [C, ACCENT]
+    [C, ACCENT, px]
   );
 
   /* ---- yardımcılar ---- */
@@ -260,11 +301,74 @@ export default function SettingsPage({ settings, update, connected, stats, serve
     setIn('widgets', { hidden: on ? hiddenSet.filter((x) => x !== id) : [...hiddenSet, id] });
 
   return (
-    <SCtx.Provider value={{ st, ACCENT }}>
+    <SCtx.Provider value={{ st, ACCENT, px }}>
     <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {/* ---------------- GÖRÜNÜM ---------------- */}
+      {/* ---------------- DÜZEN PROFİLLERİ ---------------- */}
+      <Card icon="albums-outline" title="DÜZEN PROFİLLERİ">
+        <Row
+          first
+          label={settings.profile ? `Seçili: ${PROFILE_MAP[settings.profile].title}` : 'Seçili profil yok'}
+          sub="Dokununca ana sayfa widget düzeni ve sağ menü hemen o profile geçer. Sonra elle değiştirebilirsin; başka profil seçince yeni düzene geçilir. Özel sekmelerin korunur."
+        />
+        <View style={st.profWrap}>
+          {PROFILES.map((pr) => {
+            const on = settings.profile === pr.id;
+            return (
+              <Pressable
+                key={pr.id}
+                style={[st.profTile, on && st.profTileOn]}
+                onPress={() => {
+                  update((p) => applyProfile(p, pr.id));
+                  showToast(`Profil: ${pr.title}`);
+                }}
+              >
+                <View style={[st.profIcon, on && { backgroundColor: ACCENT }]}>
+                  <Ionicons name={on ? 'checkmark' : pr.icon} size={19} color={on ? C.onAccent : C.sub} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={1}>{pr.title}</Text>
+                    {on ? (
+                      <View style={st.profBadge}>
+                        <Text style={[st.profBadgeText, { color: C.onAccent }]}>SEÇİLİ</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={st.profDesc} numberOfLines={2}>{pr.desc}</Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={st.rowCol}>
+          <Text style={st.label}>Sağ menü sekmeleri</Text>
+          <Text style={st.sub}>Dokunarak göster/gizle. Sırayı sağ menüde basılı tutup sürükleyerek değiştirebilirsin.</Text>
+        </View>
+        <View style={st.chipWrap}>
+          {RAIL_PAGES.map((pg) => {
+            const on = !(settings.railHidden || []).includes(pg.key);
+            return (
+              <Pressable
+                key={pg.key}
+                onPress={() =>
+                  update((p) => {
+                    const h = p.railHidden || [];
+                    return { ...p, railHidden: on ? [...h, pg.key] : h.filter((x) => x !== pg.key) };
+                  })
+                }
+                style={[st.chip, on && st.chipOn]}
+              >
+                <Ionicons name={pg.icon} size={15} color={on ? C.onAccent : C.sub} />
+                <Text style={[st.chipText, on && { color: C.onAccent }]} numberOfLines={1}>{pg.title}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+
       <Card icon="color-palette-outline" title="TEMA">
-        <View style={st.themeGrid}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.themeGrid}>
           {THEME_IDS.map((id) => {
             const t = THEMES[id];
             const on = settings.theme === id;
@@ -275,26 +379,26 @@ export default function SettingsPage({ settings, update, connected, stats, serve
                 style={[st.themeTile, { backgroundColor: t.C.bg }, on && st.themeTileOn]}
               >
                 <View style={{ flexDirection: 'row', flex: 1 }}>
-                  <View style={{ flex: 1, padding: 8 }}>
-                    <View style={{ height: 22, borderRadius: 7, backgroundColor: t.C.key, marginBottom: 5 }} />
-                    <View style={{ height: 22, borderRadius: 7, backgroundColor: t.C.card, borderWidth: 1, borderColor: t.C.line }} />
+                  <View style={{ flex: 1, padding: 6 }}>
+                    <View style={{ height: 15, borderRadius: 5, backgroundColor: t.C.key, marginBottom: 4 }} />
+                    <View style={{ height: 15, borderRadius: 5, backgroundColor: t.C.card, borderWidth: 1, borderColor: t.C.line }} />
                   </View>
-                  <View style={{ width: 24, backgroundColor: t.C.rail, alignItems: 'center', paddingTop: 10 }}>
-                    <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: t.ACCENT }} />
+                  <View style={{ width: 18, backgroundColor: t.C.rail, alignItems: 'center', paddingTop: 8 }}>
+                    <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: t.ACCENT }} />
                   </View>
                 </View>
-                <Text style={[st.themeName, { color: t.C.title, marginBottom: 7 }]} numberOfLines={1}>
+                <Text style={[st.themeName, { color: t.C.title, marginBottom: 5 }]} numberOfLines={1}>
                   {t.name}
                 </Text>
                 {on && (
-                  <View style={{ position: 'absolute', top: 6, left: 6 }}>
-                    <Ionicons name="checkmark-circle" size={18} color={t.ACCENT} />
+                  <View style={{ position: 'absolute', top: 4, left: 4 }}>
+                    <Ionicons name="checkmark-circle" size={16} color={t.ACCENT} />
                   </View>
                 )}
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
         <View style={st.rowCol}>
           <Text style={st.label}>Vurgu rengi</Text>
@@ -395,22 +499,26 @@ export default function SettingsPage({ settings, update, connected, stats, serve
 
         <View style={st.rowCol}>
           <Text style={st.label}>Widget’lar</Text>
-          <Text style={st.sub}>Gösterilecek widget’ları seç. Sırayı ana ekranda basılı tutup sürükleyerek değiştirebilirsin.</Text>
+          <Text style={st.sub}>Dokunarak aç/kapat ({WIDGETS.length - hiddenSet.length}/{WIDGETS.length} açık). Sırayı ana ekranda basılı tutup sürükleyerek değiştirebilirsin.</Text>
         </View>
-        {WIDGETS.map((w) => (
-          <View key={w.id} style={st.wRow}>
-            <View style={st.wIcon}>
-              <Ionicons name={w.icon} size={18} color={C.sub} />
-            </View>
-            <Text style={[st.label, { flex: 1 }]}>{w.title}</Text>
-            <Toggle value={!hiddenSet.includes(w.id)} onChange={(v) => toggleWidget(w.id, v)} />
-          </View>
-        ))}
+        <View style={st.chipWrap}>
+          {WIDGETS.map((w) => {
+            const on = !hiddenSet.includes(w.id);
+            return (
+              <Pressable key={w.id} onPress={() => toggleWidget(w.id, !on)} style={[st.chip, on && st.chipOn]}>
+                <Ionicons name={w.icon} size={15} color={on ? C.onAccent : C.sub} />
+                <Text style={[st.chipText, on && { color: C.onAccent }]} numberOfLines={1}>
+                  {w.title}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
         <View style={[st.row, { justifyContent: 'flex-end' }]}>
           <Pressable
             style={st.btn}
             onPress={() => {
-              setIn('widgets', { order: DEFAULT_SETTINGS.widgets.order, hidden: [] });
+              update(resetLayout);
               showToast('Widget düzeni sıfırlandı');
             }}
           >
@@ -486,8 +594,29 @@ export default function SettingsPage({ settings, update, connected, stats, serve
             ]}
           />
         </Row>
-        <Row label="Kenar çubuğu etiketleri">
-          <Toggle value={settings.ui.railLabels} onChange={(v) => setIn('ui', { railLabels: v })} />
+        <Row label="Sağ menü görünümü" sub="Yalnızca simge ya da simge + isim">
+          <Seg
+            value={!!settings.ui.railLabels}
+            onChange={(v) => setIn('ui', { railLabels: v })}
+            options={[
+              { v: false, label: 'Simge' },
+              { v: true, label: 'Simge + isim' },
+            ]}
+          />
+        </Row>
+        <Row label="Sağ menüyü göster" sub="Kapatırsan sağ kenardaki küçük tuşla tek dokunuşta geri açarsın">
+          <Toggle value={settings.ui.railOpen !== false} onChange={(v) => setIn('ui', { railOpen: v })} />
+        </Row>
+        <Row label="Menü ve tuş düzenleri" sub="Menüleri basılı tutup sürükle; tuşlar için menüde “Düzenle”ye dokun">
+          <Pressable
+            style={st.btn}
+            onPress={() => {
+              update((p) => ({ ...p, railOrder: [], pageItems: {} }));
+              showToast('Menü sırası ve tuşlar sıfırlandı');
+            }}
+          >
+            <Text style={st.btnText}>Sıfırla</Text>
+          </Pressable>
         </Row>
         <Row label="Üstte CPU / RAM bilgisi">
           <Toggle value={settings.ui.headerStats} onChange={(v) => setIn('ui', { headerStats: v })} />

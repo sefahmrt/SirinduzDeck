@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from './theme';
+import { PixelTexture } from './PixelBackground';
 import { WIDGET_MAP, CLOCK_STYLES, WORLD_CITIES, sizeOf } from './settings';
 import { METRICS, METRIC_MAP } from './metrics';
 
@@ -23,6 +24,7 @@ function Sheet({ title, onClose, children }) {
       <View style={es.dim}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[es.sheet, surface(theme, Math.min(shape.card, 26)), { backgroundColor: C.bg }]}>
+          {shape.pixel ? <PixelTexture kind="wood" seed="sheet" w={640} h={400} /> : null}
           <View style={es.head}>
             <Text style={[es.title, font, { color: C.title }]} numberOfLines={1}>{title}</Text>
             <Pressable onPress={onClose} style={[es.done, { backgroundColor: ACCENT, borderRadius: Math.min(shape.tile, 18) }]}>

@@ -41,7 +41,6 @@ export const METRICS = [
   M('ram', 'Bellek', 'RAM Kullanımı', pct((p, s) => first(g(p, 'ram', 'load'), s && s.ramTotal ? (100 * s.ramUsed) / s.ramTotal : null), 90)),
   M('ramUsed', 'Bellek', 'Kullanılan RAM', unit((p, s) => first(g(p, 'ram', 'used'), s && Number(s.ramUsed)), 'GB', r1)),
   M('ramFree', 'Bellek', 'Boş RAM', unit((p) => g(p, 'ram', 'free'), 'GB', r1)),
-  M('ramTemp', 'Bellek', 'RAM Sıcaklığı', temp((p) => g(p, 'ram', 'temp'), 70)),
   M('commit', 'Bellek', 'Sanal Bellek', pct((p) => g(p, 'ram', 'commit'), 90)),
 
   M('gpu', 'Ekran Kartı', 'GPU Kullanımı', pct((p) => g(p, 'gpu', 'load'), 97)),
@@ -86,7 +85,7 @@ export const METRICS = [
 
 export const METRIC_MAP = METRICS.reduce((m, x) => ((m[x.id] = x), m), {});
 export const METRIC_IDS = METRICS.map((x) => x.id);
-export const DEFAULT_METRICS = ['cpu', 'cpuTemp', 'ram', 'ramTemp', 'gpu', 'gpuTemp'];
+export const DEFAULT_METRICS = ['cpu', 'ram', 'gpu', 'cpuTemp', 'gpuTemp', 'ramUsed'];
 
 /* Bir metriği ekranda gösterilecek hale getirir */
 export function readMetric(id, perf, stats) {

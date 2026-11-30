@@ -43,6 +43,7 @@ const CLASSIC = {
   indicator: 'side', // side | bottom | fill | none
   tileLayout: 'stack', // stack (simge üstte) | row (simge solda)
   track: 5, // ilerleme çubuğu kalınlığı
+  pixel: false, // true = piksel/blok teması (arka plan manzarası, tuş dokusu, çöken tuş animasyonu)
 };
 const shapeOf = (o = {}) => ({ ...CLASSIC, ...o });
 
@@ -87,6 +88,13 @@ export function surface(theme, radius, o = {}) {
         borderRightColor: 'rgba(0,0,0,0.40)',
         borderBottomColor: 'rgba(0,0,0,0.55)',
       };
+    case 'block': {
+      // Minecraft: radius 0 = kart (çimen bloğu: üstte çimen, yanlarda toprak); radius > 0 = tuş (taş slot)
+      if (radius > 0) {
+        return { ...base, borderStyle: 'solid', borderWidth: 3, borderTopColor: '#dcdcdc', borderLeftColor: '#bcbcbc', borderRightColor: '#2b2b2b', borderBottomColor: '#1a1a1a' };
+      }
+      return { ...base, borderStyle: 'solid', borderWidth: 3, borderTopWidth: 7, borderTopColor: '#5aa02c', borderLeftColor: '#8a5a33', borderRightColor: '#3a2412', borderBottomColor: '#24150a' };
+    }
     case 'stripeTop':
       return { ...base, borderTopWidth: 4, borderTopColor: theme.ACCENT };
     case 'stripeLeft':
@@ -183,6 +191,12 @@ export const THEMES = {
     bg: '#000000', rail: '#0e0b02', key: '#1c1706', accent: '#ffd666', line: '255,200,40', lineA: 0.22,
     sub: '#d4c7a3', artist: '#a09572', title: '#fff6dc', red: '#ff453a',
   }),
+
+  /* ================= Oyun teması: Minecraft ================= */
+  minecraft: make('minecraft', 'Minecraft', {
+    bg: '#1b2a14', rail: 'rgba(74,51,32,0.90)', key: 'rgba(122,122,122,0.82)', card: 'rgba(52,34,20,0.68)', accent: '#7ec850', line: '0,0,0', lineA: 0.9,
+    sub: '#e0dccb', artist: '#b3ad94', title: '#ffffff', red: '#e0392b', alpha: 'ff', hi: '99', dim: '#8a8a78',
+  }, { card: 0, tile: 1, btn: 0, icon: 0, iconFill: false, bw: 3, gap: 8, fx: 'block', font: MONO, caps: true, rail: 'bar', indicator: 'fill', track: 8, pixel: true }),
 
   /* ================= Görünümü de değişen temalar ================= */
   neon: make('neon', 'Neon Siber', {

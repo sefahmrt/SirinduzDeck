@@ -8,7 +8,7 @@
  *  - Node "os" modülü ......... CPU yükü (çekirdek bazında), RAM
  *  - PowerShell (CIM) ......... ağ, disk, işlemler, CPU hızı
  *  - nvidia-smi (varsa) ....... NVIDIA ekran kartı
- *  - LibreHardwareMonitor ..... sıcaklıklar (CPU, RAM, GPU, disk, anakart), güç, fan
+ *  - LibreHardwareMonitor ..... sıcaklıklar (CPU, GPU, disk, anakart), güç, fan
  *      LHM'i yönetici olarak çalıştır, Options > Remote Web Server > Run (port 8085).
  *      Farklı adres için: LHM_URL=http://127.0.0.1:8085/data.json
  */
@@ -162,7 +162,7 @@ function flatten(node, ctx = { images: [], group: '' }, out = []) {
 
 /* Öncelik sırasındaki isimlerden ilk eşleşeni, yoksa (istenirse) en büyüğünü döndürür */
 function pick(list, kind, type, prefer = [], fallback = true) {
-  const set = list.filter((x) => x.kind === kind && x.type === type);
+  const set = list.filter((x) => x.kind === kind && (x.type === type || (type === 'SmallData' && x.type === 'Data')));
   for (const re of prefer) {
     const hit = set.find((x) => re.test(x.name));
     if (hit) return hit.value;
@@ -183,7 +183,6 @@ function readLhm(tree) {
       power: pick(all, 'cpu', 'Power', [/package/i]),
       volt: pick(all, 'cpu', 'Voltage', [/^cpu core$/i, /vcore|core \(svi/i]),
     },
-    ram: { temp: pick(all, 'ram', 'Temperature') },
     gpu: {
       load: pick(all, 'gpu', 'Load', [/^gpu core$/i, /d3d 3d/i]),
       temp: gpuTemp,
@@ -207,6 +206,7 @@ let winData = null;
 let pingMs = null;
 let nvidia = null;
 let nvidiaMissing = 0;
+let lastNvidia = 0;
 let lastRefresh = 0;
 let lastPing = 0;
 let busy = false;
@@ -216,9 +216,12 @@ async function refreshSlow() {
   busy = true;
   try {
     const wantPing = Date.now() - lastPing > 10000;
+    // nvidia-smi yoksa her 60 sn'de bir yeniden dene (sürücü sonradan yüklenirse/sunucu yeniden başlatmadan algılansın)
+    const tryNv = nvidiaMissing < 3 || Date.now() - lastNvidia > 60000;
+    if (tryNv) lastNvidia = Date.now();
     const [w, n, p] = await Promise.all([
       process.platform === 'win32' ? readWindows() : null,
-      nvidiaMissing < 3 ? readNvidia() : null,
+      tryNv ? readNvidia() : null,
       wantPing ? readPing() : pingMs,
     ]);
     winData = w || winData;
@@ -277,13 +280,10 @@ router.get('/perf', async (req, res) => {
         },
         lhm && lhm.cpu
       ),
-      ram: merge(
-        {
-          load: round((100 * used) / total), used: round(used / GB), free: round((total - used) / GB),
-          total: round(total / GB), commit: w.commit ?? null,
-        },
-        lhm && lhm.ram
-      ),
+      ram: {
+        load: round((100 * used) / total), used: round(used / GB), free: round((total - used) / GB),
+        total: round(total / GB), commit: w.commit ?? null,
+      },
       gpu,
       net: { down: w.down ?? null, up: w.up ?? null },
       disk: merge(

@@ -1,6 +1,6 @@
 {
   "settings": {
-    "theme": "ticket",
+    "theme": "minecraft",
     "customAccent": null,
     "startPage": "home",
     "clock": {
@@ -9,9 +9,9 @@
       "seconds": false
     },
     "weather": {
-      "city": "İzmir",
-      "lat": 38.4237,
-      "lon": 27.1428,
+      "city": "Bafra",
+      "lat": 41.5667,
+      "lon": 35.9,
       "unit": "C"
     },
     "widgets": {
@@ -44,27 +44,52 @@
         "volume",
         "power",
         "apps",
-        "youtube",
         "shortcuts",
-        "recents"
+        "recents",
+        "youtube"
       ],
-      "hidden": [],
+      "hidden": [
+        "media",
+        "quick",
+        "timer",
+        "system",
+        "calendar",
+        "world",
+        "progress",
+        "countdown",
+        "moon",
+        "greeting",
+        "forecast",
+        "hourly",
+        "sun",
+        "wxdetail",
+        "cpu",
+        "ram",
+        "gpu",
+        "network",
+        "storage",
+        "battery",
+        "procs",
+        "volume",
+        "power",
+        "apps",
+        "shortcuts",
+        "recents",
+        "youtube"
+      ],
       "locked": false
     },
-    "widgetSizes": {
-      "clock": "1x1",
-      "perf": "1x1"
-    },
+    "widgetSizes": {},
     "perf": {
       "metrics": [
         "cpu",
-        "cpuTemp",
         "ram",
-        "ramTemp",
         "gpu",
-        "gpuTemp"
+        "cpuTemp",
+        "gpuTemp",
+        "ramUsed"
       ],
-      "chart": "cpu"
+      "chart": "none"
     },
     "world": [
       "ist",
@@ -93,9 +118,32 @@
     "ui": {
       "tileSize": "normal",
       "railLabels": true,
+      "railOpen": true,
       "headerStats": true,
       "haptics": true
     },
+    "profile": "power",
+    "railHidden": [],
+    "railOrder": [
+      "media",
+      "search",
+      "mediaplus",
+      "time",
+      "system",
+      "windows",
+      "window",
+      "edit",
+      "keys",
+      "browser",
+      "apps",
+      "folders",
+      "settings",
+      "info",
+      "present",
+      "mouse",
+      "code"
+    ],
+    "pageItems": {},
     "statsMs": 3000
   }
 }
