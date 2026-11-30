@@ -116,8 +116,9 @@
       "level": 0.6
     },
     "ui": {
-      "tileSize": "normal",
-      "railLabels": true,
+      "orientation": "auto",
+      "tileSize": "large",
+      "railLabels": false,
       "railOpen": true,
       "headerStats": true,
       "haptics": true

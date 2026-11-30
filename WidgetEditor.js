@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from './theme';
 import { PixelTexture } from './PixelBackground';
+import { SpiderTexture } from './SpiderBackground';
 import { WIDGET_MAP, CLOCK_STYLES, WORLD_CITIES, sizeOf } from './settings';
 import { METRICS, METRIC_MAP } from './metrics';
 
@@ -18,12 +20,13 @@ function Sheet({ title, onClose, children }) {
       transparent
       animationType="fade"
       statusBarTranslucent
-      supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
       <View style={es.dim}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[es.sheet, surface(theme, Math.min(shape.card, 26)), { backgroundColor: C.bg }]}>
+          {shape.skin === 'spider' ? <SpiderTexture kind="card" seed="sheet" w={640} h={400} /> : null}
           {shape.pixel ? <PixelTexture kind="wood" seed="sheet" w={640} h={400} /> : null}
           <View style={es.head}>
             <Text style={[es.title, font, { color: C.title }]} numberOfLines={1}>{title}</Text>

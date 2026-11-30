@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -10,17 +9,20 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
 import { ACCENT_PRESETS, THEMES, THEME_IDS, isHex, useTheme } from './theme';
 import { PixelTexture } from './PixelBackground';
+import { SpiderTexture } from './SpiderBackground';
 import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile } from './settings';
 
 const SCtx = React.createContext(null);
 
 function Card({ icon, title, children }) {
-  const { st, ACCENT, px } = React.useContext(SCtx);
+  const { st, ACCENT, px, sp } = React.useContext(SCtx);
   return (
-    <View style={[st.card, px && { overflow: 'hidden' }]}>
+    <View style={[st.card, (px || sp) && { overflow: 'hidden' }]}>
+      {sp ? <SpiderTexture kind="card" seed={title} w={360} h={260} /> : null}
       {px ? <PixelTexture kind="dirt" seed={title} count={90} /> : null}
       <View style={st.cardTitle}>
         <Ionicons name={icon} size={15} color={ACCENT} />
@@ -75,6 +77,7 @@ function Toggle({ value, onChange }) {
 export default function SettingsPage({ settings, update, connected, stats, serverUrl, apiUrl, onResetAll, showToast }) {
   const { C, ACCENT, RED, shape } = useTheme();
   const px = !!(shape && shape.pixel); // piksel/blok teması
+  const sp = !!(shape && shape.skin === 'spider'); // Örümcek Adam teması
   const R = (n) => (px ? 0 : n);
   const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
   const [hex, setHex] = useState(settings.customAccent || '');
@@ -97,6 +100,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           paddingBottom: 6,
           marginBottom: 12,
           ...(px ? { borderWidth: 3, borderTopWidth: 7, borderTopColor: '#5aa02c', borderLeftColor: '#8a5a33', borderRightColor: '#3a2412', borderBottomColor: '#24150a' } : null),
+          ...(sp ? { borderWidth: 2, borderColor: '#02040c', borderTopWidth: 4, borderTopColor: '#e8222f', borderBottomWidth: 3, borderBottomColor: '#1d46c8' } : null),
         },
         cardTitle: {
           flexDirection: 'row',
@@ -230,11 +234,12 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         profIcon: { width: 36, height: 36, borderRadius: R(18), justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.08)', marginRight: 10 },
         profTitle: { ...F, color: C.text, fontSize: 14, fontWeight: '800' },
         profDesc: { ...F, color: C.artist, fontSize: 11, marginTop: 1 },
+        profSel: { fontSize: 10, fontWeight: '900', letterSpacing: 0.6, marginTop: 3 },
         profBadge: { marginLeft: 6, paddingHorizontal: 7, height: 18, borderRadius: R(9), justifyContent: 'center', backgroundColor: ACCENT },
         profBadgeText: { fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
         chipText: { ...F, color: C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 6 },
       }),
-    [C, ACCENT, px]
+    [C, ACCENT, px, sp]
   );
 
   /* ---- yardımcılar ---- */
@@ -301,7 +306,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
     setIn('widgets', { hidden: on ? hiddenSet.filter((x) => x !== id) : [...hiddenSet, id] });
 
   return (
-    <SCtx.Provider value={{ st, ACCENT, px }}>
+    <SCtx.Provider value={{ st, ACCENT, px, sp }}>
     <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
       {/* ---------------- GÖRÜNÜM ---------------- */}
       {/* ---------------- DÜZEN PROFİLLERİ ---------------- */}
@@ -327,15 +332,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
                   <Ionicons name={on ? 'checkmark' : pr.icon} size={19} color={on ? C.onAccent : C.sub} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={1}>{pr.title}</Text>
-                    {on ? (
-                      <View style={st.profBadge}>
-                        <Text style={[st.profBadgeText, { color: C.onAccent }]}>SEÇİLİ</Text>
-                      </View>
-                    ) : null}
-                  </View>
+                  <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{pr.title}</Text>
                   <Text style={st.profDesc} numberOfLines={2}>{pr.desc}</Text>
+                  {on ? <Text style={[st.profSel, { color: ACCENT }]}>● SEÇİLİ</Text> : null}
                 </View>
               </Pressable>
             );
@@ -580,6 +579,17 @@ export default function SettingsPage({ settings, update, connected, stats, serve
               { v: 'media', label: 'Çalıyor' },
               { v: 'search', label: 'Ara' },
               { v: 'time', label: 'Zaman' },
+            ]}
+          />
+        </Row>
+        <Row label="Ekran yönü" sub="Otomatik: telefonu hangi yöne çevirirsen uygulama ona uyar (çentik her iki yatay yönde de korunur)">
+          <Seg
+            value={settings.ui.orientation || 'auto'}
+            onChange={(v) => setIn('ui', { orientation: v })}
+            options={[
+              { v: 'auto', label: 'Otomatik' },
+              { v: 'landscape', label: 'Yatay' },
+              { v: 'portrait', label: 'Dik' },
             ]}
           />
         </Row>

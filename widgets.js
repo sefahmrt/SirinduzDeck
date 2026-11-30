@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, Text, View } from 'react-native';
+import { Image, Text, View } from 'react-native';
+import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
 import { WORLD_CITIES } from './settings';
 import { METRIC_MAP, readMetric, fmtSpeed, fmtUptime } from './metrics';

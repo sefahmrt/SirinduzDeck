@@ -43,6 +43,7 @@ const CLASSIC = {
   indicator: 'side', // side | bottom | fill | none
   tileLayout: 'stack', // stack (simge üstte) | row (simge solda)
   track: 5, // ilerleme çubuğu kalınlığı
+  skin: null, // 'spider' = Örümcek Adam teması (ağ dokusu, köşe ağları, arka plan)
   pixel: false, // true = piksel/blok teması (arka plan manzarası, tuş dokusu, çöken tuş animasyonu)
 };
 const shapeOf = (o = {}) => ({ ...CLASSIC, ...o });
@@ -94,6 +95,11 @@ export function surface(theme, radius, o = {}) {
         return { ...base, borderStyle: 'solid', borderWidth: 3, borderTopColor: '#dcdcdc', borderLeftColor: '#bcbcbc', borderRightColor: '#2b2b2b', borderBottomColor: '#1a1a1a' };
       }
       return { ...base, borderStyle: 'solid', borderWidth: 3, borderTopWidth: 7, borderTopColor: '#5aa02c', borderLeftColor: '#8a5a33', borderRightColor: '#3a2412', borderBottomColor: '#24150a' };
+    }
+    case 'spider': {
+      // radius <= tile köşesi: tuş (siyah ağ çizgili); daha büyük: kart (üstte kırmızı, altta mavi kostüm şeridi)
+      if (radius <= shape.tile) return { ...base, borderWidth: 2, borderColor: '#02040c', borderTopColor: 'rgba(255,255,255,0.40)' };
+      return { ...base, borderWidth: 2, borderColor: '#02040c', borderTopWidth: 4, borderTopColor: '#e8222f', borderBottomWidth: 3, borderBottomColor: '#1d46c8' };
     }
     case 'stripeTop':
       return { ...base, borderTopWidth: 4, borderTopColor: theme.ACCENT };
@@ -197,6 +203,12 @@ export const THEMES = {
     bg: '#1b2a14', rail: 'rgba(74,51,32,0.90)', key: 'rgba(122,122,122,0.82)', card: 'rgba(52,34,20,0.68)', accent: '#7ec850', line: '0,0,0', lineA: 0.9,
     sub: '#e0dccb', artist: '#b3ad94', title: '#ffffff', red: '#e0392b', alpha: 'ff', hi: '99', dim: '#8a8a78',
   }, { card: 0, tile: 1, btn: 0, icon: 0, iconFill: false, bw: 3, gap: 8, fx: 'block', font: MONO, caps: true, rail: 'bar', indicator: 'fill', track: 8, pixel: true }),
+
+  /* ================= Oyun teması: Örümcek Adam ================= */
+  spider: make('spider', 'Örümcek Adam', {
+    bg: '#060a1c', rail: 'rgba(12,26,76,0.92)', card: 'rgba(16,34,92,0.68)', key: 'rgba(184,20,34,0.82)', accent: '#ff3347', alpha: 'ff', hi: '88',
+    line: '0,0,0', lineA: 0.85, sub: '#cbd6f7', artist: '#8fa1d6', title: '#ffffff', red: '#ff1a3c', dim: '#6b78a8',
+  }, { card: 18, tile: 10, btn: 0.5, icon: 0.5, iconFill: true, corners: 'ticket', bw: 2, gap: 10, fx: 'spider', caps: true, rail: 'bar', indicator: 'fill', track: 7, skin: 'spider' }),
 
   /* ================= Görünümü de değişen temalar ================= */
   neon: make('neon', 'Neon Siber', {

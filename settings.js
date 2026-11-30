@@ -103,7 +103,7 @@ export const DEFAULT_SETTINGS = {
   countdown: { label: '', date: '' }, // boşsa yılbaşı
   favorites: ['copy', 'paste', 'show_desktop', 'tool_shot', 'app_chrome', 'app_spotify', 'lock', 'alt_tab'],
   dim: { after: 0, level: 0.6 }, // after: dakika (0 = kapalı)
-  ui: { tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true },
+  ui: { orientation: 'auto', tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true },
   // railLabels: true = simge + isim, false = yalnızca simge · railOpen: sağ menü açık mı
   profile: null, // seçili düzen profili id'si (null = özel / profilsiz)
   railHidden: [], // sağ menüde gizlenen hazır sayfa anahtarları (özel sekmeler ve Ayarlar asla gizlenmez)

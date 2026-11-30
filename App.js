@@ -3,8 +3,8 @@ import {
   StyleSheet,
   Text,
   View,
-  Pressable,
   StatusBar,
+  useWindowDimensions,
   Image,
   Animated,
   Easing,
@@ -16,6 +16,7 @@ import {
   Modal,
   TextInput,
 } from 'react-native';
+import { Pressable } from './Press';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
@@ -31,6 +32,7 @@ function placeholderIcon(media, big) {
 }
 import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './theme';
 import { PixelBackground, PixelTexture } from './PixelBackground';
+import { SpiderBackground, SpiderTexture, SpiderOverlay } from './SpiderBackground';
 import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './settings';
 import { pushHistory } from './metrics';
 import Home from './Home';
@@ -324,7 +326,7 @@ function Icon({ item, size = 24, color = '#fff' }) {
   return <Ionicons name={item.icon} size={size} color={color} />;
 }
 
-function usePress(item, onAction) {
+function usePress(item, onAction, bounce = 0) {
   const scale = useRef(new Animated.Value(1)).current;
   const timerRef = useRef(null);
 
@@ -337,7 +339,7 @@ function usePress(item, onAction) {
   useEffect(() => stopRepeat, []);
 
   const spring = (to) =>
-    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 50, bounciness: 0 }).start();
+    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 50, bounciness: bounce }).start();
 
   const startRepeat = () => {
     sendCommand(item.id);
@@ -362,7 +364,7 @@ function usePress(item, onAction) {
 
 function Tile({ item, onAction, width }) {
   const { C, RED, s, shape } = useTheme();
-  const { scale, handlers } = usePress(item, onAction);
+  const { scale, handlers } = usePress(item, onAction, shape.skin === 'spider' ? 12 : 0);
   const tint = tintOf(item, RED, C.text);
   const hasTint = item.danger || item.color;
   return (
@@ -372,11 +374,14 @@ function Tile({ item, onAction, width }) {
         { width },
         shape.pixel
           ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0], extrapolate: 'clamp' }) }] }
+          : shape.skin === 'spider'
+          ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0] }) }, { scale: scale.interpolate({ inputRange: [0.94, 1], outputRange: [0.88, 1] }) }] } // yaylanan basış
           : { transform: [{ scale }] },
         item.accent && s.tileAccent,
         item.danger && s.tileDanger,
       ]}
     >
+      {shape.skin === 'spider' ? <SpiderTexture kind={item.danger ? 'danger' : item.accent ? 'accent' : 'tile'} seed={item.id} w={width} h={100} /> : null}
       {shape.pixel ? <PixelTexture kind={item.danger ? 'redstone' : item.accent ? 'grass' : 'stone'} seed={item.id} w={width} h={100} /> : null}
       <Pressable style={s.tileFill} {...handlers}>
         <View
@@ -831,10 +836,10 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
       visible
       animationType="fade"
       statusBarTranslucent
-      supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
-      <View style={ed.screen}>
+      <SafeAreaView style={ed.screen} edges={['top', 'bottom', 'left', 'right']}>
         <View style={ed.head}>
           <View style={ed.inputWrap}>
             <Pressable onPress={() => setPicking((p) => !p)} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -918,7 +923,7 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
         </ScrollView>
           </>
         )}
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -1105,6 +1110,9 @@ const LyricsBox = React.memo(function LyricsBox({ lyrics, pos }) {
 function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const { C, ACCENT, RED, s, shape, railActive } = useTheme();
   const [pageKey, setPageKey] = useState('home');
+  const { width: winW, height: winH } = useWindowDimensions();
+  const portrait = winH > winW; // telefon dik tutuluyor
+  const narrow = winW < 500; // dar ekran: sağ menü yalnızca simge
   const navigated = useRef(false);
   const lastTouch = useRef(Date.now());
   const [hist, setHist] = useState({});
@@ -1206,8 +1214,15 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     setEditor(null);
   };
 
+  // Ekran yönü: auto = telefonun döndürüldüğü yöne uyar (iki yatay yön + dik); yatay / dik = sabitle
+  const orientPref = (settings.ui && settings.ui.orientation) || 'auto';
   useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => { });
+    if (orientPref === 'landscape') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => { });
+    else if (orientPref === 'portrait') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => { });
+    else ScreenOrientation.unlockAsync().catch(() => { });
+  }, [orientPref]);
+
+  useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 500);
 
     let alive = true;
@@ -1513,10 +1528,10 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     reset: resetTimer,
   };
   const widgetsHidden = settings.widgets.hidden;
-  const railLabels = !!settings.ui.railLabels;
+  const railLabels = !!settings.ui.railLabels && !narrow;
   const railOpen = settings.ui.railOpen !== false;
   const itemH = railLabels ? 66 : 54;
-  const railW = railLabels ? RAIL_W : 72;
+  const railW = railLabels ? RAIL_W : narrow ? 64 : 72;
   const railBtn = { width: 24, height: 24, borderRadius: 12, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.07)' };
   const railFg = (active) => (!active ? C.sub : shape.indicator === 'fill' ? C.onAccent : ACCENT);
   const showIndicator = shape.indicator === 'side' || shape.indicator === 'bottom';
@@ -1524,14 +1539,15 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const idleMs = now - lastTouch.current;
   const dimmed = pageKey === 'home' && settings.dim.after > 0 && idleMs > settings.dim.after * 60000;
 
-  const avail = Math.max(contentW, 560) - GRID_PAD * 2;
+  const avail = Math.max(contentW, 240) - GRID_PAD * 2;
   const rowTiles = shape.tileLayout === 'row';
   const minTile = ({ compact: 116, normal: 132, large: 156 }[settings.ui.tileSize] || 132) + (rowTiles ? 36 : 0);
-  const cols = Math.max(3, Math.floor(avail / minTile));
+  const cols = Math.max(narrow ? 2 : 3, Math.floor(avail / minTile));
   const tileW = Math.floor((avail - cols * shape.gap) / cols);
 
-  const artFull = Math.max(120, Math.min(280, (npH || 330) - 40));
-  const artSmall = Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
+  const compactMedia = contentW > 0 && contentW < 620; // dar ekran: kapak + ses üstte, bilgi ve kontroller altta
+  const artFull = compactMedia ? Math.max(110, Math.min(240, contentW - 190)) : Math.max(120, Math.min(280, (npH || 330) - 40));
+  const artSmall = compactMedia ? artFull : Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
   const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
   const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, LYRICS_H + 10] });
   const renderContent = () => {
@@ -1579,11 +1595,12 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     if (pageKey === 'media') {
       return (
         <View style={s.mediaPage}>
-          <View style={s.nowPlaying} onLayout={(e) => setNpH(e.nativeEvent.layout.height)}>
+          <View style={[s.nowPlaying, compactMedia && s.nowPlayingCol]} onLayout={(e) => setNpH(e.nativeEvent.layout.height)}>
             {/* Dikey ses kaydırıcısı sayfanın en soluna alındı */}
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <VolumeSlider />
 
-            <View style={s.artCol}>
+            <View style={[s.artCol, compactMedia && { width: artFull }]}>
               <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
                 {media.artwork ? (
                   <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
@@ -1597,8 +1614,9 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                 {hasLyrics ? <LyricsBox lyrics={lyrics} pos={lyricPos} /> : null}
               </Animated.View>
             </View>
+            </View>
 
-            <View style={s.npInfo}>
+            <View style={[s.npInfo, compactMedia && s.npInfoCol]}>
               <Text style={s.trackTitle} numberOfLines={1}>
                 {media.title}
               </Text>
@@ -1736,13 +1754,16 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
 
   return (
     <>
-      <SafeAreaView style={s.container} edges={['top', 'bottom', 'left']} onTouchStart={() => { lastTouch.current = Date.now(); }}>
+      <SafeAreaView style={s.container} edges={portrait ? ['top', 'bottom', 'left', 'right'] : ['top', 'left', 'right']} onTouchStart={() => { lastTouch.current = Date.now(); }}>
         <StatusBar hidden />
         {shape.pixel ? <PixelBackground /> : null}
+        {shape.skin === 'spider' ? <SpiderBackground /> : null}
+        {shape.skin === 'spider' ? <SpiderOverlay /> : null}
 
         {railOpen && (
           <View style={[s.rail, { width: railW }]}>
             {shape.pixel ? <PixelTexture kind="wood" seed="rail" w={railW} h={380} /> : null}
+            {shape.skin === 'spider' ? <SpiderTexture kind="rail" seed="rail" w={railW} h={380} /> : null}
             <View style={s.railTop}>
               <Pressable
                 onPress={() => goPage('home')}
@@ -1994,8 +2015,8 @@ function makeStyles(base, tileH) {
       alignItems: 'center',
       paddingHorizontal: rowTiles ? 10 : 0,
     },
-    tileAccent: shape.pixel ? { backgroundColor: 'rgba(63,122,31,0.88)' } : { backgroundColor: ACCENT, borderColor: ACCENT }, // çimen
-    tileDanger: shape.pixel ? { backgroundColor: 'rgba(138,28,20,0.88)' } : { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' }, // kızıltaş
+    tileAccent: shape.pixel ? { backgroundColor: 'rgba(63,122,31,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(240,28,44,0.96)' } : { backgroundColor: ACCENT, borderColor: ACCENT }, // çimen
+    tileDanger: shape.pixel ? { backgroundColor: 'rgba(138,28,20,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(10,3,8,0.94)' } : { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' }, // kızıltaş
     tileIcon: {
       width: rowTiles ? 40 : tileH < 100 ? 44 : 50,
       height: rowTiles ? 40 : tileH < 100 ? 44 : 50,
@@ -2059,6 +2080,8 @@ function makeStyles(base, tileH) {
     artwork: { width: 280, height: 280, ...round(Math.min(shape.card, 40)), backgroundColor: '#1c1c1e' },
     artworkEmpty: { justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.line },
     npInfo: { flex: 1, marginLeft: 40, justifyContent: 'center' },
+    npInfoCol: { flex: 0, marginLeft: 0, marginTop: 24, alignSelf: 'stretch' },
+    nowPlayingCol: { flexDirection: 'column', justifyContent: 'center', paddingHorizontal: 12 },
     trackTitle: { color: C.title, fontSize: shape.font ? 28 : 34, fontWeight: '800', letterSpacing: 0.5, marginBottom: 6, ...font },
     trackArtist: { color: C.sub, fontSize: shape.font ? 18 : 22, fontWeight: '500', opacity: 0.9, ...font },
     progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },

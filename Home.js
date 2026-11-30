@@ -2,16 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   PanResponder,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   Vibration,
   View,
 } from 'react-native';
+import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from './theme';
 import { PixelTexture } from './PixelBackground';
+import { SpiderTexture } from './SpiderBackground';
 import { WIDGET_MAP, packLayout, sizeOf } from './settings';
 import ClockWidget from './clocks';
 import * as Wg from './widgets';
@@ -209,6 +210,7 @@ function DashWidget({
         dragging && { elevation: 16 }, // temanın kendi gölgesini yalnızca sürüklerken ezer
       ]}
     >
+      {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
       {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
       {children}
       {overlay}
@@ -283,7 +285,7 @@ export default function Home({
   const H = size.h;
   const cols = W >= 600 ? 4 : W >= 420 ? 3 : 2;
   const cellW = Math.max(60, (W - PAD * 2 - GAP * (cols - 1)) / cols);
-  const rowH = Math.max(124, Math.min(240, Math.floor((H - PAD * 2 - GAP) / 2)));
+  const rowH = cellW; // kare hücre: 1x1 ve 2x2 tam kare; 2x1, 3x2 gibi boyutlar hücre oranını korur
 
   const { rects, totalH } = useMemo(() => {
     const items = local.map((id) => ({ id, ...sizeOf(id, settings.widgetSizes) }));

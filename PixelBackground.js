@@ -97,7 +97,7 @@ const Scene = React.memo(function Scene({ w, h }) {
 });
 
 /* Adresleri sırayla dener; zaman aşımı / hata olursa sıradakine, hiçbiri olmazsa null */
-function useRemoteImage(urls, timeout) {
+export function useRemoteImage(urls, timeout) {
   const [uri, setUri] = useState(null);
   useEffect(() => {
     let alive = true;
