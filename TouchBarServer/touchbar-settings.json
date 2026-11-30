@@ -1,0 +1,101 @@
+{
+  "settings": {
+    "theme": "ticket",
+    "customAccent": null,
+    "startPage": "home",
+    "clock": {
+      "style": "stacked",
+      "h24": true,
+      "seconds": false
+    },
+    "weather": {
+      "city": "İzmir",
+      "lat": 38.4237,
+      "lon": 27.1428,
+      "unit": "C"
+    },
+    "widgets": {
+      "order": [
+        "clock",
+        "date",
+        "weather",
+        "perf",
+        "media",
+        "quick",
+        "timer",
+        "system",
+        "calendar",
+        "world",
+        "progress",
+        "countdown",
+        "moon",
+        "greeting",
+        "forecast",
+        "hourly",
+        "sun",
+        "wxdetail",
+        "cpu",
+        "ram",
+        "gpu",
+        "network",
+        "storage",
+        "battery",
+        "procs",
+        "volume",
+        "power",
+        "apps",
+        "youtube",
+        "shortcuts",
+        "recents"
+      ],
+      "hidden": [],
+      "locked": false
+    },
+    "widgetSizes": {
+      "clock": "1x1",
+      "perf": "1x1"
+    },
+    "perf": {
+      "metrics": [
+        "cpu",
+        "cpuTemp",
+        "ram",
+        "ramTemp",
+        "gpu",
+        "gpuTemp"
+      ],
+      "chart": "cpu"
+    },
+    "world": [
+      "ist",
+      "lon",
+      "nyc",
+      "tyo"
+    ],
+    "countdown": {
+      "label": "",
+      "date": ""
+    },
+    "favorites": [
+      "copy",
+      "paste",
+      "show_desktop",
+      "tool_shot",
+      "app_chrome",
+      "app_spotify",
+      "lock",
+      "alt_tab"
+    ],
+    "dim": {
+      "after": 0,
+      "level": 0.6
+    },
+    "ui": {
+      "tileSize": "normal",
+      "railLabels": true,
+      "headerStats": true,
+      "haptics": true
+    },
+    "statsMs": 3000
+  }
+}

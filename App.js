@@ -29,19 +29,19 @@ function placeholderIcon(media, big) {
   if (media.kind === 'video') return 'film-outline';
   return big ? 'musical-notes' : 'musical-note';
 }
-import { ThemeContext, buildTheme, useTheme } from './theme';
-import { DEFAULT_SETTINGS, mergeSettings } from './settings';
+import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './theme';
+import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './settings';
+import { pushHistory } from './metrics';
 import Home from './Home';
 import SettingsPage from './SettingsPage';
 
-const SERVER = 'http://172.20.10.3:3000';
+const SERVER = process.env.EXPO_PUBLIC_SERVER_URL || 'http://172.20.10.3:3000';
 const TOKEN = '';
 const SCROLL_UP = 1;
 
 const NEUTRAL_ICON_BG = 'rgba(255,255,255,0.07)';
 const RAIL_W = 90;
 const GRID_PAD = 12;
-const TILE_GAP = 10;
 const THUMB = 20;
 const TOUCH_H = 44;
 const LYRICS_H = 120; // kapak resminin altındaki söz alanı
@@ -314,6 +314,7 @@ const PAGES = [
 const ALL_ITEMS = {};
 PAGES.forEach((p) => (p.items || []).forEach((it) => { if (!ALL_ITEMS[it.id]) ALL_ITEMS[it.id] = it; }));
 const CATS = PAGES.filter((p) => p.items);
+const renderCatalogIcon = (item, size, color) => <Icon item={item} size={size} color={color} />;
 
 function Icon({ item, size = 24, color = '#fff' }) {
   if (item.lib === 'm') return <MaterialCommunityIcons name={item.icon} size={size} color={color} />;
@@ -359,7 +360,7 @@ function usePress(item, onAction) {
 }
 
 function Tile({ item, onAction, width }) {
-  const { C, RED, s } = useTheme();
+  const { C, RED, s, shape } = useTheme();
   const { scale, handlers } = usePress(item, onAction);
   const tint = tintOf(item, RED, C.text);
   const hasTint = item.danger || item.color;
@@ -372,16 +373,16 @@ function Tile({ item, onAction, width }) {
         item.danger && s.tileDanger,
       ]}
     >
-      <Pressable style={s.fill} {...handlers}>
+      <Pressable style={s.tileFill} {...handlers}>
         <View
           style={[
             s.tileIcon,
-            { backgroundColor: item.accent ? 'rgba(255,255,255,0.22)' : hasTint ? tint + '22' : NEUTRAL_ICON_BG },
+            shape.iconFill && { backgroundColor: item.accent ? 'rgba(255,255,255,0.22)' : hasTint ? tint + '22' : NEUTRAL_ICON_BG },
           ]}
         >
-          <Icon item={item} size={28} color={item.accent ? '#fff' : tint} />
+          <Icon item={item} size={shape.tileLayout === 'row' ? 24 : 28} color={item.accent ? C.onAccent : tint} />
         </View>
-        <Text style={[s.tileLabel, item.accent && { color: '#fff' }]} numberOfLines={2}>
+        <Text style={[s.tileLabel, item.accent && { color: C.onAccent }]} numberOfLines={2}>
           {item.label}
         </Text>
         {item.repeat && !item.accent ? <View style={s.repeatDot} /> : null}
@@ -391,31 +392,22 @@ function Tile({ item, onAction, width }) {
 }
 
 function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
-  const { C, RED, s } = useTheme();
+  const { C, RED, s, shape } = useTheme();
   const { scale, handlers } = usePress(item, onAction);
   const tint = tintOf(item, RED, C.text);
   return (
     <Animated.View
       style={[
         s.round,
-        { width: size, height: size, borderRadius: size / 2, transform: [{ scale }] },
+        { width: size, height: size, borderRadius: size * shape.btn, transform: [{ scale }] },
         primary && s.roundPrimary,
         style,
       ]}
     >
       <Pressable style={s.fill} {...handlers} hitSlop={6}>
-        <Icon item={item} size={Math.round(size * 0.45)} color={primary ? '#fff' : tint} />
+        <Icon item={item} size={Math.round(size * 0.45)} color={primary ? C.onAccent : tint} />
       </Pressable>
     </Animated.View>
-  );
-}
-
-function Chip({ children, tone }) {
-  const { s } = useTheme();
-  return (
-    <View style={[s.chip, tone === 'warn' && s.chipWarn]}>
-      <Text style={[s.chipText, tone === 'warn' && { color: '#ffb4ae' }]}>{children}</Text>
-    </View>
   );
 }
 
@@ -609,19 +601,19 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
             <Text style={ed.hText}>İptal</Text>
           </Pressable>
           <Pressable style={[ed.hBtn, ed.hBtnPrimary]} onPress={() => onSave(title.trim() || 'Yeni Sekme', ids)}>
-            <Text style={ed.hText}>Kaydet</Text>
+            <Text style={[ed.hText, { color: C.onAccent }]}>Kaydet</Text>
           </Pressable>
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
           <Pressable onPress={() => setCat('sel')} style={[ed.cat, cat === 'sel' && ed.catActive]}>
-            <Ionicons name="checkmark-circle-outline" size={15} color={cat === 'sel' ? '#fff' : C.sub} />
-            <Text style={[ed.catText, cat === 'sel' && { color: '#fff' }]}>Seçilenler ({ids.length})</Text>
+            <Ionicons name="checkmark-circle-outline" size={15} color={cat === 'sel' ? C.onAccent : C.sub} />
+            <Text style={[ed.catText, cat === 'sel' && { color: C.onAccent }]}>Seçilenler ({ids.length})</Text>
           </Pressable>
           {CATS.map((c) => (
             <Pressable key={c.key} onPress={() => setCat(c.key)} style={[ed.cat, cat === c.key && ed.catActive]}>
-              <Ionicons name={c.icon} size={15} color={cat === c.key ? '#fff' : C.sub} />
-              <Text style={[ed.catText, cat === c.key && { color: '#fff' }]}>{c.title}</Text>
+              <Ionicons name={c.icon} size={15} color={cat === c.key ? C.onAccent : C.sub} />
+              <Text style={[ed.catText, cat === c.key && { color: C.onAccent }]}>{c.title}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -841,11 +833,12 @@ const LyricsBox = React.memo(function LyricsBox({ lyrics, pos }) {
 });
 
 function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
-  const { C, ACCENT, RED, s } = useTheme();
+  const { C, ACCENT, RED, s, shape } = useTheme();
   const [pageKey, setPageKey] = useState('home');
   const navigated = useRef(false);
   const lastTouch = useRef(Date.now());
-  const [cpuHist, setCpuHist] = useState([]);
+  const [hist, setHist] = useState({});
+  const [perfState, setPerfState] = useState({ data: null, missing: false });
   const hapticsRef = useRef(true);
   hapticsRef.current = settings.ui.haptics;
   const [now, setNow] = useState(Date.now());
@@ -984,29 +977,48 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     };
   }, []);
 
+  // Ayrıntılı performans verisi yalnızca ana ekranda onu kullanan bir widget varken istenir
+  const needPerfRef = useRef(false);
+  const needPerf = pageKey === 'home' && PERF_WIDGETS.some((id) => !settings.widgets.hidden.includes(id));
+  needPerfRef.current = needPerf;
+
   useEffect(() => {
     let alive = true;
     let t;
-    const poll = async () => {
+    let lastStats = null;
+    const get = async (path) => {
       const ctrl = new AbortController();
       const to = setTimeout(() => ctrl.abort(), 2500);
       try {
-        const r = await fetch(api('/stats'), { signal: ctrl.signal });
-        const d = await r.json();
-        if (alive) {
-          setStats(d);
-          setCpuHist((h) => [...h.slice(-27), Math.max(0, Math.min(100, d.cpu || 0))]);
-        }
-      } catch (e) { }
-      clearTimeout(to);
-      if (alive) t = setTimeout(poll, settings.statsMs);
+        const r = await fetch(api(path), { signal: ctrl.signal });
+        if (!r.ok) return { httpStatus: r.status };
+        return { data: await r.json() };
+      } catch (e) {
+        return {};
+      } finally {
+        clearTimeout(to);
+      }
+    };
+    const poll = async () => {
+      const wantPerf = needPerfRef.current;
+      const [st, pf] = await Promise.all([get('/stats'), wantPerf ? get('/perf') : null]);
+      if (!alive) return;
+      if (st.data) {
+        lastStats = st.data;
+        setStats(st.data);
+      }
+      if (pf) setPerfState((p) => ({ data: pf.data || (pf.httpStatus ? null : p.data), missing: pf.httpStatus === 404 }));
+      if (st.data || (pf && pf.data)) {
+        setHist((h) => pushHistory(h, pf && pf.data, lastStats));
+      }
+      t = setTimeout(poll, settings.statsMs);
     };
     poll();
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [settings.statsMs]);
+  }, [settings.statsMs, needPerf]);
 
   useEffect(() => {
     if (settingsLoaded && !navigated.current && settings.startPage && settings.startPage !== 'home') {
@@ -1126,8 +1138,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     { id: 'tm_45', label: '45 dk', mode: 'down', min: 45, icon: 'timer-outline' },
   ];
 
-  const clock = new Date(now);
-  const timeText = `${pad(clock.getHours())}:${pad(clock.getMinutes())}`;
   const allPages = useMemo(
     () => [
       { key: 'home', title: 'Ana Sayfa', icon: 'home' },
@@ -1147,7 +1157,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const page = allPages.find((p) => p.key === pageKey) || allPages[0];
   const railPages = allPages.filter((p) => p.key !== 'home' && p.key !== 'prefs');
 
-  const onCmd = useCallback((id, label) => onAction({ id, label }), [onAction]);
+  const onCmd = useCallback((id, label, extra) => onAction({ id, label, ...extra }), [onAction]);
   const onOrderChange = useCallback(
     (visibleOrder) =>
       updateSettings((p) => {
@@ -1167,14 +1177,17 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     reset: resetTimer,
   };
   const widgetsHidden = settings.widgets.hidden;
+  const railFg = (active) => (!active ? C.sub : shape.indicator === 'fill' ? C.onAccent : ACCENT);
+  const showIndicator = shape.indicator === 'side' || shape.indicator === 'bottom';
   const showMini = pageKey !== 'media' && hasTrack && !(pageKey === 'home' && !widgetsHidden.includes('media'));
   const idleMs = now - lastTouch.current;
   const dimmed = pageKey === 'home' && settings.dim.after > 0 && idleMs > settings.dim.after * 60000;
 
   const avail = Math.max(contentW, 560) - GRID_PAD * 2;
-  const minTile = { compact: 116, normal: 132, large: 156 }[settings.ui.tileSize] || 132;
+  const rowTiles = shape.tileLayout === 'row';
+  const minTile = ({ compact: 116, normal: 132, large: 156 }[settings.ui.tileSize] || 132) + (rowTiles ? 36 : 0);
   const cols = Math.max(3, Math.floor(avail / minTile));
-  const tileW = Math.floor((avail - cols * TILE_GAP) / cols);
+  const tileW = Math.floor((avail - cols * shape.gap) / cols);
 
   const artFull = Math.max(120, Math.min(280, (npH || 330) - 40));
   const artSmall = Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
@@ -1186,7 +1199,15 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         <Home
           now={now}
           stats={stats}
-          cpuHist={cpuHist}
+          perf={perfState.data}
+          perfMissing={perfState.missing}
+          hist={hist}
+          update={updateSettings}
+          apiUrl={api}
+          catalog={CATS}
+          itemMap={ALL_ITEMS}
+          renderIcon={renderCatalogIcon}
+          recents={recents}
           media={media}
           hasTrack={hasTrack}
           togglePlay={togglePlay}
@@ -1288,8 +1309,8 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                     onPress={() => setMode(m.mode, m.min)}
                     style={[s.modeChip, active && s.modeChipActive]}
                   >
-                    <Ionicons name={m.icon} size={17} color={active ? '#fff' : C.sub} />
-                    <Text style={[s.modeChipText, active && { color: '#fff' }]}>{m.label}</Text>
+                    <Ionicons name={m.icon} size={17} color={active ? C.onAccent : C.sub} />
+                    <Text style={[s.modeChipText, active && { color: C.onAccent }]}>{m.label}</Text>
                   </Pressable>
                 );
               })}
@@ -1382,8 +1403,8 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
               onPress={() => goPage('home')}
               style={[s.railItem, pageKey === 'home' && s.railItemActive, { marginBottom: 0 }]}
             >
-              {pageKey === 'home' && <View style={s.railIndicator} />}
-              <Ionicons name={pageKey === 'home' ? 'home' : 'home-outline'} size={27} color={pageKey === 'home' ? ACCENT : C.sub} />
+              {pageKey === 'home' && showIndicator && <View style={s.railIndicator} />}
+              <Ionicons name={pageKey === 'home' ? 'home' : 'home-outline'} size={27} color={railFg(pageKey === 'home')} />
               {settings.ui.railLabels && (
                 <Text style={[s.railLabel, pageKey === 'home' && s.railLabelActive]} numberOfLines={1}>
                   Ana Sayfa
@@ -1402,8 +1423,8 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   onLongPress={p.custom ? () => openEditTab(p.tab) : undefined}
                   style={[s.railItem, active && s.railItemActive]}
                 >
-                  {active && <View style={s.railIndicator} />}
-                  <Ionicons name={p.icon} size={26} color={active ? ACCENT : C.sub} />
+                  {active && showIndicator && <View style={s.railIndicator} />}
+                  <Ionicons name={p.icon} size={26} color={railFg(active)} />
                   {settings.ui.railLabels && (
                     <Text style={[s.railLabel, active && s.railLabelActive]} numberOfLines={1}>
                       {p.title}
@@ -1423,8 +1444,8 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
               onPress={() => goPage('prefs')}
               style={[s.railItem, pageKey === 'prefs' && s.railItemActive, { marginBottom: 0 }]}
             >
-              {pageKey === 'prefs' && <View style={s.railIndicator} />}
-              <Ionicons name={pageKey === 'prefs' ? 'settings' : 'settings-outline'} size={26} color={pageKey === 'prefs' ? ACCENT : C.sub} />
+              {pageKey === 'prefs' && showIndicator && <View style={s.railIndicator} />}
+              <Ionicons name={pageKey === 'prefs' ? 'settings' : 'settings-outline'} size={26} color={railFg(pageKey === 'prefs')} />
               {settings.ui.railLabels && (
                 <Text style={[s.railLabel, pageKey === 'prefs' && s.railLabelActive]} numberOfLines={1}>
                   Ayarlar
@@ -1435,30 +1456,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         </View>
 
         <View style={s.main} onLayout={(e) => setContentW(e.nativeEvent.layout.width)}>
-          <View style={s.header}>
-            <View style={s.headerLeft}>
-              <View style={[s.dot, { backgroundColor: connected ? C.green : RED }]} />
-              <Text style={s.headerTitle} numberOfLines={1}>
-                {connected ? page.title : 'Bağlantı yok'}
-              </Text>
-            </View>
-            <View style={s.headerRight}>
-              {stats && settings.ui.headerStats && <Chip tone={stats.cpu > 85 ? 'warn' : undefined}>CPU {stats.cpu}%</Chip>}
-              {stats && settings.ui.headerStats && (
-                <Chip>
-                  RAM {stats.ramUsed}/{stats.ramTotal} GB
-                </Chip>
-              )}
-              {stats && settings.ui.headerStats && stats.battery && (
-                <Chip tone={stats.battery.percent <= 15 && !stats.battery.charging ? 'warn' : undefined}>
-                  {stats.battery.charging ? '⚡ ' : ''}%{stats.battery.percent}
-                </Chip>
-              )}
-              <Text style={s.timeText}>{timeText}</Text>
-            </View>
-          </View>
-
-          <View style={s.content}>{renderContent()}</View>
+          <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
 
           {showMini && (
             <View style={s.mini}>
@@ -1490,6 +1488,13 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
               <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={46} />
             </View>
           )}
+
+          {/* Bağlantı durumu: yeşil = PC çalışıyor, kırmızı = bağlantı yok */}
+          <View
+            pointerEvents="none"
+            style={[s.dot, { backgroundColor: connected ? C.green : RED }]}
+            accessibilityLabel={connected ? 'PC bağlı' : 'Bağlantı yok'}
+          />
         </View>
 
         {editor && (
@@ -1519,73 +1524,91 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   );
 }
 
-function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
+function makeStyles(base, tileH) {
+  const { C, ACCENT, RED, railActive, tileOn, shape } = base;
+  const font = fontOf(shape);
+  const caps = shape.caps ? { textTransform: 'uppercase', letterSpacing: 0.4 } : null;
+  const rowTiles = shape.tileLayout === 'row';
+  const box = (r, o) => surface(base, r, o);
+  const round = (r) => corners(shape, r);
+  // Menü görünümü: düz çubuk, yüzen panel ya da şeffaf
+  const railLook =
+    shape.rail === 'float'
+      ? { backgroundColor: C.rail, margin: 8, ...box(Math.min(shape.card, 30)) }
+      : shape.rail === 'clear'
+        ? { backgroundColor: 'transparent', borderLeftWidth: 1, borderLeftColor: C.line, borderStyle: 'solid' }
+        : { backgroundColor: C.rail, borderLeftWidth: Math.max(1, shape.bw), borderLeftColor: C.line };
   const s = StyleSheet.create({
     container: { flex: 1, flexDirection: 'row-reverse', backgroundColor: C.bg,},
     fill: { flex: 1, width: '100%', justifyContent: 'center', alignItems: 'center'},
 
-    rail: { width: RAIL_W, backgroundColor: C.rail, borderLeftWidth: 1, borderLeftColor: C.line },
+    rail: { width: RAIL_W, overflow: 'hidden', ...railLook },
     railContent: { paddingVertical: 8, paddingHorizontal: 10 },
     railItem: {
       height: 66,
       marginBottom: 6,
-      borderRadius: 12,
+      ...round(Math.min(shape.tile, 22)),
       justifyContent: 'center',
       alignItems: 'center',
       overflow: 'hidden',
     },
-    railItemActive: { backgroundColor: railActive },
+    railItemActive: { backgroundColor: shape.indicator === 'fill' ? ACCENT : railActive },
     railTop: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: C.line },
     railBottom: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 8, borderTopWidth: 1, borderTopColor: C.line },
-    railIndicator: { position: 'absolute', right: 0, top: 16, bottom: 16, width: 4, borderRadius: 2, backgroundColor: ACCENT },
-    railLabel: { color: C.sub, fontSize: 11.5, fontWeight: '600', marginTop: 5, paddingHorizontal: 4 },
-    railLabelActive: { color: '#fff' },
+    railIndicator:
+      shape.indicator === 'bottom'
+        ? { position: 'absolute', left: 18, right: 18, bottom: 0, height: 3, borderRadius: 2, backgroundColor: ACCENT }
+        : { position: 'absolute', right: 0, top: 16, bottom: 16, width: 4, borderRadius: 2, backgroundColor: ACCENT },
+    railLabel: { color: C.sub, fontSize: shape.font ? 10 : 11.5, fontWeight: '600', marginTop: 5, paddingHorizontal: 4, ...font, ...caps },
+    railLabelActive: { color: shape.indicator === 'fill' ? C.onAccent : '#fff' },
 
     main: { flex: 1 },
-    header: {
-      height: 24,
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingHorizontal: 10,
-      paddingTop: 0,
-    },
-    headerLeft: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
-    headerTitle: { color: C.text, fontSize: 21, fontWeight: '700', letterSpacing: 0.2 },
-    dot: { width: 8, height: 8, borderRadius: 4, marginRight: 10 },
-    headerRight: { flexDirection: 'row', alignItems: 'center' },
-    chip: {
-      backgroundColor: 'rgba(255,255,255,0.07)',
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderRadius: 10,
-      marginRight: 6,
-    },
-    chipWarn: { backgroundColor: 'rgba(255,69,58,0.22)' },
-    chipText: { color: '#c7c7cc', fontSize: 11.5, fontWeight: '600' },
-    timeText: { color: C.text, fontSize: 14, fontWeight: '600', marginLeft: 6, fontVariant: ['tabular-nums'] },
+    dot: { position: 'absolute', top: 4, left: 4, width: 8, height: 8, borderRadius: 4, zIndex: 40, elevation: 40 },
     content: { flex: 1 },
+    contentPad: { paddingTop: 10 },
 
-    grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_PAD - TILE_GAP / 2, paddingBottom: 12 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: 12 },
     tile: {
-      height: tileH,
-      margin: TILE_GAP / 2,
+      height: rowTiles ? Math.round(tileH * 0.7) : tileH,
+      margin: shape.gap / 2,
       backgroundColor: C.key,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: C.line,
+      ...box(shape.tile),
       overflow: 'hidden',
     },
+    tileFill: {
+      flex: 1,
+      width: '100%',
+      flexDirection: rowTiles ? 'row' : 'column',
+      justifyContent: rowTiles ? 'flex-start' : 'center',
+      alignItems: 'center',
+      paddingHorizontal: rowTiles ? 10 : 0,
+    },
     tileAccent: { backgroundColor: ACCENT, borderColor: ACCENT },
-    tileDanger: { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.25)' },
-    tileIcon: { width: 50, height: 50, borderRadius: 25, justifyContent: 'center', alignItems: 'center' },
-    tileLabel: { color: '#e5e5ea', fontSize: 12.5, fontWeight: '600', marginTop: 8, paddingHorizontal: 6, textAlign: 'center' },
+    tileDanger: { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' },
+    tileIcon: {
+      width: rowTiles ? 40 : tileH < 100 ? 44 : 50,
+      height: rowTiles ? 40 : tileH < 100 ? 44 : 50,
+      borderRadius: (rowTiles ? 40 : tileH < 100 ? 44 : 50) * shape.icon,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    tileLabel: {
+      color: '#e5e5ea',
+      fontSize: shape.font || shape.caps ? 11 : 12.5,
+      fontWeight: '600',
+      marginTop: rowTiles ? 0 : 8,
+      paddingHorizontal: 6,
+      textAlign: rowTiles ? 'left' : 'center',
+      flexShrink: 1,
+      ...font,
+      ...caps,
+    },
     repeatDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)' },
-    emptyText: { color: C.dim, fontSize: 13, padding: 16 },
+    emptyText: { color: C.dim, fontSize: 13, padding: 16, ...font },
 
     round: {
       backgroundColor: C.keyHi,
-      borderWidth: 1,
+      borderWidth: Math.min(shape.bw, 2),
       borderColor: C.line,
       overflow: 'hidden',
       marginHorizontal: 6,
@@ -1608,15 +1631,13 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       marginHorizontal: 10,
       marginVertical: 10,
       backgroundColor: C.card, // Tema uyumlu renk
-      borderRadius: 30,
-      borderWidth: 1,
-      borderColor: C.line, 
+      ...box(Math.min(shape.card, 30)),
     },
     artCol: { width: 250, alignItems: 'center', justifyContent: 'center' },
     lyricsBox: { height: LYRICS_H, width: '100%', justifyContent: 'center', alignItems: 'center', marginTop: 10, paddingHorizontal: 4 },
     lyricHint: { height: LYRICS_H, width: '100%', color: C.dim, fontSize: 13, textAlign: 'center', textAlignVertical: 'center', marginTop: 10, lineHeight: LYRICS_H },
-    lyricSide: { color: C.sub, fontSize: 10, opacity: 0.5, textAlign: 'center', width: '100%' },
-    lyricCur: { color: C.text, fontSize: 20, fontWeight: '800', textAlign: 'center', marginVertical: 5, width: '100%' },
+    lyricSide: { color: C.sub, fontSize: 10, opacity: 0.5, textAlign: 'center', width: '100%', ...font },
+    lyricCur: { color: C.text, fontSize: 20, fontWeight: '800', textAlign: 'center', marginVertical: 5, width: '100%', ...font },
     artworkContainer: {
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 12 },
@@ -1624,14 +1645,14 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       shadowRadius: 20,
       elevation: 10,
     },
-    artwork: { width: 280, height: 280, borderRadius: 24, backgroundColor: '#1c1c1e' },
+    artwork: { width: 280, height: 280, ...round(Math.min(shape.card, 40)), backgroundColor: '#1c1c1e' },
     artworkEmpty: { justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.line },
     npInfo: { flex: 1, marginLeft: 40, justifyContent: 'center' },
-    trackTitle: { color: C.title, fontSize: 34, fontWeight: '800', letterSpacing: 0.5, marginBottom: 6 },
-    trackArtist: { color: C.sub, fontSize: 22, fontWeight: '500', opacity: 0.9 },
+    trackTitle: { color: C.title, fontSize: shape.font ? 28 : 34, fontWeight: '800', letterSpacing: 0.5, marginBottom: 6, ...font },
+    trackArtist: { color: C.sub, fontSize: shape.font ? 18 : 22, fontWeight: '500', opacity: 0.9, ...font },
     progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },
     progressTouch: { flex: 1, height: TOUCH_H, justifyContent: 'center', marginHorizontal: 8 },
-    progressBg: { height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
+    progressBg: { height: shape.track, borderRadius: shape.card === 0 ? 0 : shape.track / 2, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
     progressFill: { height: '100%', backgroundColor: ACCENT, borderRadius: 3 },
     thumb: {
       position: 'absolute',
@@ -1639,7 +1660,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       top: (TOUCH_H - THUMB) / 2,
       width: THUMB,
       height: THUMB,
-      borderRadius: THUMB / 2,
+      borderRadius: THUMB * shape.btn,
       backgroundColor: '#fff',
       borderWidth: 2,
       borderColor: ACCENT,
@@ -1665,9 +1686,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       paddingVertical: 14,
       paddingHorizontal: 10,
       backgroundColor: C.card,
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: C.line,
+      ...box(Math.min(shape.card, 20)),
       marginRight: 20,
       justifyContent: 'center',
     },
@@ -1701,7 +1720,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       position: 'absolute',
       width: 20,
       height: 20,
-      borderRadius: 10,
+      borderRadius: 20 * shape.btn,
       backgroundColor: '#fff',
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 2 },
@@ -1716,18 +1735,18 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       height: 70,
       marginHorizontal: GRID_PAD,
       marginBottom: 5,
-      paddingHorizontal: 21,
+      paddingLeft: 12,
+      paddingRight: 12,
+
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: C.card,
-      borderRadius: 15,
-      borderWidth: 1,
-      borderColor: C.line,
+      ...box(Math.min(shape.tile, 24)),
     },
     miniInfo: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-    miniArt: { width: 60, height: 60, borderRadius: 15, backgroundColor: '#1c1c1e' },
-    miniTitle: { color: C.text, fontSize: 20, fontWeight: '700' },
-    miniArtist: { color: C.sub, fontSize: 15, marginTop: 1 },
+    miniArt: { width: 56, height: 56, ...round(Math.min(shape.tile, 16)), backgroundColor: '#1c1c1e' },
+    miniTitle: { color: C.text, fontSize: shape.font ? 17 : 20, fontWeight: '700', ...font },
+    miniArtist: { color: C.sub, fontSize: shape.font ? 13 : 15, marginTop: 1, ...font },
 
     timer: {
       flex: 1,
@@ -1737,13 +1756,11 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       marginBottom: 12,
       padding: 18,
       backgroundColor: C.card,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: C.line,
+      ...box(Math.min(shape.card, 28)),
     },
     timerLeft: { flex: 1 },
-    timerText: { color: C.text, fontSize: 58, fontWeight: '200', fontVariant: ['tabular-nums'] },
-    timerSub: { color: C.sub, fontSize: 12, marginTop: 2 },
+    timerText: { color: C.text, fontSize: 58, fontWeight: '200', fontVariant: ['tabular-nums'], ...font },
+    timerSub: { color: C.sub, fontSize: 12, marginTop: 2, ...font },
     timerBtns: { alignItems: 'center', marginLeft: 12 },
     modeChip: {
       flexDirection: 'row',
@@ -1751,11 +1768,11 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       height: 44,
       paddingHorizontal: 18,
       marginRight: 10,
-      borderRadius: 22,
+      ...round(Math.min(shape.tile, 22)),
       backgroundColor: 'rgba(255,255,255,0.07)',
     },
     modeChipActive: { backgroundColor: ACCENT },
-    modeChipText: { color: C.sub, fontSize: 14, fontWeight: '600', marginLeft: 6 },
+    modeChipText: { color: C.sub, fontSize: 14, fontWeight: '600', marginLeft: 6, ...font },
 
     searchBox: {
       flexDirection: 'row',
@@ -1764,12 +1781,10 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       marginHorizontal: GRID_PAD,
       marginBottom: 6,
       paddingHorizontal: 14,
-      borderRadius: 14,
       backgroundColor: C.key,
-      borderWidth: 1,
-      borderColor: C.line,
+      ...box(Math.min(shape.tile, 24)),
     },
-    searchInput: { flex: 1, color: C.text, fontSize: 16, marginLeft: 10, paddingVertical: 0 },
+    searchInput: { flex: 1, color: C.text, fontSize: 16, marginLeft: 10, paddingVertical: 0, ...font },
     sectionLabel: {
       color: C.sub,
       fontSize: 11,
@@ -1788,12 +1803,12 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       backgroundColor: 'rgba(48,48,52,0.97)',
       paddingHorizontal: 18,
       paddingVertical: 10,
-      borderRadius: 20,
+      ...round(Math.min(shape.tile, 20)),
       borderWidth: 1,
       borderColor: C.line,
       maxWidth: '70%',
     },
-    toastText: { color: '#fff', fontSize: 13, fontWeight: '500', textAlign: 'center' },
+    toastText: { color: '#fff', fontSize: 13, fontWeight: '500', textAlign: 'center', ...font },
   });
 
   const ed = StyleSheet.create({
@@ -1804,7 +1819,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       flexDirection: 'row',
       alignItems: 'center',
       height: 48,
-      borderRadius: 12,
+      ...round(Math.min(shape.tile, 18)),
       backgroundColor: C.key,
       paddingHorizontal: 12,
       marginRight: 8,
@@ -1813,7 +1828,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
     hBtn: {
       height: 48,
       paddingHorizontal: 20,
-      borderRadius: 12,
+      ...round(Math.min(shape.tile, 18)),
       justifyContent: 'center',
       alignItems: 'center',
       marginLeft: 6,
@@ -1829,7 +1844,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       height: 42,
       paddingHorizontal: 16,
       marginRight: 8,
-      borderRadius: 16,
+      ...round(Math.min(shape.tile, 16)),
       backgroundColor: 'rgba(255,255,255,0.07)',
     },
     catActive: { backgroundColor: ACCENT },
@@ -1839,7 +1854,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       width: 116,
       height: 88,
       margin: 4,
-      borderRadius: 14,
+      ...round(Math.min(shape.tile, 22)),
       backgroundColor: C.key,
       borderWidth: 1.5,
       borderColor: 'transparent',
@@ -1861,7 +1876,7 @@ function makeStyles({ C, ACCENT, RED, railActive, tileOn }, tileH) {
       alignItems: 'center',
       paddingHorizontal: 4,
     },
-    badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
+    badgeText: { color: C.onAccent, fontSize: 10, fontWeight: '800' },
     arrows: { position: 'absolute', bottom: 2, left: 2, right: 2, flexDirection: 'row', justifyContent: 'space-between' },
     arrow: { width: 28, height: 22, justifyContent: 'center', alignItems: 'center' },
   });
