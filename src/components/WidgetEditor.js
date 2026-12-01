@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
-import { useTheme, surface, fontOf } from './theme';
-import { PixelTexture } from './PixelBackground';
-import { SpiderTexture } from './SpiderBackground';
-import { WIDGET_MAP, CLOCK_STYLES, WORLD_CITIES, sizeOf } from './settings';
-import { METRICS, METRIC_MAP } from './metrics';
+import { useTheme, surface, fontOf } from '../themes/theme';
+import { PixelTexture } from '../themes/PixelBackground';
+import { SpiderTexture } from '../themes/SpiderBackground';
+import { WIDGET_MAP, CLOCK_STYLES, WORLD_CITIES, sizeOf } from '../data/settings';
+import { METRICS, METRIC_MAP } from '../data/metrics';
 
 /* Ana ekran düzenleme pencereleri: widget ayarları ve widget ekleme */
 

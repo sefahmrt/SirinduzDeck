@@ -16,7 +16,7 @@ import {
   Modal,
   TextInput,
 } from 'react-native';
-import { Pressable } from './Press';
+import { Pressable } from './src/components/Press';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
@@ -30,13 +30,13 @@ function placeholderIcon(media, big) {
   if (media.kind === 'video') return 'film-outline';
   return big ? 'musical-notes' : 'musical-note';
 }
-import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './theme';
-import { PixelBackground, PixelTexture } from './PixelBackground';
-import { SpiderBackground, SpiderTexture, SpiderOverlay } from './SpiderBackground';
-import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './settings';
-import { pushHistory } from './metrics';
-import Home from './Home';
-import SettingsPage from './SettingsPage';
+import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './src/themes/theme';
+import { PixelBackground, PixelTexture } from './src/themes/PixelBackground';
+import { SpiderBackground, SpiderTexture, SpiderOverlay } from './src/themes/SpiderBackground';
+import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './src/data/settings';
+import { pushHistory } from './src/data/metrics';
+import Home from './src/screens/Home';
+import SettingsPage from './src/screens/SettingsPage';
 
 const SERVER = process.env.EXPO_PUBLIC_SERVER_URL || 'http://172.20.10.3:3000';
 const TOKEN = '';

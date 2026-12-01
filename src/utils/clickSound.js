@@ -9,7 +9,7 @@ function init() {
   if (pool || broken) return;
   try {
     const audio = require('expo-audio');
-    const src = require('./sounds/mc_click.mp3');
+    const src = require('../../sounds/mc_click.mp3');
     try {
       if (audio.setAudioModeAsync) Promise.resolve(audio.setAudioModeAsync({ playsInSilentMode: true })).catch(() => {});
     } catch (e) {}

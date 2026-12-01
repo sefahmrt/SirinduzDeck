@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
-import { WORLD_CITIES } from './settings';
-import { METRIC_MAP, readMetric, fmtSpeed, fmtUptime } from './metrics';
+import { WORLD_CITIES } from '../data/settings';
+import { METRIC_MAP, readMetric, fmtSpeed, fmtUptime } from '../data/metrics';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];

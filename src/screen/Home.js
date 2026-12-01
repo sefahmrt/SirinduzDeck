@@ -8,15 +8,15 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import { Pressable } from './Press';
+import { Pressable } from '../components/Press';
 import { Ionicons } from '@expo/vector-icons';
-import { useTheme, surface, fontOf } from './theme';
-import { PixelTexture } from './PixelBackground';
-import { SpiderTexture } from './SpiderBackground';
-import { WIDGET_MAP, packLayout, sizeOf } from './settings';
-import ClockWidget from './clocks';
-import * as Wg from './widgets';
-import { WidgetOptions, AddWidget } from './WidgetEditor';
+import { useTheme, surface, fontOf } from '../themes/theme';
+import { PixelTexture } from '../themes/PixelBackground';
+import { SpiderTexture } from '../themes/SpiderBackground';
+import { WIDGET_MAP, packLayout, sizeOf } from '../data/settings';
+import ClockWidget from '../components/clocks';
+import * as Wg from '../components/widgets';
+import { WidgetOptions, AddWidget } from '../components/WidgetEditor';
 
 const PAD = 12;
 

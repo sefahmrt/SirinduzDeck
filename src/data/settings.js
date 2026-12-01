@@ -1,4 +1,4 @@
-import { THEMES } from './theme';
+import { THEMES } from '../themes/theme';
 import { METRIC_IDS, DEFAULT_METRICS } from './metrics';
 
 /*

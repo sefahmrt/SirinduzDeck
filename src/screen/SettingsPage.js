@@ -9,12 +9,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Pressable } from './Press';
+import { Pressable } from '../components/Press';
 import { Ionicons } from '@expo/vector-icons';
-import { ACCENT_PRESETS, THEMES, THEME_IDS, isHex, useTheme } from './theme';
-import { PixelTexture } from './PixelBackground';
-import { SpiderTexture } from './SpiderBackground';
-import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile } from './settings';
+import { ACCENT_PRESETS, THEMES, THEME_IDS, isHex, useTheme } from '../themes/theme';
+import { PixelTexture } from '../themes/PixelBackground';
+import { SpiderTexture } from '../themes/SpiderBackground';
+import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile } from '../data/settings';
 
 const SCtx = React.createContext(null);
 
