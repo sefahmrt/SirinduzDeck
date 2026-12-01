@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "TouchBar",
-    "slug": "TouchBar",
+    "name": "SirinduzDeck",
+    "slug": "SirinduzDeck",
     "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -11,7 +11,7 @@
     },
     "android": {
       "versionCode": 2,
-      "package": "com.sefahmrt.touchbar",
+      "package": "com.sefahmrt.sirinduzdeck",
       "adaptiveIcon": {
         "backgroundColor": "#001F3A",
         "foregroundImage": "./assets/icon.png"
