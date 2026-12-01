@@ -2,7 +2,7 @@
   "expo": {
     "name": "TouchBar",
     "slug": "TouchBar",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -10,12 +10,11 @@
       "supportsTablet": true
     },
     "android": {
+      "versionCode": 2,
       "package": "com.sefahmrt.touchbar",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#001F3A",
+        "foregroundImage": "./assets/icon.png"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
@@ -23,9 +22,6 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
-    },
-    "web": {
-      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-audio",
