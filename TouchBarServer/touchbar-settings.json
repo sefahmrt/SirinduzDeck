@@ -16,9 +16,9 @@
     },
     "widgets": {
       "order": [
+        "clock",
         "date",
         "weather",
-        "clock",
         "perf",
         "media",
         "quick",
@@ -118,7 +118,7 @@
     "ui": {
       "orientation": "auto",
       "tileSize": "large",
-      "railLabels": false,
+      "railLabels": true,
       "railOpen": true,
       "headerStats": true,
       "haptics": true,
