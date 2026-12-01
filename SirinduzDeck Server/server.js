@@ -177,7 +177,7 @@ function handleMedia(d) {
 }
 
 function startMediaWorker() {
-  const file = path.join(os.tmpdir(), 'touchbar-media.ps1');
+  const file = path.join(os.tmpdir(), 'sirinduzdeck-media.ps1');
   fs.writeFileSync(file, MEDIA_PS, 'utf8');
   const ps = spawn(
     'powershell.exe',
@@ -223,7 +223,7 @@ let brightPs = null;
 let brightPending = 0;
 
 function startBrightnessWorker() {
-  const file = path.join(os.tmpdir(), 'touchbar-brightness.ps1');
+  const file = path.join(os.tmpdir(), 'sirinduzdeck-brightness.ps1');
   fs.writeFileSync(file, BRIGHT_PS, 'utf8');
   brightPending = 0;
   brightPs = spawn(
@@ -288,7 +288,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 let seekPs = null;
 
 function startSeekWorker() {
-  const file = path.join(os.tmpdir(), 'touchbar-seek.ps1');
+  const file = path.join(os.tmpdir(), 'sirinduzdeck-seek.ps1');
   fs.writeFileSync(file, SEEK_PS, 'utf8');
   seekPs = spawn(
     'powershell.exe',
@@ -350,7 +350,7 @@ app.get('/control', async (req, res) => {
   }
 });
 
-const TABS_FILE = path.join(__dirname, 'touchbar-tabs.json');
+const TABS_FILE = path.join(__dirname, 'sirinduzdeck-tabs.json');
 let customTabs = [];
 try {
   const d = JSON.parse(fs.readFileSync(TABS_FILE, 'utf8'));
@@ -383,7 +383,7 @@ app.post('/tabs', (req, res) => {
   }
 });
 
-const SETTINGS_FILE = path.join(__dirname, 'touchbar-settings.json');
+const SETTINGS_FILE = path.join(__dirname, 'sirinduzdeck-settings.json');
 let appSettings = null;
 try {
   const d = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
@@ -552,7 +552,7 @@ async function getJsonHttps(url, timeout = 5000, headers) {
 
 function getJsonOnce(url, timeout = 7000, headers) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { timeout, headers: headers || { 'User-Agent': 'TouchBarRemote/1.0', Accept: 'application/json' } }, (res) => {
+    const req = https.get(url, { timeout, headers: headers || { 'User-Agent': 'SirinduzDeckRemote/1.0', Accept: 'application/json' } }, (res) => {
       if (res.statusCode === 404) {
         res.resume();
         return resolve(null);
@@ -790,7 +790,7 @@ function startVolumeReader() {
     console.log('[ses-oku] okunamadı, ses senkronu kapalı (kontrol yine de çalışır).');
     return;
   }
-  const file = path.join(os.tmpdir(), 'touchbar-volread.ps1');
+  const file = path.join(os.tmpdir(), 'sirinduzdeck-volread.ps1');
   fs.writeFileSync(file, VOLREAD_PS, 'utf8');
   let gotValue = false;
   let psExe = 'powershell.exe';
