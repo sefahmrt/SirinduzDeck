@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -15,8 +15,19 @@ import { ACCENT_PRESETS, THEMES, THEME_IDS, isHex, useTheme } from '../themes/th
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
 import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile } from '../data/settings';
+import { setServerUrl } from '../utils/serverUrl';
 
 const SCtx = React.createContext(null);
+
+function normalizeIpInput(raw) {
+  let v = String(raw || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = `http://${v}`;
+  v = v.replace(/\/+$/, '');
+  const hostPart = v.replace(/^https?:\/\//i, '');
+  if (!/:\d+$/.test(hostPart)) v = `${v}:3000`;
+  return v;
+}
 
 function Card({ icon, title, children }) {
   const { st, ACCENT, px, sp } = React.useContext(SCtx);
@@ -76,15 +87,20 @@ function Toggle({ value, onChange }) {
 
 export default function SettingsPage({ settings, update, connected, stats, serverUrl, apiUrl, onResetAll, showToast }) {
   const { C, ACCENT, RED, shape } = useTheme();
-  const px = !!(shape && shape.pixel); // piksel/blok teması
-  const sp = !!(shape && shape.skin === 'spider'); // Örümcek Adam teması
+  const px = !!(shape && shape.pixel);
+  const sp = !!(shape && shape.skin === 'spider');
   const R = (n) => (px ? 0 : n);
   const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
   const [hex, setHex] = useState(settings.customAccent || '');
+  const [ipInput, setIpInput] = useState(serverUrl || '');
   const [cityQ, setCityQ] = useState('');
   const [cityRes, setCityRes] = useState([]);
   const [searching, setSearching] = useState(false);
   const [ping, setPing] = useState(null);
+
+  useEffect(() => {
+    setIpInput(serverUrl || '');
+  }, [serverUrl]);
 
   const st = useMemo(
     () =>
@@ -242,11 +258,20 @@ export default function SettingsPage({ settings, update, connected, stats, serve
     [C, ACCENT, px, sp]
   );
 
-  /* ---- yardımcılar ---- */
   const set = (k, v) => update((p) => ({ ...p, [k]: v }));
   const setIn = (k, sub) => update((p) => ({ ...p, [k]: { ...p[k], ...sub } }));
 
-  /* ---- hava durumu: şehir arama ---- */
+  const saveServerIp = async () => {
+    const normalized = normalizeIpInput(ipInput);
+    if (!normalized) {
+      showToast('Geçerli bir IP veya adres gir');
+      return;
+    }
+    setIpInput(normalized);
+    await setServerUrl(normalized);
+    showToast(`Sunucu adresi: ${normalized}`);
+  };
+
   const searchCity = async () => {
     const q = cityQ.trim();
     if (!q) return;
@@ -271,7 +296,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
     showToast(`Konum: ${c.name}`);
   };
 
-  /* ---- vurgu rengi ---- */
   const applyHex = (v) => {
     setHex(v);
     const full = v.startsWith('#') ? v : '#' + v;
@@ -282,7 +306,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
     set('customAccent', null);
   };
 
-  /* ---- bağlantı testi ---- */
   const testConn = async () => {
     setPing('…');
     const t0 = Date.now();
@@ -308,8 +331,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
   return (
     <SCtx.Provider value={{ st, ACCENT, px, sp }}>
     <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-      {/* ---------------- GÖRÜNÜM ---------------- */}
-      {/* ---------------- DÜZEN PROFİLLERİ ---------------- */}
       <Card icon="albums-outline" title="DÜZEN PROFİLLERİ">
         <Row
           first
@@ -447,7 +468,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         </View>
       </Card>
 
-      {/* ---------------- ANA EKRAN ---------------- */}
       <Card icon="home-outline" title="ANA EKRAN">
         <Row first label="Saat stili">
           <Seg
@@ -526,7 +546,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         </View>
       </Card>
 
-      {/* ---------------- HAVA DURUMU ---------------- */}
       <Card icon="partly-sunny-outline" title="HAVA DURUMU">
         <Row first label="Konum" sub="Telefonun interneti kullanılır (Open-Meteo)">
           <Text style={[st.label, { color: ACCENT }]}>{settings.weather.city}</Text>
@@ -568,7 +587,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         </Row>
       </Card>
 
-      {/* ---------------- ARAYÜZ ---------------- */}
       <Card icon="options-outline" title="ARAYÜZ">
         <Row first label="Açılış sayfası">
           <Seg
@@ -651,7 +669,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         </Row>
       </Card>
 
-      {/* ---------------- BAĞLANTI ---------------- */}
       <Card icon="wifi-outline" title="BAĞLANTI">
         <Row first label="Durum">
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -659,9 +676,27 @@ export default function SettingsPage({ settings, update, connected, stats, serve
             <Text style={st.label}>{connected ? 'Bağlı' : 'Bağlantı yok'}</Text>
           </View>
         </Row>
-        <Row label="Sunucu" sub="Değiştirmek için App.js içindeki SERVER sabitini düzenle">
-          <Text style={[st.sub, { marginTop: 0 }]}>{serverUrl}</Text>
-        </Row>
+        <View style={st.rowCol}>
+          <Text style={st.label}>Sunucu IP / Adresi</Text>
+          <Text style={st.sub}>Aktif: {serverUrl}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+            <TextInput
+              style={st.input}
+              value={ipInput}
+              onChangeText={setIpInput}
+              placeholder="172.20.10.3:3000"
+              placeholderTextColor={C.dim}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="done"
+              onSubmitEditing={saveServerIp}
+            />
+            <Pressable style={[st.btn, st.btnPrimary]} onPress={saveServerIp}>
+              <Text style={st.btnText}>Kaydet</Text>
+            </Pressable>
+          </View>
+        </View>
         {stats && stats.host ? (
           <Row label="Bilgisayar">
             <Text style={st.sub}>
@@ -679,7 +714,6 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         </Row>
       </Card>
 
-      {/* ---------------- SIFIRLA ---------------- */}
       <Card icon="refresh-outline" title="SIFIRLA">
         <Row first label="Tüm ayarları varsayılana döndür" sub="Tema, widget düzeni ve tercihler. Özel sekmeler korunur.">
           <Pressable style={[st.btn, st.btnDanger]} onPress={confirmReset}>

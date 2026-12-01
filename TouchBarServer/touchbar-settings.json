@@ -1,6 +1,6 @@
 {
   "settings": {
-    "theme": "schematic",
+    "theme": "ocean",
     "customAccent": null,
     "startPage": "home",
     "clock": {
@@ -122,7 +122,7 @@
       "railOpen": true,
       "headerStats": true,
       "haptics": true,
-      "sounds": true
+      "sounds": false
     },
     "profile": "power",
     "railHidden": [],

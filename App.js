@@ -17,6 +17,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Pressable } from './src/components/Press';
+import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
 import { setSoundEnabled } from './src/utils/clickSound';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -39,7 +40,20 @@ import { pushHistory } from './src/data/metrics';
 import Home from './src/screens/Home';
 import SettingsPage from './src/screens/SettingsPage';
 
-const SERVER = process.env.EXPO_PUBLIC_SERVER_URL || 'http://172.20.10.3:3000';
+if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
+  const prevHandler = ErrorUtils.getGlobalHandler();
+  ErrorUtils.setGlobalHandler((error, isFatal) => {
+    const msg = String((error && error.message) || '');
+    if (msg.includes('immutable') || msg.includes('frozen') || msg.includes('actualDuration') || msg.includes('lanes')) {
+      return;
+    }
+    if (prevHandler) prevHandler(error, isFatal);
+  });
+}
+
+
+
+import { getServerUrl, loadSavedServerUrl, subscribeServerUrl } from './src/utils/serverUrl';
 const TOKEN = '';
 const SCROLL_UP = 1;
 
@@ -62,8 +76,10 @@ const fmtHMS = (s) => {
   return h > 0 ? `${h}:${pad(m)}:${pad(t % 60)}` : `${pad(m)}:${pad(t % 60)}`;
 };
 
-const api = (path) =>
-  `${SERVER}${path}${TOKEN ? (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN) : ''}`;
+const api = (path) => {
+  const base = getServerUrl();
+  return `${base}${path}${TOKEN ? (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN) : ''}`;
+};
 
 async function sendCommand(action) {
   try {
@@ -1152,6 +1168,13 @@ const LyricsBox = React.memo(function LyricsBox({ lyrics, pos }) {
 function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const { C, ACCENT, RED, s, shape, railActive } = useTheme();
   const [pageKey, setPageKey] = useState('home');
+  const [serverUrl, setServerUrlState] = useState(() => getServerUrl());
+
+  useEffect(() => {
+    return subscribeServerUrl((nextUrl) => {
+      setServerUrlState(nextUrl);
+    });
+  }, []);
   const { width: winW, height: winH } = useWindowDimensions();
   const portrait = winH > winW; // telefon dik tutuluyor
   const narrow = winW < 500; // dar ekran: sağ menü yalnızca simge
@@ -1218,7 +1241,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       alive = false;
       clearTimeout(t);
     };
-  }, []);
+  }, [serverUrl]);
 
   const saveTabs = useCallback(
     (tabs) => {
@@ -1308,7 +1331,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       clearTimeout(toastTimer.current);
       clearInterval(tick);
     };
-  }, []);
+  }, [serverUrl]);
 
   // Ayrıntılı performans verisi yalnızca ana ekranda onu kullanan bir widget varken istenir
   const needPerfRef = useRef(false);
@@ -1399,6 +1422,13 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
 
   const [lyrics, setLyrics] = useState(null);
   const [npH, setNpH] = useState(0);
+  const [ytFullscreen, setYtFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (pageKey !== 'media' || !(media.youtube && media.youtube.videoId)) {
+      setYtFullscreen(false);
+    }
+  }, [pageKey, media.youtube && media.youtube.videoId]);
   const lyrAnim = useRef(new Animated.Value(0)).current;
   const lyricKey = hasTrack ? `${media.title}|${media.artist}|${Math.round((media.duration || 0) / 5)}` : '';
   useEffect(() => {
@@ -1632,7 +1662,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
           update={updateSettings}
           connected={connected}
           stats={stats}
-          serverUrl={SERVER}
+          serverUrl={serverUrl}
           apiUrl={api}
           onResetAll={resetSettings}
           showToast={showToast}
@@ -1641,28 +1671,148 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     }
 
     if (pageKey === 'media') {
+      const isYtActive = Boolean(media.youtube && media.youtube.videoId);
+      const artFull = hVol
+        ? Math.max(130, Math.min(340, contentW - 48, (npH || 600) - 400))
+        : compactMedia
+        ? Math.max(110, Math.min(240, contentW - 190))
+        : Math.max(120, Math.min(280, (npH || 330) - 40));
+      const artSmall = hVol
+        ? Math.max(96, Math.min(artFull, (npH || 600) - 400 - LYRICS_H - 10))
+        : compactMedia
+        ? Math.max(96, Math.min(artFull, artFull - 44))
+        : Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
+      const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
+      const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, LYRICS_H + 10] });
+
+      if (isYtActive) {
+        const availH = npH > 0 ? npH : winH - 36;
+        const maxYtH = Math.max(95, Math.min(185, availH - 145));
+        const maxYtWByH = Math.round(maxYtH * (16 / 9));
+        const rightAreaW = Math.max(200, contentW - (hVol ? 32 : 110));
+        const baseYtW = Math.max(170, Math.min(400, rightAreaW - 24, maxYtWByH));
+        const baseYtH = Math.round(baseYtW * (9 / 16));
+
+        const fsW = Math.max(220, contentW - 28);
+        const fsH = Math.max(140, availH - 20);
+        const ytW = ytFullscreen ? fsW : baseYtW;
+        const ytH = ytFullscreen ? fsH : baseYtH;
+
+        return (
+          <View style={s.mediaPage}>
+            <View
+              style={[
+                s.nowPlaying,
+                {
+                  flexDirection: hVol ? 'column' : 'row',
+                  alignItems: 'center',
+                  justifyContent: ytFullscreen ? 'center' : 'space-between',
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                },
+              ]}
+              onLayout={(e) => setNpH(e.nativeEvent.layout.height)}
+            >
+              {!ytFullscreen && !hVol && (
+                <View style={{ justifyContent: 'center', alignSelf: 'stretch' }}>
+                  <VolumeSlider />
+                </View>
+              )}
+
+              {ytFullscreen ? (
+                <View style={[s.artworkContainer, { width: ytW, height: ytH }]}>
+                  <YoutubeLiveArtSlot
+                    mediaInfo={media}
+                    width={ytW}
+                    height={ytH}
+                    fullscreen={ytFullscreen}
+                    onToggleFullscreen={() => setYtFullscreen((v) => !v)}
+                    style={{ width: ytW, height: ytH }}
+                  />
+                </View>
+              ) : (
+                <View
+                  style={{
+                    flex: 1,
+                    alignSelf: 'stretch',
+                    alignItems: 'center',
+                    justifyContent: 'space-evenly',
+                  }}
+                >
+                  <View style={[s.artworkContainer, { width: ytW, height: ytH }]}>
+                    <YoutubeLiveArtSlot
+                      mediaInfo={media}
+                      width={ytW}
+                      height={ytH}
+                      fullscreen={ytFullscreen}
+                      onToggleFullscreen={() => setYtFullscreen((v) => !v)}
+                      style={{ width: ytW, height: ytH }}
+                    />
+                  </View>
+
+                  <View style={{ width: '100%', maxWidth: 480, alignItems: 'center' }}>
+                    <Text style={[s.trackTitle, { textAlign: 'center', fontSize: 19, marginBottom: 1 }]} numberOfLines={1}>
+                      {media.title}
+                    </Text>
+                    <Text style={[s.trackArtist, { textAlign: 'center', fontSize: 13 }]} numberOfLines={1}>
+                      {media.artist}
+                    </Text>
+                    <View style={{ width: '100%', marginTop: 2, marginBottom: 0 }}>
+                      <MediaProgress
+                        position={media.position}
+                        duration={media.duration}
+                        isPlaying={media.isPlaying}
+                        trackKey={`${media.title}|${media.artist}`}
+                        fetchedAt={media.fetchedAt}
+                        onSeek={seekTo}
+                      />
+                    </View>
+                    <View style={[s.npControls, { justifyContent: 'center', marginTop: 0, marginBottom: 0 }]}>
+                      <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={42} style={s.npBtn} />
+                      <RoundBtn
+                        item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                        onAction={onAction}
+                        size={56}
+                        primary
+                        style={[s.npBtnPrimary, { marginHorizontal: 18 }]}
+                      />
+                      <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={42} style={s.npBtn} />
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {!ytFullscreen && hVol && (
+                <View style={{ alignSelf: 'stretch', marginTop: 6 }}>
+                  <VolumeSlider horizontal />
+                </View>
+              )}
+            </View>
+          </View>
+        );
+      }
+
       return (
         <View style={s.mediaPage}>
           <View style={[s.nowPlaying, compactMedia && s.nowPlayingCol]} onLayout={(e) => setNpH(e.nativeEvent.layout.height)}>
             {hVol && <View style={{ flex: 1 }} />}
-            {/* Dikey ses kaydırıcısı sayfanın en soluna alındı */}
             <View style={hVol ? { alignItems: 'center' } : { flexDirection: 'row', alignItems: 'center' }}>
-            {!hVol && <VolumeSlider />}
+              {!hVol && <VolumeSlider />}
 
-            <View style={[s.artCol, compactMedia && { width: artFull }]}>
-              <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
-                {media.artwork ? (
-                  <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
-                ) : (
-                  <Animated.View style={[s.artwork, s.artworkEmpty, { width: artSize, height: artSize }]}>
-                    <Ionicons name={placeholderIcon(media, true)} size={hVol ? Math.round(artFull * 0.5) : 110} color={ACCENT} />
-                  </Animated.View>
-                )}
-              </Animated.View>
-              <Animated.View style={{ height: lyricsH, opacity: lyrAnim, overflow: 'hidden', width: '100%' }}>
-                {hasLyrics ? <LyricsBox lyrics={lyrics} pos={lyricPos} /> : null}
-              </Animated.View>
-            </View>
+              <View style={[s.artCol, compactMedia && { width: artFull }]}>
+                <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
+                  {media.artwork ? (
+                    <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
+                  ) : (
+                    <Animated.View style={[s.artwork, s.artworkEmpty, { width: artSize, height: artSize }]}>
+                      <Ionicons name={placeholderIcon(media, true)} size={hVol ? Math.round(artFull * 0.5) : 110} color={ACCENT} />
+                    </Animated.View>
+                  )}
+                </Animated.View>
+                <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%' }}>
+                  {hasLyrics ? <LyricsBox lyrics={lyrics} pos={lyricPos} /> : null}
+                </Animated.View>
+              </View>
             </View>
 
             <View style={[s.npInfo, compactMedia && s.npInfoCol, hVol && { marginTop: 16 }]}>

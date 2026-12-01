@@ -9,8 +9,8 @@ const { createActions, getStats, startBackground } = require('./actions');
 const app = express();
 app.use(require('./perf'));
 const PORT = 3000;
-const TOKEN = ''; // İstersen buraya bir parola yaz; App.js'teki TOKEN ile aynı olmalı
-const SCROLL_UP = 1; // Fare tekerleği ters çalışırsa -1 yap
+const TOKEN = '';
+const SCROLL_UP = 1;
 const actionsMap = createActions({ scrollUp: SCROLL_UP });
 app.use(express.json());
 
@@ -19,10 +19,6 @@ app.use((req, res, next) => {
   next();
 });
 
-/* ------------------------------------------------------------------ */
-/*  MEDYA: Windows'un "şu an çalan" oturumunu sürekli okuyan PowerShell */
-/*  (tek bir kalıcı işlem; her istekte yeni PowerShell açılmıyor)       */
-/* ------------------------------------------------------------------ */
 const MEDIA_PS = String.raw`
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -51,7 +47,6 @@ function Get-Art($props) {
     $rs = Await ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
     $bytes = $null
 
-    # Yontem 1: .NET akisina cevirip oku (Size 0 bildirse bile calisir)
     try {
       $asStreamM = [System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object {
         $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1
@@ -64,7 +59,6 @@ function Get-Art($props) {
       if ($artTries -eq 1) { [Console]::Error.WriteLine('art yontem1 hata: ' + $_.Exception.Message) }
     }
 
-    # Yontem 2: DataReader ile boyuta bakmadan oku
     if ($null -eq $bytes -or $bytes.Length -eq 0) {
       try {
         $getIn = [Windows.Storage.Streams.IRandomAccessStream].GetMethod('GetInputStreamAt')
@@ -115,7 +109,6 @@ while ($true) {
       $posNow = $tl.Position.TotalSeconds
       $durNow = ($tl.EndTime - $tl.StartTime).TotalSeconds
       if ($status -eq 'Playing') {
-        # Uygulama konumu seyrek bildirir (örn. Chrome): bildirimden beri geçen süreyi ekle
         $age = ([DateTimeOffset]::UtcNow - $tl.LastUpdatedTime).TotalSeconds
         if ($age -gt 0 -and $age -lt 86400) { $posNow += $age }
       }
@@ -150,10 +143,19 @@ let artVer = 0;
 let mediaBuf = '';
 const seekHold = { until: 0, pos: 0, at: 0 };
 
+let ytLive = {
+  active: false,
+  videoId: null,
+  title: '',
+  time: 0,
+  duration: 0,
+  playing: false,
+  updatedAt: 0
+};
+
 let missCount = 0;
 function handleMedia(d) {
   if (!d.has) {
-    // Tek tek başarısız okumalar "Medya Çalmıyor" yanıp sönmesine yol açıyordu: 4 üst üste boş okumayı bekle
     if (++missCount >= 4) media = { has: false };
     return;
   }
@@ -167,7 +169,6 @@ function handleMedia(d) {
     artBuf = Buffer.from(d.art, 'base64');
     artVer++;
   }
-  // Seek'ten hemen sonra bazı uygulamalar (Chrome vb.) konumu geç günceller; o sürede bizim hedefimizi kullan
   if (Date.now() < seekHold.until) {
     d.pos = Math.round((seekHold.pos + (d.playing ? (Date.now() - seekHold.at) / 1000 : 0)) * 10) / 10;
   }
@@ -201,10 +202,6 @@ function startMediaWorker() {
   ps.on('exit', () => setTimeout(startMediaWorker, 2000));
 }
 
-/* ------------------------------------------------------------------ */
-/*  PARLAKLIK: kalıcı PowerShell, istekleri sırayla işler              */
-/*  (eskiden her 100 ms'de yeni PowerShell açılıyordu -> bozuluyordu)   */
-/* ------------------------------------------------------------------ */
 const BRIGHT_PS = String.raw`
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
@@ -248,7 +245,7 @@ function startBrightnessWorker() {
 
 function changeBrightness(delta) {
   if (!brightPs) return;
-  if (brightPending >= 2) return; // iş birikmesin, basılı tutarken akıcı kalsın
+  if (brightPending >= 2) return;
   brightPending++;
   brightPs.stdin.write(`${delta}\n`);
 }
@@ -260,9 +257,6 @@ function setBrightness(value) {
   return `Parlaklık %${value}`;
 }
 
-/* ------------------------------------------------------------------ */
-/*  SEEK: kalıcı PowerShell (her seek'te yeni PowerShell açılmıyor)     */
-/* ------------------------------------------------------------------ */
 const SEEK_PS = String.raw`
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
@@ -310,9 +304,6 @@ function startSeekWorker() {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/*  ROUTES                                                              */
-/* ------------------------------------------------------------------ */
 app.get('/control', async (req, res) => {
   const action = String(req.query.action || '');
 
@@ -350,7 +341,6 @@ app.get('/control', async (req, res) => {
           return res.send({ status: 'unknown', message: 'Komut tanımlı değil' });
       }
     }
-    // Sadece metin döndüren komutlar telefonda bildirim olur
     if (typeof message === 'string' && message) return res.send({ status: 'success', message });
     res.send({ status: 'success' });
 
@@ -358,12 +348,8 @@ app.get('/control', async (req, res) => {
     console.error('Komut işleme hatası:', action, e && e.message ? e.message : e);
     res.send({ status: 'error', message: e && e.message ? e.message : 'Komut çalıştırılamadı' });
   }
-
 });
 
-/* ------------------------------------------------------------------ */
-/*  ÖZEL SEKMELER: touchbar-tabs.json dosyasında kalıcı saklanır        */
-/* ------------------------------------------------------------------ */
 const TABS_FILE = path.join(__dirname, 'touchbar-tabs.json');
 let customTabs = [];
 try {
@@ -397,10 +383,6 @@ app.post('/tabs', (req, res) => {
   }
 });
 
-/* ------------------------------------------------------------------ */
-/*  UYGULAMA AYARLARI (tema, widget düzeni, tercihler):                 */
-/*  touchbar-settings.json dosyasında kalıcı saklanır                   */
-/* ------------------------------------------------------------------ */
 const SETTINGS_FILE = path.join(__dirname, 'touchbar-settings.json');
 let appSettings = null;
 try {
@@ -435,6 +417,46 @@ app.get('/stats', (req, res) => {
   res.json(getStats());
 });
 
+app.post('/youtube-sync', (req, res) => {
+  const b = req.body || {};
+  const videoId = typeof b.videoId === 'string' && /^[a-zA-Z0-9_-]{6,20}$/.test(b.videoId.trim())
+    ? b.videoId.trim()
+    : null;
+  const active = Boolean(b.active && videoId);
+  const time = Number.isFinite(Number(b.time)) ? Math.max(0, Number(b.time)) : 0;
+  const duration = Number.isFinite(Number(b.duration)) ? Math.max(0, Number(b.duration)) : 0;
+  ytLive = {
+    active,
+    videoId: active ? videoId : null,
+    title: typeof b.title === 'string' ? b.title.slice(0, 120) : '',
+    time: Math.round(time * 100) / 100,
+    duration: Math.round(duration * 100) / 100,
+    playing: Boolean(b.playing),
+    updatedAt: Date.now()
+  };
+  res.send({ status: 'ok' });
+});
+
+function getActiveYoutube() {
+  if (!ytLive.active || !ytLive.videoId) return null;
+  if (!ytLive.updatedAt || Date.now() - ytLive.updatedAt > 8000) return null;
+  let liveTime = ytLive.time;
+  if (ytLive.playing) {
+    liveTime += (Date.now() - ytLive.updatedAt) / 1000;
+  }
+  if (ytLive.duration > 0) {
+    liveTime = Math.min(ytLive.duration, liveTime);
+  }
+  return {
+    videoId: ytLive.videoId,
+    title: ytLive.title,
+    time: Math.round(liveTime * 100) / 100,
+    duration: ytLive.duration,
+    playing: ytLive.playing,
+    updatedAt: ytLive.updatedAt
+  };
+}
+
 function currentPos() {
   let p = media.pos || 0;
   if (media.playing && media.at) p += (Date.now() - media.at) / 1000;
@@ -442,7 +464,6 @@ function currentPos() {
   return Math.round((d > 0 ? Math.min(d, p) : p) * 100) / 100;
 }
 
-// Kaynak uygulama kimliğinden okunur ad (sanatçı boşsa gösterilir)
 function prettySource(id) {
   const s = String(id || '');
   if (/chrome/i.test(s)) return 'Google Chrome';
@@ -456,32 +477,41 @@ function prettySource(id) {
 }
 
 app.get('/media-info', (req, res) => {
+  const yt = getActiveYoutube();
   if (!media.has) {
     return res.json({
-      title: 'Medya Çalmıyor',
-      artist: 'Spotify / YouTube',
+      title: yt && yt.title ? yt.title : 'Medya Çalmıyor',
+      artist: yt ? 'YouTube Canlı' : 'Spotify / YouTube',
+      kind: yt ? 'video' : 'music',
       artwork: null,
-      position: 0,
-      duration: 0,
-      isPlaying: false,
+      position: yt ? yt.time : 0,
+      duration: yt ? yt.duration : 0,
+      isPlaying: yt ? yt.playing : false,
+      youtube: yt,
     });
   }
   res.json({
     title: media.title || 'Bilinmeyen Parça',
     artist: media.artist || prettySource(media.app) || 'Bilinmeyen Sanatçı',
-    kind: !media.artist && !artBuf ? 'video' : 'music',
+    kind: yt || (!media.artist && !artBuf) ? 'video' : 'music',
     source: prettySource(media.app),
     artwork: artBuf
       ? `http://${req.headers.host}/artwork?v=${artVer}${TOKEN ? '&t=' + encodeURIComponent(TOKEN) : ''}`
       : null,
-    position: currentPos(),
-    duration: media.dur || 0,
-    isPlaying: !!media.playing,
+    position: yt ? yt.time : currentPos(),
+    duration: yt && yt.duration > 0 ? yt.duration : (media.dur || 0),
+    isPlaying: yt ? yt.playing : !!media.playing,
+    youtube: yt,
   });
 });
 
 app.get('/debug', (req, res) => {
-  res.json({ media: { ...media, art: undefined }, artBytes: artBuf ? artBuf.length : 0, artVer });
+  res.json({
+    media: { ...media, art: undefined },
+    artBytes: artBuf ? artBuf.length : 0,
+    artVer,
+    youtube: getActiveYoutube(),
+  });
 });
 
 app.get('/seek', (req, res) => {
@@ -506,11 +536,7 @@ app.get('/artwork', (req, res) => {
   res.send(artBuf);
 });
 
-/* ------------------------------------------------------------------ */
-/*  SÖZLER: LRCLIB'den zaman damgalı sözleri çeker (önbellekli)         */
-/* ------------------------------------------------------------------ */
 async function getJsonHttps(url, timeout = 5000, headers) {
-  // LRCLIB ara sıra 502/503/504 verir: kısa bekleyip 3 kez dene
   let lastErr;
   for (let i = 0; i < 2; i++) {
     try {
@@ -594,8 +620,6 @@ async function findLrclib(title, artist, duration) {
   return [];
 }
 
-
-// Yedek kaynak: NetEase (anahtar gerekmez; Türkçe şarkıların bir kısmı burada da bulunur)
 async function findNetease(title, artist, duration) {
   const H = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36',
@@ -624,7 +648,6 @@ async function findNetease(title, artist, duration) {
 }
 
 async function findLyrics(title, artist, duration) {
-  // İki kaynağı aynı anda ara, ilk bulunanı kullan
   let lastErr = null;
   const wrap = (p) =>
     p.then(
@@ -640,7 +663,7 @@ async function findLyrics(title, artist, duration) {
   try {
     return await Promise.any([wrap(findLrclib(title, artist, duration)), wrap(findNetease(title, artist, duration))]);
   } catch (e) {
-    if (lastErr) throw lastErr; // bir kaynak hata verdiyse "error" dön (önbelleğe alınmaz, tekrar denenir)
+    if (lastErr) throw lastErr;
     return [];
   }
 }
@@ -660,7 +683,7 @@ app.get('/lyrics', async (req, res) => {
     res.json(out);
   } catch (e) {
     console.log('[sozler]', e && e.message ? e.message : e);
-    res.json({ status: 'error', lines: [] }); // önbelleğe alınmaz, uygulama kısa süre sonra tekrar dener
+    res.json({ status: 'error', lines: [] });
   }
 });
 
@@ -700,7 +723,6 @@ interface IMMDeviceEnumerator {
 
 public static class TBMix {
   [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint ctx, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
-  // Varsayilan hoparlorun ana ses seviyesini (0-100) ve sessiz durumunu okur (Core Audio / WASAPI)
   public static string Read(out int level, out int muted) {
     level = -1; muted = 0;
     IMMDeviceEnumerator en = null; IMMDevice dev = null; object o = null;
@@ -771,7 +793,6 @@ function startVolumeReader() {
   const file = path.join(os.tmpdir(), 'touchbar-volread.ps1');
   fs.writeFileSync(file, VOLREAD_PS, 'utf8');
   let gotValue = false;
-  // 32-bit Node 32-bit PowerShell başlatır; ses COM sınıfı 64-bit tarafta kayıtlı olabilir -> sysnative ile 64-bit PowerShell
   let psExe = 'powershell.exe';
   if (process.arch === 'ia32' && process.env.PROCESSOR_ARCHITEW6432) {
     psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -814,6 +835,6 @@ app.listen(PORT, '0.0.0.0', () => {
   startVolumeReader();
   startBrightnessWorker();
   startSeekWorker();
-  startBackground(); // ses servisi, CPU/RAM/pil istatistikleri
+  startBackground();
   console.log(`Touch Bar sunucusu çalışıyor: ${PORT}`);
 });
