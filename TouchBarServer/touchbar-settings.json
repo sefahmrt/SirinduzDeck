@@ -1,6 +1,6 @@
 {
   "settings": {
-    "theme": "minecraft",
+    "theme": "schematic",
     "customAccent": null,
     "startPage": "home",
     "clock": {
@@ -16,9 +16,9 @@
     },
     "widgets": {
       "order": [
-        "clock",
         "date",
         "weather",
+        "clock",
         "perf",
         "media",
         "quick",
@@ -121,7 +121,8 @@
       "railLabels": false,
       "railOpen": true,
       "headerStats": true,
-      "haptics": true
+      "haptics": true,
+      "sounds": true
     },
     "profile": "power",
     "railHidden": [],

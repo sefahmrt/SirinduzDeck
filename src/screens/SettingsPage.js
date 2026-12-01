@@ -631,6 +631,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         <Row label="Üstte CPU / RAM bilgisi">
           <Toggle value={settings.ui.headerStats} onChange={(v) => setIn('ui', { headerStats: v })} />
         </Row>
+        <Row label="Tuş sesi" sub="Buton basış sesleri (tema sesleri dahil)">
+          <Toggle value={settings.ui.sounds !== false} onChange={(v) => setIn('ui', { sounds: v })} />
+        </Row>
         <Row label="Titreşim" sub="Buton ve sürükleme geri bildirimi">
           <Toggle value={settings.ui.haptics} onChange={(v) => setIn('ui', { haptics: v })} />
         </Row>

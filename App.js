@@ -17,6 +17,7 @@ import {
   TextInput,
 } from 'react-native';
 import { Pressable } from './src/components/Press';
+import { setSoundEnabled } from './src/utils/clickSound';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
@@ -401,21 +402,31 @@ function Tile({ item, onAction, width }) {
   );
 }
 
+const MC_PLAY = require('./img/mc_play.png');
+
 function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
   const { C, RED, s, shape } = useTheme();
   const { scale, handlers } = usePress(item, onAction);
   const tint = tintOf(item, RED, C.text);
+  const img = primary && shape.pixel; // Minecraft: oynat tuşu img/mc_play.png
   return (
     <Animated.View
       style={[
         s.round,
         { width: size, height: size, borderRadius: size * shape.btn, transform: [{ scale }] },
         primary && s.roundPrimary,
+        img && { backgroundColor: 'transparent', borderWidth: 0, overflow: 'hidden' },
         style,
       ]}
     >
       <Pressable style={s.fill} {...handlers} hitSlop={6}>
-        <Icon item={item} size={Math.round(size * 0.45)} color={primary ? C.onAccent : tint} />
+        {img ? (
+          <>
+            <Image source={MC_PLAY} resizeMode="cover" style={[StyleSheet.absoluteFill, { width: size, height: size }]} />
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} pointerEvents="none" />
+          </>
+        ) : null}
+        <Icon item={item} size={Math.round(size * 0.45)} color={img ? '#ffffff' : primary ? C.onAccent : tint} />
       </Pressable>
     </Animated.View>
   );
@@ -686,13 +697,15 @@ function IconPicker({ icon, onPick }) {
   );
 }
 
-const VolumeSlider = React.memo(function VolumeSlider() {
+const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
   const { C, ACCENT, s } = useTheme();
   const [height, setHeight] = useState(180);
   const [vol, setVol] = useState(50);
   const p = useRef(new Animated.Value(0.5)).current;
   const heightRef = useRef(180);
   heightRef.current = height;
+  const horizRef = useRef(false);
+  horizRef.current = !!horizontal;
   const lastSent = useRef(0);
   const lastV = useRef(-1);
   const dragging = useRef(false);
@@ -746,9 +759,10 @@ const VolumeSlider = React.memo(function VolumeSlider() {
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: (evt) => {
         dragging.current = true; // Sürükleme başladı, PC'den veri çekimi kilitlendi
-        const startY = evt.nativeEvent.locationY;
+        const hz = horizRef.current;
+        const startY = hz ? evt.nativeEvent.locationX : evt.nativeEvent.locationY;
         const h = heightRef.current || 180;
-        const t = Math.max(0, Math.min(1, 1 - startY / h));
+        const t = Math.max(0, Math.min(1, hz ? startY / h : 1 - startY / h));
         p.setValue(t);
         const v = Math.round(t * 100);
         setVol(v);
@@ -758,8 +772,9 @@ const VolumeSlider = React.memo(function VolumeSlider() {
       onPanResponderMove: (evt, g) => {
         dragging.current = true; // Sürükleme devam ediyor
         const h = heightRef.current || 180;
-        const currentY = pan.startY + g.dy;
-        const t = Math.max(0, Math.min(1, 1 - currentY / h));
+        const hz = horizRef.current;
+        const currentY = pan.startY + (hz ? g.dx : g.dy);
+        const t = Math.max(0, Math.min(1, hz ? currentY / h : 1 - currentY / h));
         p.setValue(t);
         const v = Math.round(t * 100);
         if (v !== lastV.current) {
@@ -778,6 +793,33 @@ const VolumeSlider = React.memo(function VolumeSlider() {
     () => p.interpolate({ inputRange: [0, 1], outputRange: [height - THUMB_SIZE, 0] }),
     [p, height]
   );
+
+  const thumbX = useMemo(
+    () => p.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, height - THUMB_SIZE)] }),
+    [p, height]
+  );
+
+  if (horizontal) {
+    return (
+      <View style={s.volRow}>
+        <Ionicons name="volume-low" size={20} color={C.sub} style={{ marginRight: 10 }} />
+        <View
+          style={s.volTrackTouchHor}
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0) setHeight(w);
+          }}
+          {...pan.panHandlers}
+        >
+          <View style={s.volTrackBgHor} pointerEvents="none">
+            <Animated.View style={[s.volTrackFillHor, { width: fillHeight }]} />
+          </View>
+          <Animated.View style={[s.volThumbHor, { transform: [{ translateX: thumbX }] }]} pointerEvents="none" />
+        </View>
+        <Ionicons name="volume-high" size={20} color={C.sub} style={{ marginLeft: 10 }} />
+      </View>
+    );
+  }
 
   return (
     <View style={s.volCol}>
@@ -1119,6 +1161,9 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const [perfState, setPerfState] = useState({ data: null, missing: false });
   const hapticsRef = useRef(true);
   hapticsRef.current = settings.ui.haptics;
+  useEffect(() => {
+    setSoundEnabled(settings.ui.sounds !== false);
+  }, [settings.ui.sounds]);
   const [now, setNow] = useState(Date.now());
   const [connected, setConnected] = useState(false);
   const [stats, setStats] = useState(null);
@@ -1546,7 +1591,10 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const tileW = Math.floor((avail - cols * shape.gap) / cols);
 
   const compactMedia = contentW > 0 && contentW < 620; // dar ekran: kapak + ses üstte, bilgi ve kontroller altta
-  const artFull = compactMedia ? Math.max(110, Math.min(240, contentW - 190)) : Math.max(120, Math.min(280, (npH || 330) - 40));
+  const hVol = portrait && compactMedia; // dik telefon: ses çubuğu kapağın altında yatay
+  const artFull = hVol
+    ? Math.max(150, Math.min(340, contentW - 48, (npH || 600) - 400))
+    : compactMedia ? Math.max(110, Math.min(240, contentW - 190)) : Math.max(120, Math.min(280, (npH || 330) - 40));
   const artSmall = compactMedia ? artFull : Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
   const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
   const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, LYRICS_H + 10] });
@@ -1596,9 +1644,10 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       return (
         <View style={s.mediaPage}>
           <View style={[s.nowPlaying, compactMedia && s.nowPlayingCol]} onLayout={(e) => setNpH(e.nativeEvent.layout.height)}>
+            {hVol && <View style={{ flex: 1 }} />}
             {/* Dikey ses kaydırıcısı sayfanın en soluna alındı */}
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <VolumeSlider />
+            <View style={hVol ? { alignItems: 'center' } : { flexDirection: 'row', alignItems: 'center' }}>
+            {!hVol && <VolumeSlider />}
 
             <View style={[s.artCol, compactMedia && { width: artFull }]}>
               <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
@@ -1606,7 +1655,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
                 ) : (
                   <Animated.View style={[s.artwork, s.artworkEmpty, { width: artSize, height: artSize }]}>
-                    <Ionicons name={placeholderIcon(media, true)} size={110} color={ACCENT} />
+                    <Ionicons name={placeholderIcon(media, true)} size={hVol ? Math.round(artFull * 0.5) : 110} color={ACCENT} />
                   </Animated.View>
                 )}
               </Animated.View>
@@ -1616,7 +1665,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             </View>
             </View>
 
-            <View style={[s.npInfo, compactMedia && s.npInfoCol]}>
+            <View style={[s.npInfo, compactMedia && s.npInfoCol, hVol && { marginTop: 16 }]}>
               <Text style={s.trackTitle} numberOfLines={1}>
                 {media.title}
               </Text>
@@ -1633,7 +1682,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   onSeek={seekTo}
                 />
               </View>
-              <View style={s.npControls}>
+              <View style={[s.npControls, hVol && { marginBottom: 8 }]}>
                 <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={64} style={s.npBtn} />
                 <RoundBtn
                   item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
@@ -1645,6 +1694,14 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                 <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={64} style={s.npBtn} />
               </View>
             </View>
+            {hVol && (
+              <>
+                <View style={{ flex: 1 }} />
+                <View style={{ alignSelf: 'stretch', marginTop: 8 }}>
+                  <VolumeSlider horizontal />
+                </View>
+              </>
+            )}
           </View>
         </View>
       );
@@ -2123,6 +2180,32 @@ function makeStyles(base, tileH) {
       ...box(Math.min(shape.card, 20)),
       marginRight: 20,
       justifyContent: 'center',
+    },
+    volRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'stretch',
+      paddingVertical: 8,
+      paddingHorizontal: 14,
+      backgroundColor: C.card,
+      ...box(Math.min(shape.card, 20)),
+    },
+    volTrackTouchHor: { flex: 1, height: 36, justifyContent: 'center' },
+    volTrackBgHor: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
+    volTrackFillHor: { height: '100%', backgroundColor: ACCENT, borderRadius: 3 },
+    volThumbHor: {
+      position: 'absolute',
+      left: 0,
+      top: 8,
+      width: 20,
+      height: 20,
+      borderRadius: 20 * shape.btn,
+      backgroundColor: '#fff',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.3,
+      shadowRadius: 3,
+      elevation: 3,
     },
     volTrackTouchVert: { 
       width: 36, 

@@ -21,6 +21,7 @@ const readableOn = (hex) => {
 
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 const SERIF = Platform.select({ ios: 'Georgia', default: 'serif' });
+const THIN = Platform.select({ ios: 'HelveticaNeue-Light', default: 'sans-serif-light' });
 
 /* ------------------------------------------------------------------ */
 /*  Şekil ayarları                                                     */
@@ -43,7 +44,7 @@ const CLASSIC = {
   indicator: 'side', // side | bottom | fill | none
   tileLayout: 'stack', // stack (simge üstte) | row (simge solda)
   track: 5, // ilerleme çubuğu kalınlığı
-  skin: null, // 'spider' = Örümcek Adam teması (ağ dokusu, köşe ağları, arka plan)
+  skin: null, // 'spider' = Örümcek Adam | 'gameboy' | 'standby' | 'keycap' | 'schematic' (SkinKit.js)
   pixel: false, // true = piksel/blok teması (arka plan manzarası, tuş dokusu, çöken tuş animasyonu)
 };
 const shapeOf = (o = {}) => ({ ...CLASSIC, ...o });
@@ -101,6 +102,19 @@ export function surface(theme, radius, o = {}) {
       if (radius <= shape.tile) return { ...base, borderWidth: 2, borderColor: '#02040c', borderTopColor: 'rgba(255,255,255,0.40)' };
       return { ...base, borderWidth: 2, borderColor: '#02040c', borderTopWidth: 4, borderTopColor: '#e8222f', borderBottomWidth: 3, borderBottomColor: '#1d46c8' };
     }
+    case 'gameboy': {
+      // plastik tuş: kalın alt/sağ kenar (gölge); kart: koyu LCD çerçevesi
+      if (radius <= shape.tile) return { ...base, borderWidth: 2, borderColor: '#0f380f', borderBottomWidth: 5, borderRightWidth: 3 };
+      return { ...base, borderWidth: 3, borderColor: '#0f380f', borderBottomWidth: 5, borderRightWidth: 4 };
+    }
+    case 'keycap': {
+      if (radius <= shape.tile) return { ...base, borderWidth: 2, borderColor: 'rgba(0,0,0,0.72)' };
+      return { ...base, borderWidth: 2, borderColor: 'rgba(0,0,0,0.75)', borderTopColor: 'rgba(255,255,255,0.16)', borderLeftColor: 'rgba(255,255,255,0.08)', borderBottomWidth: 4 };
+    }
+    case 'schematic':
+      return { ...base, borderWidth: radius <= shape.tile ? 1 : 1.5, borderColor: 'rgba(255,255,255,0.72)', borderStyle: 'solid' };
+    case 'standby':
+      return { ...base, borderWidth: 1, borderColor: 'rgba(255,40,30,0.22)' };
     case 'stripeTop':
       return { ...base, borderTopWidth: 4, borderTopColor: theme.ACCENT };
     case 'stripeLeft':
@@ -132,13 +146,13 @@ const make = (id, name, o, shape) => {
       key: o.key,
       keyHi: o.accent + (o.hi || '7b'),
       line: `rgba(${o.line},${o.lineA ?? 0.25})`,
-      text: '#f5f5f7',
+      text: o.text || '#f5f5f7',
       sub: o.sub,
       artist: o.artist,
       title: o.title,
       dim: o.dim || '#5c5c61',
-      green: '#35d130',
-      onAccent: shape ? readableOn(o.accent) : '#ffffff',
+      green: o.green || '#35d130',
+      onAccent: o.onAccent || (shape ? readableOn(o.accent) : '#ffffff'),
     },
   };
 };
@@ -281,6 +295,31 @@ export const THEMES = {
     bg: '#12140f', rail: '#1f221a', key: '#33382a', card: '#282c21', accent: '#d9c27a', line: '217,194,122', lineA: 0.3,
     sub: '#d1ccb4', artist: '#9d9880', title: '#fbf6e0', red: '#e86a4a', hi: '44',
   }, { card: 24, tile: 18, btn: 0.22, icon: 0.22, corners: 'tab', fx: 'stripeTop', gap: 9 }),
+
+  /* ================= Konsept / donanım temaları (SkinKit.js) ================= */
+  gameboy: make('gameboy', 'Game Boy', {
+    bg: '#9bbc0f', rail: 'rgba(139,172,15,0.94)', card: 'rgba(48,98,48,0.26)', key: 'rgba(139,172,15,0.88)',
+    accent: '#8b1e4a', alpha: 'ff', hi: '99', line: '15,56,15', lineA: 0.95,
+    sub: '#1f4d1f', artist: '#306230', title: '#0f380f', text: '#0f380f', red: '#5b2a86', dim: '#4f7a2a', onAccent: '#e6f0c0',
+  }, { card: 10, tile: 6, btn: 0.5, icon: 0.5, iconFill: false, bw: 2, gap: 9, fx: 'gameboy', font: MONO, caps: true, rail: 'bar', indicator: 'fill', track: 7, skin: 'gameboy' }),
+
+  standby: make('standby', 'StandBy', {
+    bg: '#000000', rail: '#000000', card: 'rgba(255,40,30,0.035)', key: 'rgba(255,40,30,0.07)',
+    accent: '#ff2a1f', alpha: 'ff', hi: '22', line: '255,40,30', lineA: 0.22,
+    sub: '#c4281f', artist: '#8a1c16', title: '#ff3b30', text: '#ff3b30', red: '#ff3b30', dim: '#5a120e', green: '#ff3b30', onAccent: '#000000',
+  }, { card: 24, tile: 20, btn: 0.5, icon: 0.5, iconFill: false, bw: 1, gap: 12, fx: 'standby', font: THIN, caps: false, rail: 'clear', indicator: 'none', track: 3, skin: 'standby' }),
+
+  keycap: make('keycap', 'Mekanik Klavye', {
+    bg: '#0e1014', rail: 'rgba(22,24,30,0.95)', card: 'rgba(30,33,41,0.62)', key: 'rgba(47,51,60,0.93)',
+    accent: '#ff8a1f', alpha: 'ff', hi: '66', line: '0,0,0', lineA: 0.75,
+    sub: '#c3c8d4', artist: '#8a90a0', title: '#f2f4f8', red: '#ff5252', dim: '#5d6370',
+  }, { card: 12, tile: 9, btn: 0.3, icon: 0.3, iconFill: false, bw: 2, gap: 10, fx: 'keycap', caps: true, rail: 'bar', indicator: 'bottom', track: 6, skin: 'keycap' }),
+
+  schematic: make('schematic', 'Teknik Çizim', {
+    bg: '#003153', rail: 'rgba(0,49,83,0.55)', card: 'rgba(0,49,83,0.50)', key: 'rgba(255,255,255,0.05)',
+    accent: '#ffffff', alpha: 'ff', hi: '30', line: '255,255,255', lineA: 0.7,
+    sub: '#cfe3f5', artist: '#8fb0cf', title: '#ffffff', red: '#ffb199', dim: '#5f87aa',
+  }, { card: 0, tile: 0, btn: 0, icon: 0, iconFill: false, bw: 1, gap: 10, fx: 'schematic', font: MONO, caps: true, rail: 'clear', indicator: 'bottom', track: 3, skin: 'schematic' }),
 };
 
 export const THEME_IDS = Object.keys(THEMES);
