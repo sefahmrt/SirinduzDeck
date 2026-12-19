@@ -15,6 +15,7 @@ import {
   PanResponder,
   Modal,
   TextInput,
+  useColorScheme,
 } from 'react-native';
 import { Pressable } from './src/components/Press';
 import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
@@ -22,8 +23,8 @@ import { setSoundEnabled } from './src/utils/clickSound';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 
-// Kapak yokken gösterilecek simge: tarayıcıysa tarayıcı logosu, video ise film, aksi halde müzik
 function placeholderIcon(media, big) {
   const src = media.source || '';
   if (src === 'Google Chrome') return 'logo-chrome';
@@ -51,23 +52,76 @@ if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
   });
 }
 
-
-
 import { getServerUrl, loadSavedServerUrl, subscribeServerUrl } from './src/utils/serverUrl';
 const TOKEN = '';
 const SCROLL_UP = 1;
 
 const NEUTRAL_ICON_BG = 'rgba(255,255,255,0.07)';
 const RAIL_W = 90;
+const ARC_STEP = 60;
+const ARC_GAP = 64;
+const LAZY_PROFILES = ['focus', 'launcher', 'corner_arc', 'bottom_sheet', 'header_bar', 'carousel_strip', 'control_center', 'corner_stack', 'free_bubble'];
+const POP_PROFILES = ['launcher', 'corner_arc', 'bottom_sheet', 'header_bar', 'carousel_strip', 'control_center', 'corner_stack', 'free_bubble'];
+
+function arcLayout(groups, o = {}) {
+  const start = ((o.startDeg || 0) * Math.PI) / 180;
+  const maxX = o.maxX || 9999;
+  const maxY = o.maxY || 9999;
+  const out = [];
+  let r = o.firstR || 92;
+  const bounds = (radius) => {
+    const lo = Math.max(start, radius > maxX ? Math.acos(Math.min(1, maxX / radius)) : 0);
+    const hi = radius > maxY ? Math.asin(Math.min(1, maxY / radius)) : Math.PI / 2;
+    return [lo, Math.max(hi, lo + 0.05)];
+  };
+  const capOf = (radius) => {
+    const [lo, hi] = bounds(radius);
+    return Math.max(1, Math.floor((radius * (hi - lo)) / ARC_STEP) + 1);
+  };
+  const place = (part, radius) => {
+    const [lo, hi] = bounds(radius);
+    part.forEach((p, i) => {
+      const th = lo + (part.length === 1 ? (hi - lo) / 2 : (i * (hi - lo)) / (part.length - 1));
+      out.push({ p, r: radius, ox: -radius * Math.cos(th), oy: -radius * Math.sin(th) });
+    });
+  };
+  groups.forEach((g) => {
+    const list = g.items;
+    if (!list.length) return;
+    if (g.single) {
+      let guard = 0;
+      while (capOf(r) < list.length && guard < 200) {
+        r += 4;
+        guard += 1;
+      }
+      place(list, r);
+      r += ARC_GAP;
+      return;
+    }
+    let k = 0;
+    while (k < list.length) {
+      const cap = capOf(r);
+      place(list.slice(k, k + cap), r);
+      k += cap;
+      r += ARC_GAP;
+    }
+  });
+  return out;
+}
 const GRID_PAD = 12;
 const THUMB = 20;
 const TOUCH_H = 44;
-const LYRICS_H = 120; // kapak resminin altındaki söz alanı
+const LYRICS_H = 120;
 
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (s) => {
   if (!s || s < 0 || !isFinite(s)) return '0:00';
   return `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+};
+const spotifyPlaylistId = (uri) => {
+  const parts = String(uri || '').split(':');
+  const playlistIndex = parts.lastIndexOf('playlist');
+  return playlistIndex >= 0 ? parts[playlistIndex + 1] || null : null;
 };
 const fmtHMS = (s) => {
   const t = Math.max(0, Math.floor(s));
@@ -392,7 +446,7 @@ function Tile({ item, onAction, width }) {
         shape.pixel
           ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0], extrapolate: 'clamp' }) }] }
           : shape.skin === 'spider'
-          ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0] }) }, { scale: scale.interpolate({ inputRange: [0.94, 1], outputRange: [0.88, 1] }) }] } // yaylanan basış
+          ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0] }) }, { scale: scale.interpolate({ inputRange: [0.94, 1], outputRange: [0.88, 1] }) }] }
           : { transform: [{ scale }] },
         item.accent && s.tileAccent,
         item.danger && s.tileDanger,
@@ -424,7 +478,7 @@ function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
   const { C, RED, s, shape } = useTheme();
   const { scale, handlers } = usePress(item, onAction);
   const tint = tintOf(item, RED, C.text);
-  const img = primary && shape.pixel; // Minecraft: oynat tuşu img/mc_play.png
+  const img = primary && shape.pixel;
   return (
     <Animated.View
       style={[
@@ -448,11 +502,9 @@ function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
   );
 }
 
-/* Hazır menüde kaydedilmiş tuş sırası varsa uygular */
 const resolveItems = (p, ids) =>
   Array.isArray(ids) ? ids.map((id) => p.items.find((i) => i.id === id) || ALL_ITEMS[id]).filter(Boolean) : p.items;
 
-/* Sekme simgeleri (Ionicons) — kategorilere ayrılmış */
 const ICON_SETS = [
   { title: 'Genel', icons: ['star-outline', 'heart-outline', 'home-outline', 'flag-outline', 'bookmark-outline', 'bulb-outline', 'rocket-outline', 'flame-outline', 'flash-outline', 'diamond-outline', 'trophy-outline', 'gift-outline', 'key-outline', 'lock-closed-outline', 'notifications-outline', 'pin-outline', 'location-outline', 'time-outline', 'calendar-outline', 'search-outline', 'settings-outline', 'options-outline', 'sparkles-outline', 'color-palette-outline', 'ribbon-outline', 'planet-outline', 'infinite-outline', 'eye-outline'] },
   { title: 'Medya', icons: ['musical-notes-outline', 'musical-note-outline', 'headset-outline', 'mic-outline', 'videocam-outline', 'film-outline', 'camera-outline', 'image-outline', 'images-outline', 'play-circle-outline', 'radio-outline', 'tv-outline', 'volume-high-outline', 'disc-outline', 'albums-outline', 'aperture-outline', 'easel-outline', 'logo-youtube', 'logo-twitch', 'logo-vimeo'] },
@@ -468,11 +520,6 @@ const ICON_SETS = [
   { title: 'Semboller', icons: ['add-circle-outline', 'checkmark-circle-outline', 'close-circle-outline', 'alert-circle-outline', 'help-circle-outline', 'information-circle-outline', 'remove-circle-outline', 'ellipse-outline', 'square-outline', 'triangle-outline', 'shapes-outline', 'apps-outline', 'grid-outline', 'list-outline', 'menu-outline', 'hourglass-outline', 'refresh-outline', 'swap-horizontal-outline', 'arrow-up-circle-outline', 'arrow-down-circle-outline'] },
 ];
 
-/*
- * Basılı tutup sürükleyerek sıralama (dikey liste ve çok satırlı ızgara için).
- * Sürükleme sırasında sıra yerelde tutulur, bırakınca onReorder(yeniSıra) bir kez çağrılır.
- * renderItem(key, beginDrag, dragging) — beginDrag, öğenin onLongPress'ine bağlanır.
- */
 function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemStyle }) {
   const rects = useRef({});
   const dragRef = useRef(null);
@@ -507,7 +554,7 @@ function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemSty
       setLocal(cb.current.keys);
       setDragKey(key);
       cb.current.onDragChange && cb.current.onDragChange(true);
-      Vibration.vibrate(10);
+      Haptics.selectionAsync().catch(() => {});
     },
     [tr]
   );
@@ -524,7 +571,7 @@ function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemSty
         const py = d.cy + g.dy;
         const cur = rects.current[d.key];
         if (cur) tr.setValue({ x: px - (cur.x + cur.width / 2), y: py - (cur.y + cur.height / 2) });
-        if (Date.now() < d.lock) return; // yerleşim güncellenene kadar bekle
+        if (Date.now() < d.lock) return;
         const list = orderRef.current;
         const hit = list.find((k) => {
           const r = rects.current[k];
@@ -573,7 +620,6 @@ function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemSty
   );
 }
 
-/* Düzenleme modunda tuş: basılı tut = sürükle, köşedeki ✕ = kaldır */
 function EditTile({ item, width, begin, onRemove }) {
   const { RED } = useTheme();
   const noop = useRef(() => { }).current;
@@ -674,7 +720,6 @@ function Grid({ items, onAction, tileW, footer, emptyText, onReorder, onRemove, 
   );
 }
 
-/* Sekme düzenleyicideki simge seçici */
 function IconPicker({ icon, onPick }) {
   const { C, ACCENT, ed } = useTheme();
   const [ci, setCi] = useState(0);
@@ -737,13 +782,11 @@ const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
     if (Date.now() - lastSent.current > 80) send(v);
   };
 
-  // PC'den ses seviyesini çeken döngü (Sürüklerken ASLA araya girmez)
   useEffect(() => {
     let alive = true;
     let t;
     const poll = async () => {
       try {
-        // Eğer kullanıcı şu an parmağıyla sürüklüyorsa veya son gönderimden hemen sonraki koruma süresindeysek polling'i atla
         if (!dragging.current && Date.now() > holdUntil.current) {
           const r = await fetch(api('/volume'));
           const d = await r.json();
@@ -765,7 +808,7 @@ const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
 
   const finish = () => {
     dragging.current = false;
-    holdUntil.current = Date.now() + 1000; // Bıraktıktan hemen sonra 1 saniye PC'den veri çekmeyi ertele
+    holdUntil.current = Date.now() + 1000;
     if (lastV.current >= 0) send(lastV.current);
   };
 
@@ -774,7 +817,7 @@ const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: (evt) => {
-        dragging.current = true; // Sürükleme başladı, PC'den veri çekimi kilitlendi
+        dragging.current = true;
         const hz = horizRef.current;
         const startY = hz ? evt.nativeEvent.locationX : evt.nativeEvent.locationY;
         const h = heightRef.current || 180;
@@ -786,7 +829,7 @@ const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
         pan.startY = startY;
       },
       onPanResponderMove: (evt, g) => {
-        dragging.current = true; // Sürükleme devam ediyor
+        dragging.current = true;
         const h = heightRef.current || 180;
         const hz = horizRef.current;
         const currentY = pan.startY + (hz ? g.dx : g.dy);
@@ -840,12 +883,12 @@ const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
   return (
     <View style={s.volCol}>
       <Ionicons name="volume-high" size={20} color={C.sub} style={{ marginBottom: 8 }} />
-      <View 
-        style={s.volTrackTouchVert} 
+      <View
+        style={s.volTrackTouchVert}
         onLayout={(e) => {
           const h = e.nativeEvent.layout.height;
           if (h > 0) setHeight(h);
-        }} 
+        }}
         {...pan.panHandlers}
       >
         <View style={s.volTrackBgVert} pointerEvents="none">
@@ -936,49 +979,49 @@ function TabEditor({ initial, onSave, onDelete, onClose }) {
           />
         ) : (
           <>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
-          <Pressable onPress={() => setCat('sel')} style={[ed.cat, cat === 'sel' && ed.catActive]}>
-            <Ionicons name="checkmark-circle-outline" size={15} color={cat === 'sel' ? C.onAccent : C.sub} />
-            <Text style={[ed.catText, cat === 'sel' && { color: C.onAccent }]}>Seçilenler ({ids.length})</Text>
-          </Pressable>
-          {CATS.map((c) => (
-            <Pressable key={c.key} onPress={() => setCat(c.key)} style={[ed.cat, cat === c.key && ed.catActive]}>
-              <Ionicons name={c.icon} size={15} color={cat === c.key ? C.onAccent : C.sub} />
-              <Text style={[ed.catText, cat === c.key && { color: C.onAccent }]}>{c.title}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-
-        <ScrollView contentContainerStyle={ed.grid}>
-          {list.length === 0 && <Text style={s.emptyText}>Henüz eleman seçmedin. Bir kategoriye geçip dokunarak ekle.</Text>}
-          {list.map((it) => {
-            const idx = ids.indexOf(it.id);
-            const on = idx >= 0;
-            return (
-              <Pressable key={it.id} onPress={() => toggle(it.id)} style={[ed.tile, on && ed.tileOn]}>
-                <Icon item={it} size={22} color={tintOf(it, RED, '#fff')} />
-                <Text style={ed.tileLabel} numberOfLines={1}>
-                  {it.label}
-                </Text>
-                {on && (
-                  <View style={ed.badge}>
-                    <Text style={ed.badgeText}>{idx + 1}</Text>
-                  </View>
-                )}
-                {cat === 'sel' && (
-                  <View style={ed.arrows}>
-                    <Pressable style={ed.arrow} onPress={() => move(it.id, -1)} hitSlop={4}>
-                      <Ionicons name="chevron-back" size={16} color="#fff" />
-                    </Pressable>
-                    <Pressable style={ed.arrow} onPress={() => move(it.id, 1)} hitSlop={4}>
-                      <Ionicons name="chevron-forward" size={16} color="#fff" />
-                    </Pressable>
-                  </View>
-                )}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
+              <Pressable onPress={() => setCat('sel')} style={[ed.cat, cat === 'sel' && ed.catActive]}>
+                <Ionicons name="checkmark-circle-outline" size={15} color={cat === 'sel' ? C.onAccent : C.sub} />
+                <Text style={[ed.catText, cat === 'sel' && { color: C.onAccent }]}>Seçilenler ({ids.length})</Text>
               </Pressable>
-            );
-          })}
-        </ScrollView>
+              {CATS.map((c) => (
+                <Pressable key={c.key} onPress={() => setCat(c.key)} style={[ed.cat, cat === c.key && ed.catActive]}>
+                  <Ionicons name={c.icon} size={15} color={cat === c.key ? C.onAccent : C.sub} />
+                  <Text style={[ed.catText, cat === c.key && { color: C.onAccent }]}>{c.title}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            <ScrollView contentContainerStyle={ed.grid}>
+              {list.length === 0 && <Text style={s.emptyText}>Henüz eleman seçmedin. Bir kategoriye geçip dokunarak ekle.</Text>}
+              {list.map((it) => {
+                const idx = ids.indexOf(it.id);
+                const on = idx >= 0;
+                return (
+                  <Pressable key={it.id} onPress={() => toggle(it.id)} style={[ed.tile, on && ed.tileOn]}>
+                    <Icon item={it} size={22} color={tintOf(it, RED, '#fff')} />
+                    <Text style={ed.tileLabel} numberOfLines={1}>
+                      {it.label}
+                    </Text>
+                    {on && (
+                      <View style={ed.badge}>
+                        <Text style={ed.badgeText}>{idx + 1}</Text>
+                      </View>
+                    )}
+                    {cat === 'sel' && (
+                      <View style={ed.arrows}>
+                        <Pressable style={ed.arrow} onPress={() => move(it.id, -1)} hitSlop={4}>
+                          <Ionicons name="chevron-back" size={16} color="#fff" />
+                        </Pressable>
+                        <Pressable style={ed.arrow} onPress={() => move(it.id, 1)} hitSlop={4}>
+                          <Ionicons name="chevron-forward" size={16} color="#fff" />
+                        </Pressable>
+                      </View>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </>
         )}
       </SafeAreaView>
@@ -1144,22 +1187,340 @@ const MediaProgress = React.memo(function MediaProgress({ position, duration, is
   );
 });
 
-// Çalan şarkının sözleri: önceki / şimdiki / sonraki satır (kapak resminin altında).
-// Uzun satırlar kesilmez: gerekirse yazı küçülerek tamamı sığdırılır.
-const LyricsBox = React.memo(function LyricsBox({ lyrics, pos }) {
-  const { s } = useTheme();
-  if (!lyrics || lyrics.status !== 'ok' || !lyrics.lines.length) return null;
-  const lines = lyrics.lines;
+const MarqueeText = React.memo(function MarqueeText({ text, style, speed = 42, gap = 36, pauseMs = 100, align = 'left' }) {
+  const [boxW, setBoxW] = useState(0);
+  const [textW, setTextW] = useState(0);
+  const x = useRef(new Animated.Value(0)).current;
+  const value = text || ' ';
+  const shouldScroll = boxW > 0 && textW > boxW + 2;
+
+  useEffect(() => {
+    x.stopAnimation();
+    x.setValue(0);
+    if (!shouldScroll) return;
+    let alive = true;
+    let pauseTimer;
+    const dist = textW + gap;
+    const dur = Math.max(1000, (dist / speed) * 1000);
+
+    const runCycle = () => {
+      if (!alive) return;
+      x.setValue(0);
+      Animated.timing(x, {
+        toValue: -dist,
+        duration: dur,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (!alive || !finished) return;
+        x.setValue(0);
+        pauseTimer = setTimeout(runCycle, pauseMs);
+      });
+    };
+
+    runCycle();
+    return () => {
+      alive = false;
+      clearTimeout(pauseTimer);
+      x.stopAnimation();
+    };
+  }, [value, boxW, textW, shouldScroll, speed, gap, pauseMs, x]);
+
+  return (
+    <View
+      style={{ width: '100%', overflow: 'hidden' }}
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && Math.abs(w - boxW) > 1) setBoxW(w);
+      }}
+    >
+      <View
+        pointerEvents="none"
+        style={{ position: 'absolute', left: 0, top: 0, width: 9999, opacity: 0, flexDirection: 'row' }}
+      >
+        <Text
+          style={[style, { flexShrink: 0 }]}
+          numberOfLines={1}
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0 && Math.abs(w - textW) > 1) setTextW(w);
+          }}
+        >
+          {value}
+        </Text>
+      </View>
+
+      {shouldScroll ? (
+        <Animated.View style={{ flexDirection: 'row', alignItems: 'center', width: textW * 2 + gap + 20, transform: [{ translateX: x }] }}>
+          <Text style={[style, { flexShrink: 0 }]} numberOfLines={1}>
+            {value}
+          </Text>
+          <Text style={[style, { flexShrink: 0, marginLeft: gap }]} numberOfLines={1}>
+            {value}
+          </Text>
+        </Animated.View>
+      ) : (
+        <View style={{ alignItems: align === 'center' ? 'center' : 'flex-start' }}>
+          <Text style={style} numberOfLines={1}>
+            {value}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+});
+
+const LyricsBox = React.memo(function LyricsBox({ lyrics, pos, isPlaying = false, trackKey, fullscreen = false, bottomPadding = 110, isLandscape = false, onClose }) {
+  const { C, ACCENT, s } = useTheme();
+  const [, setLocalTick] = useState(0);
+  const [showLyricsSync, setShowLyricsSync] = useState(false);
+  const clockKey = trackKey || (lyrics && lyrics.key);
+  const positionClock = useRef({ pos, inputPos: pos, at: Date.now(), key: clockKey, isPlaying });
+  const lyricsScrollRef = useRef(null);
+  const lyricsLineOffsets = useRef([]);
+  const lyricsViewportHeight = useRef(0);
+  const pendingLyricsScroll = useRef(null);
+  const userLyricsScroll = useRef(false);
+  const lyricsTouchStart = useRef(null);
+  const lyricsTouchMoved = useRef(false);
+  const clockNow = Date.now();
+  const clock = positionClock.current;
+  if (clock.key !== clockKey || clock.isPlaying !== isPlaying) {
+    positionClock.current = { pos, inputPos: pos, at: clockNow, key: clockKey, isPlaying };
+  } else if (clock.inputPos !== pos) {
+    const expectedPos = clock.pos + (clock.isPlaying ? (clockNow - clock.at) / 1000 : 0);
+    const difference = pos - expectedPos;
+    const correctedPos = !isPlaying || Math.abs(difference) > 2.5 ? pos : expectedPos + difference * 0.2;
+    positionClock.current = { pos: correctedPos, inputPos: pos, at: clockNow, key: clockKey, isPlaying };
+  }
+  useEffect(() => {
+    if (!isPlaying) return undefined;
+    const timer = setInterval(() => setLocalTick((tick) => tick + 1), 100);
+    return () => clearInterval(timer);
+  }, [isPlaying]);
+  const displayPos = isPlaying
+    ? positionClock.current.pos + Math.max(0, clockNow - positionClock.current.at) / 1000
+    : positionClock.current.pos;
+  const lines = lyrics && lyrics.status === 'ok' && Array.isArray(lyrics.lines) ? lyrics.lines : [];
   let idx = -1;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].t <= pos + 0.25) idx = i;
+    if (lines[i].t <= displayPos + 0.25) idx = i;
     else break;
   }
   const show = (i) => (i >= 0 && i < lines.length ? lines[i].text || '♪' : ' ');
+  const lineAnim = useRef(new Animated.Value(1)).current;
+  const wordAnim = useRef(new Animated.Value(1)).current;
+  const lineStart = idx >= 0 ? lines[idx].t : lines.length ? lines[0].t : 0;
+  const lineEnd = idx >= 0 && lines[idx + 1] ? lines[idx + 1].t : lineStart + 4;
+  const lineDuration = Math.max(0.5, lineEnd - lineStart);
+  const lineProgress = idx >= 0 ? Math.max(0, Math.min(0.999, (displayPos - lineStart) / lineDuration)) : 0;
+  const currentText = idx >= 0 ? show(idx) : fullscreen && lines.length ? show(0) : '♪';
+  const currentWords = currentText.match(/\s+|[^\s]+/g) || ['♪'];
+  const wordCount = currentWords.filter((word) => !/^\s+$/.test(word)).length;
+  const activeWordIndex = wordCount ? Math.min(wordCount - 1, Math.floor(lineProgress * wordCount)) : -1;
+  useEffect(() => {
+    lineAnim.setValue(0);
+    const animation = Animated.timing(lineAnim, {
+      toValue: 1,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [idx, lyrics && lyrics.key, lineAnim]);
+  const wordTransitionDuration = Math.max(75, Math.min(170, (lineDuration / Math.max(1, wordCount)) * 650));
+  useEffect(() => {
+    wordAnim.setValue(0);
+    const animation = Animated.timing(wordAnim, {
+      toValue: 1,
+      duration: wordTransitionDuration,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [idx, activeWordIndex, lineDuration, lyrics && lyrics.key, wordAnim, wordTransitionDuration]);
+  const wordOpacity = useMemo(() => wordAnim.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }), [wordAnim]);
+  const renderCurrentWords = () => {
+    let wordIndex = 0;
+    return currentWords.map((word, i) => {
+      if (/^\s+$/.test(word)) return word;
+      const currentIndex = wordIndex;
+      wordIndex += 1;
+      const active = currentIndex === activeWordIndex;
+      const passed = currentIndex < activeWordIndex;
+      return (
+        <Animated.Text
+          key={`word-${i}`}
+          style={{
+            color: active ? ACCENT : passed ? C.text : C.sub,
+            opacity: active ? wordOpacity : passed ? 0.84 : 0.58,
+            fontWeight: active ? '900' : undefined,
+          }}
+        >
+          {word}
+        </Animated.Text>
+      );
+    });
+  };
+  const lineOpacity = useMemo(() => lineAnim.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }), [lineAnim]);
+  const lineTranslateY = useMemo(() => lineAnim.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }), [lineAnim]);
+  const lineTransitionStyle = useMemo(
+    () => ({ opacity: lineOpacity, transform: [{ translateY: lineTranslateY }] }),
+    [lineOpacity, lineTranslateY]
+  );
+  const scrollToLyricsLine = useCallback((lineIndex, animated = true) => {
+    const targetIndex = Math.max(0, Math.min(lines.length - 1, lineIndex));
+    const lineY = lyricsLineOffsets.current[targetIndex];
+    if (!Number.isFinite(lineY)) {
+      pendingLyricsScroll.current = targetIndex;
+      return;
+    }
+    pendingLyricsScroll.current = null;
+    const targetY = Math.max(0, lineY - Math.max(0, (lyricsViewportHeight.current - 60) / 2));
+    lyricsScrollRef.current?.scrollTo({ y: targetY, animated });
+  }, [lines.length]);
+  const syncLyricsToPlayback = useCallback(() => {
+    userLyricsScroll.current = false;
+    setShowLyricsSync(false);
+    requestAnimationFrame(() => scrollToLyricsLine(Math.max(0, idx)));
+  }, [idx, scrollToLyricsLine]);
+  useEffect(() => {
+    if (!fullscreen || userLyricsScroll.current || idx < 0) return;
+    requestAnimationFrame(() => scrollToLyricsLine(idx));
+  }, [fullscreen, idx, scrollToLyricsLine]);
+  if (!lines.length) return null;
+  if (fullscreen) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          width: '100%',
+          paddingLeft: isLandscape ? 100 : 16,
+          paddingTop: 10,
+          paddingRight: isLandscape ? 50 : 16,
+          paddingBottom: 100,
+        }}
+      >
+        <Pressable
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Tam ekran şarkı sözlerini kapat"
+          style={StyleSheet.absoluteFill}
+        />
+        <ScrollView
+          ref={lyricsScrollRef}
+          style={{ flex: 1, width: '100%' }}
+          contentContainerStyle={{ paddingTop: 12, paddingBottom: 24 }}
+          showsVerticalScrollIndicator
+          scrollEventThrottle={16}
+          onLayout={(event) => {
+            lyricsViewportHeight.current = event.nativeEvent.layout.height;
+            if (pendingLyricsScroll.current !== null) {
+              const targetIndex = pendingLyricsScroll.current;
+              requestAnimationFrame(() => scrollToLyricsLine(targetIndex, false));
+            }
+          }}
+          onScrollBeginDrag={() => {
+            userLyricsScroll.current = true;
+            setShowLyricsSync(true);
+            lyricsTouchMoved.current = true;
+          }}
+          onTouchStart={(event) => {
+            const { pageX, pageY } = event.nativeEvent;
+            lyricsTouchStart.current = { pageX, pageY };
+            lyricsTouchMoved.current = false;
+          }}
+          onTouchMove={(event) => {
+            if (!lyricsTouchStart.current) return;
+            const { pageX, pageY } = event.nativeEvent;
+            if (Math.abs(pageX - lyricsTouchStart.current.pageX) > 10 || Math.abs(pageY - lyricsTouchStart.current.pageY) > 10) {
+              lyricsTouchMoved.current = true;
+              userLyricsScroll.current = true;
+              setShowLyricsSync(true);
+            }
+          }}
+          onTouchEnd={() => {
+            if (!lyricsTouchMoved.current && onClose) onClose();
+            lyricsTouchStart.current = null;
+          }}
+        >
+          {lines.map((line, lineIdx) => {
+            const active = lineIdx === idx;
+            const distance = Math.abs(lineIdx - idx);
+            return (
+              <Animated.Text
+                key={`${line.t}-${lineIdx}`}
+                onLayout={(event) => {
+                  lyricsLineOffsets.current[lineIdx] = event.nativeEvent.layout.y;
+                  if (lineIdx === pendingLyricsScroll.current || (active && !userLyricsScroll.current)) {
+                    requestAnimationFrame(() => scrollToLyricsLine(lineIdx, false));
+                  }
+                }}
+                style={[
+                  active ? s.lyricCur : s.lyricSide,
+                  active ? [
+                    {
+                      fontSize: isLandscape ? 30 : 25,
+                      lineHeight: isLandscape ? 50 : 50,
+                      opacity: 1,
+                      fontWeight: '900',
+                      marginVertical: 10,
+                      textAlign: 'left',
+                      width: '100%',
+                    },
+                    lineTransitionStyle,
+                  ] : {
+                    fontSize: isLandscape ? 25 : 22,
+                    lineHeight: isLandscape ? 25 : 50,
+                    opacity: distance === 1 ? 0.72 : 0.45,
+                    fontWeight: '500',
+                    marginVertical: 10,
+                    textAlign: 'left',
+                    width: '100%',
+                  },
+                ]}
+              >
+                {active ? renderCurrentWords() : line.text || '♪'}
+              </Animated.Text>
+            );
+          })}
+        </ScrollView>
+        {showLyricsSync && (
+          <Pressable
+            onPress={syncLyricsToPlayback}
+            accessibilityRole="button"
+            accessibilityLabel="Çalan şarkı sözüne eşitle"
+            style={{
+              position: 'absolute',
+              top: 10,
+              right: 12,
+              zIndex: 2,
+              elevation: 2,
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              borderRadius: 22,
+              borderWidth: 1,
+              borderColor: C.line,
+              backgroundColor: C.card,
+            }}
+          >
+            <Ionicons name="sync-outline" size={18} color={ACCENT} />
+            <Text style={{ color: C.text, fontSize: 13, fontWeight: '700', marginLeft: 6 }}>Eşitle</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
   return (
     <View style={s.lyricsBox}>
       <Text style={s.lyricSide} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>{show(idx - 1)}</Text>
-      <Text style={s.lyricCur} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.6}>{idx < 0 ? '♪' : show(idx)}</Text>
+      <Animated.Text style={[s.lyricCur, lineTransitionStyle]} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.6}>
+        {renderCurrentWords()}
+      </Animated.Text>
       <Text style={s.lyricSide} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>{show(idx + 1)}</Text>
     </View>
   );
@@ -1168,6 +1529,7 @@ const LyricsBox = React.memo(function LyricsBox({ lyrics, pos }) {
 function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const { C, ACCENT, RED, s, shape, railActive } = useTheme();
   const [pageKey, setPageKey] = useState('home');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [serverUrl, setServerUrlState] = useState(() => getServerUrl());
 
   useEffect(() => {
@@ -1176,8 +1538,8 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     });
   }, []);
   const { width: winW, height: winH } = useWindowDimensions();
-  const portrait = winH > winW; // telefon dik tutuluyor
-  const narrow = winW < 500; // dar ekran: sağ menü yalnızca simge
+  const portrait = winH > winW;
+  const narrow = winW < 500;
   const navigated = useRef(false);
   const lastTouch = useRef(Date.now());
   const [hist, setHist] = useState({});
@@ -1192,10 +1554,12 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const [stats, setStats] = useState(null);
   const [toast, setToast] = useState(null);
   const [contentW, setContentW] = useState(0);
+  const [contentH, setContentH] = useState(0);
   const [query, setQuery] = useState('');
   const [recents, setRecents] = useState([]);
   const toastTimer = useRef(null);
   const playHoldUntil = useRef(0);
+  const spotifyPlaybackContext = useRef(null);
   const [media, setMedia] = useState({
     title: 'Medya Bekleniyor...',
     artist: 'PC Bağlantısı',
@@ -1217,8 +1581,15 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const [tabsLoaded, setTabsLoaded] = useState(false);
   const [editor, setEditor] = useState(null);
   const [railDrag, setRailDrag] = useState(false);
-  const [undo, setUndo] = useState(null); // { pageKey, id, index, label }
+  const [undo, setUndo] = useState(null);
   const undoTimer = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(toastTimer.current);
+      clearTimeout(undoTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -1282,7 +1653,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     setEditor(null);
   };
 
-  // Ekran yönü: auto = telefonun döndürüldüğü yöne uyar (iki yatay yön + dik); yatay / dik = sabitle
   const orientPref = (settings.ui && settings.ui.orientation) || 'auto';
   useEffect(() => {
     if (orientPref === 'landscape') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => { });
@@ -1333,7 +1703,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     };
   }, [serverUrl]);
 
-  // Ayrıntılı performans verisi yalnızca ana ekranda onu kullanan bir widget varken istenir
   const needPerfRef = useRef(false);
   const needPerf = pageKey === 'home' && PERF_WIDGETS.some((id) => !settings.widgets.hidden.includes(id));
   needPerfRef.current = needPerf;
@@ -1392,6 +1761,20 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       const go = async () => {
         if (Platform.OS === 'android' && hapticsRef.current) Vibration.vibrate(8);
         setRecents((r) => [item.id, ...r.filter((x) => x !== item.id)].slice(0, 12));
+        if ((item.id === 'next' || item.id === 'prev') && spotifyPlaybackContext.current) {
+          try {
+            const r = await fetch(api('/spotify/skip'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ direction: item.id === 'next' ? 'next' : 'previous' }),
+            });
+            const d = await r.json();
+            if (d.status !== 'success') showToast((d && d.message) || 'Şarkı değiştirilemedi');
+          } catch (e) {
+            showToast('Bağlantı yok');
+          }
+          return;
+        }
         const res = await sendCommand(item.id);
         if (res.status === 'unknown') showToast('Bu komut sunucuda yok — server.js/actions.js güncel mi?');
         else if (res.message) showToast(res.message);
@@ -1418,12 +1801,191 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     fetch(api(`/seek?pos=${t.toFixed(1)}`)).catch(() => { });
   }, []);
 
+  const [selectedPlaylist, setSelectedPlaylist] = useState(null);
+  const [listData, setListData] = useState({ contextName: '', contextUri: null, currentUri: null, tracks: [], error: '' });
+
+  const fetchSpotifyList = useCallback(async () => {
+    setListLoading(true);
+    try {
+      const r = await fetch(api('/spotify/playlist'));
+      const d = await r.json();
+      if (d && d.status === 'ok') {
+        const contextUri = d.contextUri || null;
+        setListData({
+          contextName: d.contextName || 'Liste',
+          contextUri,
+          currentUri: d.currentUri || null,
+          tracks: !spotifyPlaylistId(contextUri) && Array.isArray(d.tracks)
+            ? d.tracks.map((track, index) => ({
+                ...track,
+                contextUri,
+                contextPosition: Number.isInteger(track.contextPosition) ? track.contextPosition : index,
+              }))
+            : [],
+          error: '',
+        });
+        return d;
+      } else {
+        setListData((prev) => ({ ...prev, error: (d && d.message) || 'Liste alınamadı' }));
+        return null;
+      }
+    } catch (e) {
+      setListData((prev) => ({ ...prev, error: 'Bağlantı yok' }));
+      return null;
+    } finally {
+      setListLoading(false);
+    }
+  }, []);
+
+  const fetchSpotifyPlaylistTracks = useCallback(async (playlist) => {
+    if (!playlist || !playlist.id) return;
+    setListLoading(true);
+    try {
+      const r = await fetch(api(`/spotify/playlist/${encodeURIComponent(playlist.id)}/tracks`));
+      const d = await r.json();
+      if (d && d.forbidden) {
+        setListData((prev) => ({
+          ...prev,
+          contextName: d.contextName || playlist.name || prev.contextName,
+          contextUri: d.contextUri || playlist.uri || prev.contextUri,
+          currentUri: d.currentUri || null,
+          tracks: [],
+          error: 'Spotify bu listenin öğelerini API üzerinden göstermiyor. Yalnızca sahibi olduğunuz veya ortak olduğunuz listeler okunabilir.',
+        }));
+      } else if (d && d.status === 'ok') {
+        setListData((prev) => {
+          const contextUri = d.contextUri || playlist.uri || prev.contextUri;
+          const tracks = Array.isArray(d.tracks)
+            ? d.tracks.map((track, index) => ({
+                ...track,
+                contextUri,
+                contextPosition: Number.isInteger(track.contextPosition) ? track.contextPosition : index,
+              }))
+            : prev.tracks;
+          return {
+            ...prev,
+            contextName: d.contextName || playlist.name || prev.contextName,
+            contextUri,
+            currentUri: d.currentUri || null,
+            tracks,
+            error: '',
+          };
+        });
+      } else {
+        setListData((prev) => ({ ...prev, error: (d && d.message) || 'Liste alınamadı' }));
+      }
+    } catch (e) {
+      setListData((prev) => ({ ...prev, error: 'Bağlantı yok' }));
+    } finally {
+      setListLoading(false);
+    }
+  }, []);
+
+  const refreshSpotifyList = useCallback(async () => {
+    const activeList = await fetchSpotifyList();
+    if (!activeList) return;
+    const id = spotifyPlaylistId(activeList && activeList.contextUri);
+    if (!id) {
+      setSelectedPlaylist(null);
+      return;
+    }
+    const playlist = {
+      id,
+      uri: activeList.contextUri,
+      name: activeList.contextName || 'Liste',
+    };
+    setSelectedPlaylist(playlist);
+    await fetchSpotifyPlaylistTracks(playlist);
+  }, [fetchSpotifyList, fetchSpotifyPlaylistTracks]);
+
+  const openSpotifyList = useCallback(() => {
+    setListOpen(true);
+    refreshSpotifyList();
+  }, [refreshSpotifyList]);
+
+  const playSpotifyTrack = useCallback(
+    async (track, trackIndex = 0) => {
+      if (!track || !track.uri) return;
+      try {
+        const listUris = Array.isArray(listData && listData.tracks)
+          ? listData.tracks.map((x) => x && x.uri).filter(Boolean)
+          : [];
+        const contextUri =
+          track.contextUri || (selectedPlaylist && selectedPlaylist.uri) || (listData && listData.contextUri) || null;
+        const offsetIndex = Number.isInteger(track.contextPosition) ? track.contextPosition : trackIndex;
+        const r = await fetch(api('/spotify/play'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uri: track.uri,
+            contextUri,
+            uris: listUris,
+            offsetIndex,
+          }),
+        });
+        const d = await r.json();
+        if (d && d.status === 'success') {
+          spotifyPlaybackContext.current = contextUri || (listUris.length > 1 ? 'queue' : null);
+          const playlistId = spotifyPlaylistId(contextUri);
+          if (playlistId) {
+            setSelectedPlaylist((current) =>
+              current && current.uri === contextUri
+                ? current
+                : {
+                    id: playlistId,
+                    uri: contextUri,
+                    name: listData.contextName || 'Liste',
+                  }
+            );
+          }
+          playHoldUntil.current = Date.now() + 1500;
+          setListData((prev) => {
+            const tracks = prev.tracks.length > 0 ? prev.tracks : listData.tracks;
+            return {
+              ...prev,
+              currentUri: track.uri,
+              contextUri: prev.contextUri || contextUri,
+              tracks,
+            };
+          });
+          setMedia((m) => ({
+            ...m,
+            title: track.title || m.title,
+            artist: track.artist || m.artist,
+            artwork: track.artwork || m.artwork,
+            source: 'Spotify',
+            position: 0,
+            duration: track.duration || m.duration,
+            isPlaying: true,
+            fetchedAt: Date.now(),
+          }));
+        } else {
+          showToast((d && d.message) || 'Şarkı başlatılamadı');
+        }
+      } catch (e) {
+        showToast('Bağlantı yok');
+      }
+    },
+    [listData, selectedPlaylist, showToast]
+  );
+
   const hasTrack = media.title !== 'Medya Bekleniyor...' && media.title !== 'Medya Çalmıyor';
+  const isSpotifyPlaying = hasTrack && media.isPlaying && String(media.source || '').toLowerCase() === 'spotify';
 
   const [lyrics, setLyrics] = useState(null);
   const [npH, setNpH] = useState(0);
   const [ytFullscreen, setYtFullscreen] = useState(false);
-
+  const [listOpen, setListOpen] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
+  spotifyPlaybackContext.current =
+    (selectedPlaylist && selectedPlaylist.uri) ||
+    (listData && listData.contextUri) ||
+    (listData && listData.tracks.length ? 'queue' : null);
+  useEffect(() => {
+    if (pageKey !== 'media' || (media.youtube && media.youtube.videoId)) {
+      setListOpen(false);
+    }
+  }, [pageKey, media.youtube && media.youtube.videoId]);
   useEffect(() => {
     if (pageKey !== 'media' || !(media.youtube && media.youtube.videoId)) {
       setYtFullscreen(false);
@@ -1433,7 +1995,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const lyricKey = hasTrack ? `${media.title}|${media.artist}|${Math.round((media.duration || 0) / 5)}` : '';
   useEffect(() => {
     if (pageKey !== 'media' || !lyricKey) return;
-    if (lyrics && lyrics.key === lyricKey && (lyrics.status === 'ok' || lyrics.status === 'none')) return; // zaten arandı
+    if (lyrics && lyrics.key === lyricKey && (lyrics.status === 'ok' || lyrics.status === 'none')) return;
     let alive = true;
     let retry;
     setLyrics({ key: lyricKey, status: 'loading', lines: [] });
@@ -1469,6 +2031,59 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     }).start();
   }, [hasLyrics]);
   const lyricPos = (media.position || 0) + (media.isPlaying ? (now - media.fetchedAt) / 1000 : 0);
+  const [lyricsFullscreenVisible, setLyricsFullscreenVisible] = useState(false);
+  const lyricsFullscreenActive = useRef(false);
+  const lyricsFullscreenAnim = useRef(new Animated.Value(0)).current;
+  const lyricsFullscreenAnimation = useRef(null);
+  const lyricsFullscreenTimer = useRef(null);
+  const openLyricsFullscreen = useCallback(() => {
+    if (!hasLyrics || pageKey !== 'media') return;
+    clearTimeout(lyricsFullscreenTimer.current);
+    lyricsFullscreenTimer.current = null;
+    if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
+    lyricsFullscreenActive.current = true;
+    setLyricsFullscreenVisible(true);
+    lyricsFullscreenAnim.setValue(0);
+    lyricsFullscreenTimer.current = setTimeout(() => {
+      lyricsFullscreenTimer.current = null;
+      lyricsFullscreenAnimation.current = Animated.timing(lyricsFullscreenAnim, {
+        toValue: 1,
+        duration: 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      lyricsFullscreenAnimation.current.start();
+    }, 16);
+  }, [hasLyrics, pageKey, lyricsFullscreenAnim]);
+  const closeLyricsFullscreen = useCallback(() => {
+    if (!lyricsFullscreenActive.current) return;
+    lyricsFullscreenActive.current = false;
+    clearTimeout(lyricsFullscreenTimer.current);
+    lyricsFullscreenTimer.current = null;
+    if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
+    lyricsFullscreenAnimation.current = Animated.timing(lyricsFullscreenAnim, {
+      toValue: 0,
+      duration: 260,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: true,
+    });
+    lyricsFullscreenAnimation.current.start();
+    lyricsFullscreenTimer.current = setTimeout(() => {
+      lyricsFullscreenTimer.current = null;
+      if (!lyricsFullscreenActive.current) setLyricsFullscreenVisible(false);
+    }, 260);
+  }, [lyricsFullscreenAnim]);
+  useEffect(() => {
+    if (pageKey !== 'media') closeLyricsFullscreen();
+  }, [pageKey, closeLyricsFullscreen]);
+  useEffect(
+    () => () => {
+      clearTimeout(lyricsFullscreenTimer.current);
+      lyricsFullscreenTimer.current = null;
+      if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
+    },
+    []
+  );
 
   const elapsedT = timer.base + (timer.startedAt ? (now - timer.startedAt) / 1000 : 0);
   const timerShown = timer.mode === 'stopwatch' ? elapsedT : Math.max(0, timer.target - elapsedT);
@@ -1518,7 +2133,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   );
   const allPages = useMemo(() => [{ key: 'home', title: 'Ana Sayfa', icon: 'home' }, ...baseRest], [baseRest]);
   const page = allPages.find((p) => p.key === pageKey) || allPages[0];
-  // Sağ menü sırası: kayıtlı sıra + (yeni eklenen) kalan sayfalar. Ayarlar da artık bu listenin içinde.
   const railPages = useMemo(() => {
     const left = {};
     baseRest.forEach((p) => (left[p.key] = p));
@@ -1532,20 +2146,141 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     baseRest.forEach((p) => {
       if (left[p.key]) out.push(p);
     });
-    // profil / kullanıcı tarafından gizlenen hazır menüler (özel sekmeler ve Ayarlar asla gizlenmez)
     const hid = settings.railHidden || [];
     return out.filter((p) => p.custom || p.key === 'prefs' || !hid.includes(p.key));
   }, [baseRest, settings.railOrder, settings.railHidden]);
 
-  // açık olan sayfa gizlendiyse Ana Sayfa'ya dön
   useEffect(() => {
     if (pageKey !== 'home' && !railPages.some((p) => p.key === pageKey)) setPageKey('home');
   }, [railPages, pageKey]);
 
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [settings.ui.layoutProfile]);
+
+  const menuAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const l = settings.ui.layoutProfile || 'classic';
+    menuAnim.setValue(0);
+    if (LAZY_PROFILES.includes(l) && !menuOpen) return;
+    Animated.spring(menuAnim, { toValue: 1, friction: 7, tension: 60, useNativeDriver: true }).start();
+  }, [menuOpen, settings.ui.layoutProfile, menuAnim]);
+
+  const [scrubIdx, setScrubIdx] = useState(null);
+  const scrubY = useRef(new Animated.Value(0)).current;
+  const scrubBadge = useRef(new Animated.Value(0)).current;
+  const scrubRef = useRef({ h: 1, items: [], go: null, idx: null, y0: 0 });
+  const scrubUpdate = (y) => {
+    const r = scrubRef.current;
+    const n = r.items.length || 1;
+    const yy = Math.min(Math.max(y, 0), Math.max(1, r.h - 1));
+    const idx = Math.min(n - 1, Math.floor((yy / Math.max(1, r.h)) * n));
+    scrubY.setValue(yy - 22);
+    if (idx !== r.idx) {
+      r.idx = idx;
+      setScrubIdx(idx);
+      if (Platform.OS === 'android' && hapticsRef.current) Vibration.vibrate(5);
+      scrubBadge.setValue(0.82);
+      Animated.spring(scrubBadge, { toValue: 1, friction: 6, tension: 140, useNativeDriver: true }).start();
+    }
+  };
+  const scrubPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        scrubRef.current.y0 = e.nativeEvent.locationY;
+        scrubUpdate(scrubRef.current.y0);
+      },
+      onPanResponderMove: (e, g) => scrubUpdate(scrubRef.current.y0 + g.dy),
+      onPanResponderRelease: () => {
+        const r = scrubRef.current;
+        const target = r.items[r.idx];
+        r.idx = null;
+        setScrubIdx(null);
+        if (target && r.go) r.go(target.key);
+      },
+      onPanResponderTerminate: () => {
+        scrubRef.current.idx = null;
+        setScrubIdx(null);
+      },
+    })
+  ).current;
+
+  const [arcCorner, setArcCorner] = useState(() => (settings.ui && settings.ui.arcCorner) || 'br');
+  const [arcHover, setArcHover] = useState(null);
+  const arcXY = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const arcRef = useRef({});
+  const arcDrag = useRef({ sx: 0, sy: 0, tx: 0, ty: 0, hold: false, moved: false, timer: null });
+  const arcPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        const d = arcDrag.current;
+        const r = arcRef.current;
+        clearTimeout(d.timer);
+        d.sx = r.x;
+        d.sy = r.y;
+        d.tx = r.x;
+        d.ty = r.y;
+        d.hold = false;
+        d.moved = false;
+        d.timer = setTimeout(() => {
+          if (!d.moved) {
+            d.hold = true;
+            r.open();
+          }
+        }, 280);
+      },
+      onPanResponderMove: (e, g) => {
+        const d = arcDrag.current;
+        const r = arcRef.current;
+        if (d.hold) {
+          r.pickAt(e.nativeEvent.locationX + d.sx, e.nativeEvent.locationY + d.sy);
+          return;
+        }
+        if (!d.moved && Math.abs(g.dx) + Math.abs(g.dy) > 8) {
+          d.moved = true;
+          clearTimeout(d.timer);
+          r.close();
+        }
+        if (!d.moved) return;
+        d.tx = Math.min(Math.max(d.sx + g.dx, 8), r.W - 8 - 56);
+        d.ty = Math.min(Math.max(d.sy + g.dy, 8), r.H - 8 - 56);
+        arcXY.setValue({ x: d.tx, y: d.ty });
+      },
+      onPanResponderRelease: (e, g) => {
+        const d = arcDrag.current;
+        const r = arcRef.current;
+        clearTimeout(d.timer);
+        if (d.hold) {
+          r.commitPick(e.nativeEvent.locationX + d.sx, e.nativeEvent.locationY + d.sy);
+        } else if (d.moved) {
+          r.snapCorner(d.tx + 28, d.ty + 28);
+          r.close();
+        } else {
+          r.toggle();
+        }
+        d.hold = false;
+        d.moved = false;
+      },
+      onPanResponderTerminate: () => {
+        const d = arcDrag.current;
+        clearTimeout(d.timer);
+        d.hold = false;
+        d.moved = false;
+        arcRef.current.clearPick();
+      },
+    })
+  ).current;
+  const stackRef = useRef(null);
+
   const setUi = (sub) => updateSettings((p) => ({ ...p, ui: { ...p.ui, ...sub } }));
   const onRailReorder = (keys) => updateSettings((p) => ({ ...p, railOrder: keys }));
 
-  /* Menü içindeki tuşları kaydet: özel sekme -> /tabs, hazır menü -> ayarlar */
   const applyPageItems = (pg, ids) => {
     if (pg.custom) saveTabs(customTabs.map((t) => (t.id === pg.key ? { ...t, items: ids } : t)));
     else updateSettings((p) => ({ ...p, pageItems: { ...p.pageItems, [pg.key]: ids } }));
@@ -1603,10 +2338,80 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     reset: resetTimer,
   };
   const widgetsHidden = settings.widgets.hidden;
+  const lp = settings.ui.layoutProfile || 'classic';
+  const overlayMenu = lp === 'focus';
+  const popMenu = POP_PROFILES.includes(lp);
+  const barMenu = lp === 'touchbar' || lp === 'top_bar';
+  const dualMenu = lp === 'dual_rail';
+  const scrubMenu = lp === 'edge_scrub';
+  const railMode = !popMenu && !barMenu && !dualMenu && !scrubMenu;
+  const leftSide = lp === 'left_rail';
+  const anyOverlay = overlayMenu || popMenu;
   const railLabels = !!settings.ui.railLabels && !narrow;
-  const railOpen = settings.ui.railOpen !== false;
+  const railOpen = overlayMenu ? menuOpen : settings.ui.railOpen !== false;
+  const closeRail = () => (overlayMenu ? setMenuOpen(false) : setUi({ railOpen: false }));
+  const navTo = (key) => {
+    goPage(key);
+    if (anyOverlay) setMenuOpen(false);
+  };
+  const newTabNav = () => {
+    openNewTab();
+    if (anyOverlay) setMenuOpen(false);
+  };
+  const railExtra =
+    lp === 'focus'
+      ? { position: 'absolute', right: 0, top: 8, bottom: 8, height: undefined, borderRadius: 22, borderWidth: 1, borderColor: C.line, zIndex: 60, elevation: 60 }
+      : lp === 'left_rail'
+        ? { borderLeftWidth: 0, borderRightWidth: Math.max(1, shape.bw), borderRightColor: C.line }
+        : null;
+  const barItemW = railLabels ? 78 : 58;
   const itemH = railLabels ? 66 : 54;
   const railW = railLabels ? RAIL_W : narrow ? 64 : 72;
+  const navPages = [{ key: 'home', title: 'Ana Sayfa', icon: pageKey === 'home' ? 'home' : 'home-outline' }, ...railPages];
+  const popList = [...navPages, { key: '__new', title: 'Yeni', icon: 'add-circle-outline' }];
+  const popGo = (k) => (k === '__new' ? newTabNav() : navTo(k));
+  const curPage = navPages.find((x) => x.key === pageKey) || navPages[0];
+  const barStyle = lp === 'top_bar'
+    ? { width: '100%', borderLeftWidth: 0, borderBottomWidth: Math.max(1, shape.bw), borderBottomColor: C.line }
+    : { width: '100%', borderLeftWidth: 0, borderTopWidth: Math.max(1, shape.bw), borderTopColor: C.line };
+  const barItemSt = lp === 'top_bar'
+    ? { marginBottom: 0, marginRight: 6, height: 40, width: undefined, paddingHorizontal: 14, flexDirection: 'row', borderRadius: 20 }
+    : { marginBottom: 0, marginRight: 6, height: itemH, width: barItemW };
+  const fade = menuAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
+  const fx = (ty, sc) => ({
+    opacity: fade,
+    transform: [
+      { translateY: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [ty, 0] }) },
+      { scale: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [sc, 1] }) },
+    ],
+  });
+  const slideX = (from) => ({ opacity: fade, transform: [{ translateX: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) }] });
+  const slideY = (from) => ({ opacity: fade, transform: [{ translateY: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) }] });
+  const popCell = (p, w, h) => {
+    const active = p.key === pageKey;
+    return (
+      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: w, height: h, margin: 4, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? ACCENT : C.key, borderWidth: 1, borderColor: C.line }}>
+        <Ionicons name={p.icon} size={26} color={active ? C.onAccent : C.sub} />
+        <Text style={{ color: active ? C.onAccent : C.sub, fontSize: 11, fontWeight: '600', marginTop: 4, paddingHorizontal: 3 }} numberOfLines={1}>{p.title}</Text>
+      </Pressable>
+    );
+  };
+  const trigBase = { position: 'absolute', width: 46, height: 46, borderRadius: 23, backgroundColor: C.rail, borderWidth: 1, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 };
+  const dualHalf = Math.ceil(popList.length / 2);
+  const renderDual = (list, side) => (
+    <Animated.View style={[s.rail, { width: 64, borderLeftWidth: 0, borderRightWidth: 0 }, side === 'right' && { position: 'absolute', right: 0, top: 18, bottom: 8, height: undefined, zIndex: 30 }, slideX(side === 'right' ? 70 : -70)]}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 6 }}>
+        {list.map((p) => {
+          const active = p.key === pageKey;
+          return (
+            <Pressable key={p.key} onPress={() => popGo(p.key)} style={[s.railItem, active && s.railItemActive, { marginBottom: 6, height: 54 }]}>
+              <Ionicons name={p.icon} size={26} color={railFg(active)} />
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </Animated.View>
+  );
   const railBtn = { width: 24, height: 24, borderRadius: 12, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.07)' };
   const railFg = (active) => (!active ? C.sub : shape.indicator === 'fill' ? C.onAccent : ACCENT);
   const showIndicator = shape.indicator === 'side' || shape.indicator === 'bottom';
@@ -1614,20 +2419,275 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const idleMs = now - lastTouch.current;
   const dimmed = pageKey === 'home' && settings.dim.after > 0 && idleMs > settings.dim.after * 60000;
 
+  const MW = contentW || winW;
+  const MH = contentH || winH;
+  const TRIG = 56;
+  const BUBBLE_SZ = 48;
+  const miniShift = lp === 'corner_arc' && arcCorner.endsWith('b') && showMini ? 75 : 0;
+  const cornersMap = {
+    tl: [16 + TRIG / 2, 16 + TRIG / 2],
+    tr: [MW - 16 - TRIG / 2, 16 + TRIG / 2],
+    bl: [16 + TRIG / 2, MH - 16 - TRIG / 2 - miniShift],
+    br: [MW - 16 - TRIG / 2, MH - 16 - TRIG / 2 - miniShift],
+  };
+  const [trigCx, trigCy] = cornersMap[arcCorner] || cornersMap.br;
+  const sx = arcCorner.endsWith('l') ? 1 : -1;
+  const sy = arcCorner.startsWith('t') ? 1 : -1;
+  const rawArcItems = lp === 'corner_arc' ? arcLayout([{ items: popList }], { maxX: Math.max(80, MW - 120), maxY: Math.max(80, MH - 120) }) : [];
+  const arcItems = rawArcItems.map((it) => {
+    const dx = Math.abs(it.ox) * sx;
+    const dy = Math.abs(it.oy) * sy;
+    return { ...it, ox: dx, oy: dy, cx: trigCx + dx, cy: trigCy + dy };
+  });
+  const arcItemsRef = useRef(arcItems);
+  arcItemsRef.current = arcItems;
+  useEffect(() => {
+    if (lp !== 'corner_arc') return;
+    Animated.spring(arcXY, { toValue: { x: trigCx - TRIG / 2, y: trigCy - TRIG / 2 }, friction: 7, tension: 90, useNativeDriver: true }).start();
+  }, [lp, trigCx, trigCy, arcXY]);
+  const pickArcAt = (px, py) => {
+    let best = null;
+    let bestD = 80;
+    for (const it of arcItemsRef.current) {
+      const d = Math.hypot(px - it.cx, py - it.cy);
+      if (d < bestD) {
+        bestD = d;
+        best = it.p.key;
+      }
+    }
+    setArcHover((prev) => (prev === best ? prev : best));
+    return best;
+  };
+  arcRef.current = {
+    x: trigCx - TRIG / 2,
+    y: trigCy - TRIG / 2,
+    W: MW,
+    H: MH,
+    isOpen: menuOpen,
+    open: () => setMenuOpen(true),
+    close: () => {
+      setArcHover(null);
+      setMenuOpen(false);
+    },
+    toggle: () => {
+      setArcHover(null);
+      setMenuOpen((o) => !o);
+    },
+    pickAt: pickArcAt,
+    commitPick: (px, py) => {
+      const key = pickArcAt(px, py);
+      setArcHover(null);
+      setMenuOpen(false);
+      if (key) popGo(key);
+    },
+    clearPick: () => setArcHover(null),
+    snapCorner: (cx, cy) => {
+      const next = `${cy < MH / 2 ? 't' : 'b'}${cx < MW / 2 ? 'l' : 'r'}`;
+      setArcCorner(next);
+      setUi({ arcCorner: next });
+      const [ncx, ncy] = cornersMap[next];
+      arcXY.setValue({ x: ncx - TRIG / 2, y: ncy - TRIG / 2 });
+    },
+  };
+  scrubRef.current.items = popList;
+  scrubRef.current.go = popGo;
+  const bubble = (it, idx) => {
+    const q = it.p;
+    const active = q.key === pageKey;
+    const hovered = q.key === arcHover;
+    const a0 = Math.min(0.45, idx * 0.022);
+    const prog = menuAnim.interpolate({ inputRange: [a0, Math.min(1, a0 + 0.45)], outputRange: [0, 1], extrapolate: 'clamp' });
+    return (
+      <Animated.View
+        key={q.key}
+        style={{
+          position: 'absolute',
+          zIndex: hovered ? 64 : 60,
+          width: BUBBLE_SZ,
+          height: BUBBLE_SZ,
+          left: trigCx + it.ox - BUBBLE_SZ / 2,
+          top: trigCy + it.oy - BUBBLE_SZ / 2,
+          opacity: prog.interpolate({ inputRange: [0, 0.35], outputRange: [0, 1], extrapolate: 'clamp' }),
+          transform: [
+            { translateX: prog.interpolate({ inputRange: [0, 1], outputRange: [-it.ox, 0] }) },
+            { translateY: prog.interpolate({ inputRange: [0, 1], outputRange: [-it.oy, 0] }) },
+            { scale: prog.interpolate({ inputRange: [0, 1], outputRange: [0.35, hovered ? 1.22 : 1] }) },
+          ],
+        }}
+      >
+        <Pressable
+          onPress={() => popGo(q.key)}
+          accessibilityLabel={q.title}
+          style={{
+            width: BUBBLE_SZ,
+            height: BUBBLE_SZ,
+            borderRadius: BUBBLE_SZ / 2,
+            backgroundColor: hovered || active ? ACCENT : C.rail,
+            borderWidth: 1.5,
+            borderColor: hovered || active ? ACCENT : C.line,
+            justifyContent: 'center',
+            alignItems: 'center',
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 4 },
+            shadowOpacity: 0.3,
+            shadowRadius: 6,
+            elevation: 6,
+          }}
+        >
+          <Ionicons name={q.icon} size={22} color={hovered || active ? C.onAccent : C.sub} />
+        </Pressable>
+      </Animated.View>
+    );
+  };
+  const trigIcon = (
+    <Animated.View pointerEvents="none" style={{ transform: [{ rotate: menuAnim.interpolate({ inputRange: [0, 1], outputRange: ['-90deg', '0deg'] }) }] }}>
+      <Ionicons name={menuOpen ? 'close' : lp === 'corner_stack' ? 'layers' : 'radio-button-on'} size={24} color={ACCENT} />
+    </Animated.View>
+  );
+  const cornerTrigStyle = [trigBase, { left: trigCx - TRIG / 2, top: trigCy - TRIG / 2, width: TRIG, height: TRIG, borderRadius: TRIG / 2, zIndex: 62 }];
+  const fbCols = 3;
+  const fbPw = fbCols * 78 + 12;
+  const fbPh = Math.min(Math.ceil(popList.length / fbCols) * 74 + 16, MH - 24);
+  const fbX = Math.min(Math.max(MW - 34, 34), MW - 34);
+  const fbY = Math.min(Math.max(MH * 0.66, 34), MH - 34);
+  const fbRight = fbX > MW / 2;
+  const fbDown = fbY <= MH / 2;
+  const fbHoriz = (fbRight ? fbX - 34 : MW - fbX - 34) >= fbPw + 8;
+  const fbLeft = fbHoriz ? (fbRight ? fbX - 34 - fbPw : fbX + 34) : Math.min(Math.max(fbX - fbPw / 2, 8), MW - fbPw - 8);
+  const fbTop = fbHoriz
+    ? Math.min(Math.max(fbDown ? fbY - 26 : fbY + 26 - fbPh, 8), MH - fbPh - 8)
+    : fbDown
+      ? (fbY + 34 + fbPh <= MH - 8 ? fbY + 34 : Math.max(8, fbY - 34 - fbPh))
+      : (fbY - 34 - fbPh >= 8 ? fbY - 34 - fbPh : Math.min(MH - fbPh - 8, fbY + 34));
   const avail = Math.max(contentW, 240) - GRID_PAD * 2;
   const rowTiles = shape.tileLayout === 'row';
   const minTile = ({ compact: 116, normal: 132, large: 156 }[settings.ui.tileSize] || 132) + (rowTiles ? 36 : 0);
   const cols = Math.max(narrow ? 2 : 3, Math.floor(avail / minTile));
   const tileW = Math.floor((avail - cols * shape.gap) / cols);
 
-  const compactMedia = contentW > 0 && contentW < 620; // dar ekran: kapak + ses üstte, bilgi ve kontroller altta
-  const hVol = portrait && compactMedia; // dik telefon: ses çubuğu kapağın altında yatay
+  const compactMedia = contentW > 0 && contentW < 620;
+  const hVol = portrait && compactMedia;
   const artFull = hVol
     ? Math.max(150, Math.min(340, contentW - 48, (npH || 600) - 400))
     : compactMedia ? Math.max(110, Math.min(240, contentW - 190)) : Math.max(120, Math.min(280, (npH || 330) - 40));
   const artSmall = compactMedia ? artFull : Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
   const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
   const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, LYRICS_H + 10] });
+  const spotifyListOverlay = (
+    <Modal
+      visible={listOpen}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
+      onRequestClose={() => setListOpen(false)}
+    >
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', padding: 10 }}>
+        <Pressable onPress={() => setListOpen(false)} style={StyleSheet.absoluteFillObject} />
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: C.card,
+            borderRadius: Math.min(shape.card, 30),
+            overflow: 'hidden',
+            zIndex: 1,
+          }}
+        >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderBottomWidth: 1,
+                  borderBottomColor: C.line,
+                }}
+              >
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 8 }}>
+                  <Ionicons name="musical-notes" size={18} color={ACCENT} />
+                  <Text style={{ color: C.title, fontSize: 15, fontWeight: '700', marginLeft: 8 }} numberOfLines={1}>
+                    {(selectedPlaylist && selectedPlaylist.name) || listData.contextName || 'Liste'}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    refreshSpotifyList();
+                  }}
+                  hitSlop={8}
+                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', marginRight: 8 }}
+                >
+                  <Ionicons name="refresh" size={16} color={C.sub} />
+                </Pressable>
+                <Pressable
+                  onPress={() => setListOpen(false)}
+                  hitSlop={8}
+                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}
+                >
+                  <Ionicons name="close" size={18} color={C.sub} />
+                </Pressable>
+              </View>
+
+              <ScrollView contentContainerStyle={{ padding: 10 }}>
+                {listLoading ? (
+                  <Text style={{ color: C.sub, fontSize: 13, padding: 20, textAlign: 'center' }}>Yükleniyor...</Text>
+                ) : listData.error ? (
+                  <Text style={{ color: C.sub, fontSize: 13, padding: 20, textAlign: 'center' }}>{listData.error}</Text>
+                ) : !listData.tracks.length ? (
+                  <Text style={{ color: C.sub, fontSize: 13, padding: 20, textAlign: 'center' }}>
+                    Liste boş veya aktif parça bulunamadı.
+                  </Text>
+                ) : (
+                  listData.tracks.map((tr, i) => {
+                    const isCur = listData.currentUri && tr.uri === listData.currentUri;
+                    return (
+                      <Pressable
+                        key={`${tr.uri}_${i}`}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          playSpotifyTrack(tr, i);
+                        }}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          padding: 9,
+                          marginBottom: 6,
+                          borderRadius: 12,
+                          backgroundColor: isCur ? 'rgba(255,255,255,0.12)' : C.key,
+                          borderWidth: isCur ? 1.5 : 1,
+                          borderColor: isCur ? ACCENT : C.line,
+                        }}
+                      >
+                        {tr.artwork ? (
+                          <Image source={{ uri: tr.artwork }} style={{ width: 40, height: 40, borderRadius: 7, backgroundColor: '#1c1c1e' }} />
+                        ) : (
+                          <View style={{ width: 40, height: 40, borderRadius: 7, backgroundColor: '#1c1c1e', justifyContent: 'center', alignItems: 'center' }}>
+                            <Ionicons name="musical-note" size={18} color={isCur ? ACCENT : C.sub} />
+                          </View>
+                        )}
+                        <View style={{ flex: 1, marginLeft: 10, marginRight: 8 }}>
+                          <Text style={{ color: isCur ? ACCENT : C.title, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
+                            {tr.title}
+                          </Text>
+                          <Text style={{ color: C.sub, fontSize: 11.5, marginTop: 2 }} numberOfLines={1}>
+                            {tr.artist}
+                          </Text>
+                        </View>
+                        <Text style={{ color: C.sub, fontSize: 11.5, marginRight: 8, fontVariant: ['tabular-nums'] }}>
+                          {fmt(tr.duration || 0)}
+                        </Text>
+                        <Ionicons name={isCur ? 'volume-high' : 'play'} size={17} color={isCur ? ACCENT : C.sub} />
+                      </Pressable>
+                    );
+                  })
+                )}
+              </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+
   const renderContent = () => {
     if (pageKey === 'home') {
       return (
@@ -1672,19 +2732,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
 
     if (pageKey === 'media') {
       const isYtActive = Boolean(media.youtube && media.youtube.videoId);
-      const artFull = hVol
-        ? Math.max(130, Math.min(340, contentW - 48, (npH || 600) - 400))
-        : compactMedia
-        ? Math.max(110, Math.min(240, contentW - 190))
-        : Math.max(120, Math.min(280, (npH || 330) - 40));
-      const artSmall = hVol
-        ? Math.max(96, Math.min(artFull, (npH || 600) - 400 - LYRICS_H - 10))
-        : compactMedia
-        ? Math.max(96, Math.min(artFull, artFull - 44))
-        : Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
-      const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
-      const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, LYRICS_H + 10] });
-
       if (isYtActive) {
         const availH = npH > 0 ? npH : winH - 36;
         const maxYtH = Math.max(95, Math.min(185, availH - 145));
@@ -1799,7 +2846,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             <View style={hVol ? { alignItems: 'center' } : { flexDirection: 'row', alignItems: 'center' }}>
               {!hVol && <VolumeSlider />}
 
-              <View style={[s.artCol, compactMedia && { width: artFull }]}>
+              <View style={[s.artCol, { width: compactMedia ? artFull : Math.max(250, artFull) }]}>
                 <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
                   {media.artwork ? (
                     <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
@@ -1809,19 +2856,38 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                     </Animated.View>
                   )}
                 </Animated.View>
-                <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%' }}>
-                  {hasLyrics ? <LyricsBox lyrics={lyrics} pos={lyricPos} /> : null}
+                <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center', position: 'relative' }}>
+                  {hasLyrics && !lyricsFullscreenVisible ? (
+                    <LyricsBox lyrics={lyrics} pos={lyricPos} isPlaying={media.isPlaying} trackKey={lyricKey} />
+                  ) : null}
+                  {hasLyrics && (
+                    <Pressable
+                      onPress={openLyricsFullscreen}
+                      accessibilityRole="button"
+                      accessibilityLabel="Şarkı sözlerini tam ekran aç"
+                      hitSlop={6}
+                      style={{
+                        position: 'absolute',
+                        right: 2,
+                        bottom: 2,
+                        width: 32,
+                        height: 32,
+                        borderRadius: 16,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: 'rgba(0,0,0,0.28)',
+                      }}
+                    >
+                      <Ionicons name="expand-outline" size={18} color={C.sub} />
+                    </Pressable>
+                  )}
                 </Animated.View>
               </View>
             </View>
 
             <View style={[s.npInfo, compactMedia && s.npInfoCol, hVol && { marginTop: 16 }]}>
-              <Text style={s.trackTitle} numberOfLines={1}>
-                {media.title}
-              </Text>
-              <Text style={s.trackArtist} numberOfLines={1}>
-                {media.artist}
-              </Text>
+              <MarqueeText text={media.title} style={s.trackTitle} speed={38} gap={42} align={compactMedia ? 'center' : 'left'} />
+              <MarqueeText text={media.artist} style={s.trackArtist} speed={34} gap={36} align={compactMedia ? 'center' : 'left'} />
               <View style={{ marginTop: 24, marginBottom: 12 }}>
                 <MediaProgress
                   position={media.position}
@@ -1842,6 +2908,14 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   style={s.npBtnPrimary}
                 />
                 <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={64} style={s.npBtn} />
+                {isSpotifyPlaying && (
+                  <RoundBtn
+                    item={{ id: 'spotify_list', label: 'Liste', icon: 'list', run: openSpotifyList }}
+                    onAction={onAction}
+                    size={52}
+                    style={[s.npBtn, { marginLeft: 8 }]}
+                  />
+                )}
               </View>
             </View>
             {hVol && (
@@ -1853,6 +2927,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
               </>
             )}
           </View>
+          {spotifyListOverlay}
         </View>
       );
     }
@@ -1961,19 +3036,57 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
 
   return (
     <>
-      <SafeAreaView style={s.container} edges={portrait ? ['top', 'bottom', 'left', 'right'] : ['top', 'left', 'right']} onTouchStart={() => { lastTouch.current = Date.now(); }}>
+      <SafeAreaView style={[s.container, { flexDirection: lp === 'header_bar' || lp === 'top_bar' ? 'column' : lp === 'touchbar' ? 'column-reverse' : leftSide || dualMenu || popMenu || overlayMenu || scrubMenu ? 'row' : 'row-reverse' }]} edges={portrait || barMenu ? ['top', 'bottom', 'left', 'right'] : ['top', 'left', 'right']} onTouchStart={() => { lastTouch.current = Date.now(); }}>
         <StatusBar hidden />
         {shape.pixel ? <PixelBackground /> : null}
         {shape.skin === 'spider' ? <SpiderBackground /> : null}
         {shape.skin === 'spider' ? <SpiderOverlay /> : null}
 
-        {railOpen && (
-          <View style={[s.rail, { width: railW }]}>
+        {overlayMenu && menuOpen && (
+          <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { zIndex: 55, backgroundColor: 'rgba(0,0,0,0.35)' }]} />
+        )}
+
+        {lp === 'header_bar' && (
+          <View style={[s.rail, { width: '100%', height: 50, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, borderLeftWidth: 0, borderBottomWidth: Math.max(1, shape.bw), borderBottomColor: C.line }]}>
+            <Pressable onPress={() => setMenuOpen((o) => !o)} style={{ flexDirection: 'row', alignItems: 'center', flex: 1, height: 44 }}>
+              <Ionicons name={curPage.icon} size={22} color={ACCENT} />
+              <Text style={{ color: C.title, fontSize: 17, fontWeight: '700', marginLeft: 10 }} numberOfLines={1}>{curPage.title}</Text>
+              <Ionicons name={menuOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.sub} style={{ marginLeft: 6 }} />
+            </Pressable>
+          </View>
+        )}
+
+        {dualMenu && renderDual(popList.slice(0, dualHalf), 'left')}
+        {dualMenu && renderDual(popList.slice(dualHalf), 'right')}
+
+        {barMenu && (
+          <Animated.View style={[s.rail, barStyle, slideY(lp === 'top_bar' ? -70 : 80)]}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 4, alignItems: 'center' }}>
+              {popList.map((p) => {
+                const active = p.key === pageKey;
+                return (
+                  <Pressable key={p.key} onPress={() => (p.key === '__new' ? openNewTab() : goPage(p.key))} style={[s.railItem, active && s.railItemActive, barItemSt]}>
+                    {active && lp === 'touchbar' && showIndicator && <View style={[s.railIndicator, { left: 14, right: 14, top: undefined, bottom: 0, width: undefined, height: 3 }]} />}
+                    <Ionicons name={p.icon} size={26} color={railFg(active)} />
+                    {(lp === 'top_bar' || railLabels) && (
+                      <Text style={[s.railLabel, active && s.railLabelActive, lp === 'top_bar' && { marginTop: 0, marginLeft: 6 }]} numberOfLines={1}>
+                        {p.title}
+                      </Text>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Animated.View>
+        )}
+
+        {railMode && railOpen && (
+          <Animated.View style={[s.rail, { width: railW }, railExtra, slideX(leftSide ? -70 : 80)]}>
             {shape.pixel ? <PixelTexture kind="wood" seed="rail" w={railW} h={380} /> : null}
             {shape.skin === 'spider' ? <SpiderTexture kind="rail" seed="rail" w={railW} h={380} /> : null}
             <View style={s.railTop}>
               <Pressable
-                onPress={() => goPage('home')}
+                onPress={() => navTo('home')}
                 style={[s.railItem, pageKey === 'home' && s.railItemActive, { marginBottom: 0, height: itemH }]}
               >
                 {pageKey === 'home' && showIndicator && <View style={s.railIndicator} />}
@@ -1988,7 +3101,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                 <Pressable onPress={() => setUi({ railLabels: !railLabels })} hitSlop={6} style={railBtn}>
                   <Ionicons name={railLabels ? 'grid-outline' : 'text-outline'} size={14} color={C.sub} />
                 </Pressable>
-                <Pressable onPress={() => setUi({ railOpen: false })} hitSlop={6} style={railBtn}>
+                <Pressable onPress={closeRail} hitSlop={6} style={railBtn}>
                   <Ionicons name="chevron-forward" size={14} color={C.sub} />
                 </Pressable>
               </View>
@@ -2006,7 +3119,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   const active = p.key === pageKey;
                   return (
                     <Pressable
-                      onPress={() => goPage(p.key)}
+                      onPress={() => navTo(p.key)}
                       onLongPress={begin}
                       delayLongPress={350}
                       style={[
@@ -2027,41 +3140,263 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   );
                 }}
               />
-              <Pressable onPress={openNewTab} style={[s.railItem, { height: itemH }]}>
+              <Pressable onPress={newTabNav} style={[s.railItem, { height: itemH }]}>
                 <Ionicons name="add-circle-outline" size={26} color={C.sub} />
                 {railLabels && <Text style={s.railLabel}>Yeni</Text>}
               </Pressable>
             </ScrollView>
-          </View>
+          </Animated.View>
         )}
 
-        <View style={s.main} onLayout={(e) => setContentW(e.nativeEvent.layout.width)}>
+        <View style={[s.main, dualMenu && { paddingRight: 64 }]} onLayout={(e) => { setContentW(e.nativeEvent.layout.width); setContentH(e.nativeEvent.layout.height); }}>
           <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
 
-          {!railOpen && (
+          {railMode && !railOpen && (
             <Pressable
-              onPress={() => setUi({ railOpen: true })}
+              onPress={() => (overlayMenu ? setMenuOpen(true) : setUi({ railOpen: true }))}
               hitSlop={8}
-              style={{
-                position: 'absolute',
-                right: 0,
-                top: '50%',
-                marginTop: -28,
-                width: 28,
-                height: 56,
-                borderTopLeftRadius: 14,
-                borderBottomLeftRadius: 14,
-                backgroundColor: C.rail,
-                borderWidth: 1,
-                borderRightWidth: 0,
-                borderColor: C.line,
-                justifyContent: 'center',
-                alignItems: 'center',
-                zIndex: 30,
-              }}
+              style={
+                lp === 'focus'
+                  ? { position: 'absolute', right: 10, top: 10, width: 46, height: 46, borderRadius: 23, backgroundColor: C.rail, borderWidth: 1, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 }
+                  : {
+                      position: 'absolute',
+                      [leftSide ? 'left' : 'right']: 0,
+                      top: '50%',
+                      marginTop: -28,
+                      width: 28,
+                      height: 56,
+                      [leftSide ? 'borderTopRightRadius' : 'borderTopLeftRadius']: 14,
+                      [leftSide ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: 14,
+                      backgroundColor: C.rail,
+                      borderWidth: 1,
+                      [leftSide ? 'borderLeftWidth' : 'borderRightWidth']: 0,
+                      borderColor: C.line,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      zIndex: 30,
+                    }
+              }
             >
-              <Ionicons name="chevron-back" size={20} color={ACCENT} />
+              <Ionicons name={lp === 'focus' ? 'menu' : leftSide ? 'chevron-forward' : 'chevron-back'} size={lp === 'focus' ? 24 : 20} color={ACCENT} />
             </Pressable>
+          )}
+
+          {popMenu && (
+            <>
+              {menuOpen && (
+                <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 55, opacity: fade }]}>
+                  <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: lp === 'launcher' ? 'rgba(0,0,0,0.88)' : 'rgba(0,0,0,0.45)' }]} />
+                </Animated.View>
+              )}
+              {!menuOpen && lp === 'launcher' && <Pressable onPress={() => setMenuOpen(true)} style={[trigBase, { left: 10, top: 10 }]}><Ionicons name="apps" size={22} color={ACCENT} /></Pressable>}
+              {!menuOpen && lp === 'carousel_strip' && <Pressable onPress={() => setMenuOpen(true)} style={[trigBase, { right: 10, top: 10 }]}><Ionicons name="albums" size={22} color={ACCENT} /></Pressable>}
+              {!menuOpen && lp === 'control_center' && <Pressable onPress={() => setMenuOpen(true)} style={[trigBase, { left: 10, top: 10 }]}><Ionicons name="options" size={22} color={ACCENT} /></Pressable>}
+              {!menuOpen && lp === 'bottom_sheet' && (
+                <Pressable onPress={() => setMenuOpen(true)} style={{ position: 'absolute', alignSelf: 'center', bottom: 0, width: 96, height: 26, borderTopLeftRadius: 14, borderTopRightRadius: 14, backgroundColor: C.rail, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 }}>
+                  <Ionicons name="chevron-up" size={20} color={ACCENT} />
+                </Pressable>
+              )}
+              {lp === 'corner_arc' && (
+                <>
+                  {menuOpen && arcItems.map((it, i) => bubble(it, i))}
+                  <Animated.View
+                    {...arcPan.panHandlers}
+                    style={[trigBase, { left: 0, top: 0, width: TRIG, height: TRIG, borderRadius: TRIG / 2, zIndex: 62, elevation: 8, transform: arcXY.getTranslateTransform() }]}
+                  >
+                    {trigIcon}
+                  </Animated.View>
+                </>
+              )}
+              {lp === 'corner_stack' && (
+                <>
+                  {menuOpen && (
+                    <View pointerEvents="box-none" style={{ position: 'absolute', right: 16, bottom: 16 + TRIG + 10, top: 12, zIndex: 60, alignItems: 'flex-end' }}>
+                      <ScrollView
+                        ref={stackRef}
+                        showsVerticalScrollIndicator={false}
+                        onContentSizeChange={() => stackRef.current && stackRef.current.scrollToEnd({ animated: false })}
+                        contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'flex-end', paddingBottom: 2 }}
+                      >
+                        {[...popList].reverse().map((q, ri) => {
+                          const i = popList.length - 1 - ri;
+                          const active = q.key === pageKey;
+                          const a0 = Math.min(0.5, i * 0.03);
+                          const prog = menuAnim.interpolate({ inputRange: [a0, a0 + 0.45], outputRange: [0, 1], extrapolateLeft: 'clamp' });
+                          return (
+                            <Animated.View
+                              key={q.key}
+                              style={{
+                                marginBottom: 8,
+                                marginRight: (i % 6) * 10,
+                                opacity: prog.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
+                                transform: [
+                                  { translateY: prog.interpolate({ inputRange: [0, 1], outputRange: [40 + i * 6, 0] }) },
+                                  { scale: prog.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) },
+                                ],
+                              }}
+                            >
+                              <Pressable onPress={() => popGo(q.key)} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: MW - 80, minHeight: 46, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 23, backgroundColor: active ? ACCENT : C.rail, borderWidth: 1, borderColor: C.line }}>
+                                <Ionicons name={q.icon} size={22} color={active ? C.onAccent : C.sub} />
+                                <Text style={{ flexShrink: 1, marginLeft: 10, fontSize: 14, fontWeight: '700', color: active ? C.onAccent : C.text }}>{q.title}</Text>
+                              </Pressable>
+                            </Animated.View>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  )}
+                  <Pressable onPress={() => setMenuOpen((o) => !o)} style={cornerTrigStyle}>
+                    {trigIcon}
+                  </Pressable>
+                </>
+              )}
+
+              {menuOpen && lp === 'launcher' && (
+                <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 60, padding: 20, paddingTop: 64 }, fx(24, 0.94)]} pointerEvents="box-none">
+                  <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    {popList.map((p) => popCell(p, 100, 92))}
+                  </ScrollView>
+                </Animated.View>
+              )}
+              {menuOpen && lp === 'bottom_sheet' && (
+                <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '70%', zIndex: 60, backgroundColor: C.rail, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, padding: 10 }, fx(320, 1)]}>
+                  <Pressable onPress={() => setMenuOpen(false)} style={{ alignItems: 'center', paddingBottom: 6 }}>
+                    <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: C.sub, opacity: 0.6 }} />
+                  </Pressable>
+                  <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    {popList.map((p) => popCell(p, 92, 72))}
+                  </ScrollView>
+                </Animated.View>
+              )}
+              {menuOpen && lp === 'header_bar' && (
+                <Animated.View style={[{ position: 'absolute', left: 8, top: 4, width: 250, maxHeight: '92%', zIndex: 60, backgroundColor: C.rail, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 6 }, fx(-14, 0.96)]}>
+                  <ScrollView>
+                    {popList.map((p) => {
+                      const active = p.key === pageKey;
+                      return (
+                        <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: active ? ACCENT : 'transparent' }}>
+                          <Ionicons name={p.icon} size={22} color={active ? C.onAccent : C.sub} />
+                          <Text style={{ color: active ? C.onAccent : C.text, fontSize: 14, fontWeight: '600', marginLeft: 12 }} numberOfLines={1}>{p.title}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </Animated.View>
+              )}
+              {menuOpen && lp === 'carousel_strip' && (
+                <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 60, justifyContent: 'center' }, fx(28, 0.96)]} pointerEvents="box-none">
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, alignItems: 'center' }}>
+                    {popList.map((p) => {
+                      const active = p.key === pageKey;
+                      const cw = portrait ? 104 : Math.min(126, Math.max(96, Math.floor((MW - 48) / 5.5)));
+                      const ch = portrait ? 124 : Math.min(136, Math.max(104, MH - 120));
+                      return (
+                        <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: cw, height: ch, marginRight: 10, borderRadius: 20, backgroundColor: C.card, borderWidth: active ? 2 : 1, borderColor: active ? ACCENT : C.line, justifyContent: 'center', alignItems: 'center' }}>
+                          <Ionicons name={p.icon} size={portrait ? 34 : 38} color={active ? ACCENT : C.sub} />
+                          <Text style={{ color: C.title, fontSize: 12.5, fontWeight: '700', marginTop: 8, paddingHorizontal: 6 }} numberOfLines={1}>{p.title}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </Animated.View>
+              )}
+              {menuOpen && lp === 'control_center' && (
+                <Animated.View style={[{ position: 'absolute', left: 10, top: 10, maxWidth: '95%', maxHeight: '95%', zIndex: 60, flexDirection: 'row', backgroundColor: C.rail, borderRadius: 22, borderWidth: 1, borderColor: C.line, padding: 10 }, fx(-30, 0.88)]}>
+                  <ScrollView style={{ width: 276 }} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                    {popList.map((p) => popCell(p, 82, 66))}
+                  </ScrollView>
+                  <View style={{ width: 170, marginLeft: 8, padding: 8, justifyContent: 'center', alignItems: 'center', borderLeftWidth: 1, borderLeftColor: C.line }}>
+                    <Text style={{ color: C.title, fontSize: 14, fontWeight: '700' }} numberOfLines={1}>{media.title}</Text>
+                    <Text style={{ color: C.artist, fontSize: 12, marginTop: 2, marginBottom: 10 }} numberOfLines={1}>{media.artist}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={38} />
+                      <RoundBtn item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }} onAction={onAction} size={46} primary style={{ marginHorizontal: 6 }} />
+                      <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={38} />
+                    </View>
+                    <Pressable onPress={() => navTo('prefs')} style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: C.key, borderWidth: 1, borderColor: C.line }}>
+                      <Ionicons name="settings-outline" size={16} color={ACCENT} />
+                      <Text style={{ color: C.text, fontSize: 13, fontWeight: '600', marginLeft: 6 }}>Ayarlar</Text>
+                    </Pressable>
+                  </View>
+                </Animated.View>
+              )}
+            </>
+          )}
+
+          {scrubMenu && (
+            <>
+              <View
+                {...scrubPan.panHandlers}
+                onLayout={(e) => { scrubRef.current.h = e.nativeEvent.layout.height; }}
+                style={{ position: 'absolute', right: 0, top: 24, bottom: showMini ? 90 : 24, width: 34, zIndex: 40, justifyContent: 'center' }}
+              >
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: 0,
+                    bottom: 0,
+                    width: scrubIdx !== null ? 14 : 10,
+                    borderRadius: 7,
+                    backgroundColor: C.rail,
+                    borderWidth: 1,
+                    borderColor: scrubIdx !== null ? ACCENT : C.line,
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    paddingVertical: 6,
+                  }}
+                >
+                  {popList.map((q, i) => {
+                    const isCur = q.key === pageKey;
+                    const isHover = i === scrubIdx;
+                    return (
+                      <View
+                        key={q.key}
+                        style={{
+                          width: isHover ? 8 : isCur ? 6 : 4,
+                          height: isHover ? 8 : isCur ? 6 : 4,
+                          borderRadius: 4,
+                          backgroundColor: isHover || isCur ? ACCENT : C.sub,
+                          opacity: isHover || isCur ? 1 : 0.65,
+                        }}
+                      />
+                    );
+                  })}
+                </View>
+              </View>
+              {scrubIdx !== null && popList[scrubIdx] ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    right: 46,
+                    top: 0,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    height: 44,
+                    paddingHorizontal: 14,
+                    borderRadius: 22,
+                    backgroundColor: C.rail,
+                    borderWidth: 1.5,
+                    borderColor: ACCENT,
+                    zIndex: 45,
+                    opacity: scrubBadge,
+                    transform: [{ translateY: scrubY }, { scale: scrubBadge }],
+                    shadowColor: '#000',
+                    shadowOffset: { width: 0, height: 6 },
+                    shadowOpacity: 0.35,
+                    shadowRadius: 10,
+                    elevation: 8,
+                  }}
+                >
+                  <Ionicons name={popList[scrubIdx].icon} size={20} color={ACCENT} />
+                  <Text style={{ color: C.title, fontSize: 14, fontWeight: '700', marginLeft: 9 }} numberOfLines={1}>
+                    {popList[scrubIdx].title}
+                  </Text>
+                </Animated.View>
+              ) : null}
+            </>
           )}
 
           {undo && (
@@ -2128,7 +3463,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             </View>
           )}
 
-          {/* Bağlantı durumu: yeşil = PC çalışıyor, kırmızı = bağlantı yok */}
           <View
             pointerEvents="none"
             style={[s.dot, { backgroundColor: connected ? C.green : RED }]}
@@ -2158,6 +3492,143 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             <Text style={s.toastText}>{toast}</Text>
           </View>
         ) : null}
+
+        {lyricsFullscreenVisible && (
+          <Animated.View
+            pointerEvents="auto"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                zIndex: 10000,
+                elevation: 10000,
+                backgroundColor: C.bg,
+                opacity: lyricsFullscreenAnim,
+                transform: [
+                  {
+                    scale: lyricsFullscreenAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.94, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              {shape.pixel ? <PixelBackground /> : null}
+              {shape.skin === 'spider' ? <SpiderBackground /> : null}
+              {shape.skin === 'spider' ? <SpiderOverlay /> : null}
+            </View>
+            <View
+              style={{
+                position: 'absolute',
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                borderRadius: 40,
+                borderWidth: 1,
+                borderColor: C.line,
+                overflow: 'hidden',
+              }}
+            >
+              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, opacity: 0.9 }]} />
+              <View style={StyleSheet.absoluteFill}>
+                <LyricsBox
+                  key={lyricKey}
+                  lyrics={lyrics}
+                  pos={lyricPos}
+                  isPlaying={media.isPlaying}
+                  trackKey={lyricKey}
+                  fullscreen
+                  bottomPadding={winW < 760 ? 205 : 130}
+                  isLandscape={winW > winH}
+                  onClose={closeLyricsFullscreen}
+                />
+              </View>
+              <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 1 }]}>
+                <View
+                  pointerEvents="box-none"
+                  style={{
+                    position: 'absolute',
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    height: winW < 760 ? 170 : 96,
+                    borderRadius: 26,
+                    borderWidth: 1,
+                    borderColor: C.line,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, opacity: 0.98 }]} />
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: 18,
+                      right: winW < 760 ? 18 : undefined,
+                      top: winW < 760 ? 8 : 13,
+                      width: winW < 760 ? undefined : Math.min(220, Math.max(150, winW * 0.28)),
+                      height: 70,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                    }}
+                  >
+                    {media.artwork ? (
+                      <Image source={{ uri: media.artwork }} style={{ width: 70, height: 70, borderRadius: 10 }} />
+                    ) : (
+                      <View
+                        style={{
+                          width: 70,
+                          height: 70,
+                          borderRadius: 10,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: C.card,
+                        }}
+                      >
+                        <Ionicons name={placeholderIcon(media, false)} size={24} color={ACCENT} />
+                      </View>
+                    )}
+                    <View style={{ flex: 1, marginLeft: 10 }}>
+                      <Text style={{ color: C.title, fontSize: 20, fontWeight: '700' }} numberOfLines={1}>
+                        {media.title}
+                      </Text>
+                      <Text style={{ color: C.sub, fontSize: 14, marginTop: 2 }} numberOfLines={1}>
+                        {media.artist}
+                      </Text>
+                    </View>
+                  </View>
+                  <View
+                    pointerEvents="box-none"
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: winW < 760 ? 8 : 0,
+                      height: winW < 760 ? 74 : 96,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={50} style={{ marginHorizontal: 8 }} />
+                    <RoundBtn
+                      item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                      onAction={onAction}
+                      size={70}
+                      primary
+                      style={{ marginHorizontal: 8 }}
+                    />
+                    <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={50} style={{ marginHorizontal: 8 }} />
+                  </View>
+                </View>
+              </View>
+            </View>
+          </Animated.View>
+        )}
+
       </SafeAreaView>
     </>
   );
@@ -2170,7 +3641,6 @@ function makeStyles(base, tileH) {
   const rowTiles = shape.tileLayout === 'row';
   const box = (r, o) => surface(base, r, o);
   const round = (r) => corners(shape, r);
-  // Menü görünümü: düz çubuk, yüzen panel ya da şeffaf
   const railLook =
     shape.rail === 'float'
       ? { backgroundColor: C.rail, margin: 8, ...box(Math.min(shape.card, 30)) }
@@ -2178,8 +3648,8 @@ function makeStyles(base, tileH) {
         ? { backgroundColor: 'transparent', borderLeftWidth: 1, borderLeftColor: C.line, borderStyle: 'solid' }
         : { backgroundColor: C.rail, borderLeftWidth: Math.max(1, shape.bw), borderLeftColor: C.line };
   const s = StyleSheet.create({
-    container: { flex: 1, flexDirection: 'row-reverse', backgroundColor: C.bg,},
-    fill: { flex: 1, width: '100%', justifyContent: 'center', alignItems: 'center'},
+    container: { flex: 1, flexDirection: 'row-reverse', backgroundColor: C.bg },
+    fill: { flex: 1, width: '100%', justifyContent: 'center', alignItems: 'center' },
 
     rail: { width: RAIL_W, overflow: 'hidden', ...railLook },
     railContent: { paddingVertical: 15, paddingHorizontal: 10 },
@@ -2222,8 +3692,8 @@ function makeStyles(base, tileH) {
       alignItems: 'center',
       paddingHorizontal: rowTiles ? 10 : 0,
     },
-    tileAccent: shape.pixel ? { backgroundColor: 'rgba(63,122,31,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(240,28,44,0.96)' } : { backgroundColor: ACCENT, borderColor: ACCENT }, // çimen
-    tileDanger: shape.pixel ? { backgroundColor: 'rgba(138,28,20,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(10,3,8,0.94)' } : { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' }, // kızıltaş
+    tileAccent: shape.pixel ? { backgroundColor: 'rgba(63,122,31,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(240,28,44,0.96)' } : { backgroundColor: ACCENT, borderColor: ACCENT },
+    tileDanger: shape.pixel ? { backgroundColor: 'rgba(138,28,20,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(10,3,8,0.94)' } : { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' },
     tileIcon: {
       width: rowTiles ? 40 : tileH < 100 ? 44 : 50,
       height: rowTiles ? 40 : tileH < 100 ? 44 : 50,
@@ -2254,7 +3724,6 @@ function makeStyles(base, tileH) {
     },
     roundPrimary: { backgroundColor: ACCENT, borderColor: ACCENT },
 
-    /* -- Yenilenmiş Şimdi Çalıyor Düzeni -- */
     nowPlaying: {
       flex: 1,
       flexDirection: 'row',
@@ -2262,18 +3731,19 @@ function makeStyles(base, tileH) {
       paddingHorizontal: 20,
       paddingVertical: 20,
     },
-    mediaPage: { 
+    mediaPage: {
       flex: 1,
+      position: 'relative',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       marginHorizontal: 10,
       marginVertical: 10,
-      backgroundColor: C.card, // Tema uyumlu renk
+      backgroundColor: C.card,
       ...box(Math.min(shape.card, 30)),
     },
     artCol: { width: 250, alignItems: 'center', justifyContent: 'center' },
-    lyricsBox: { height: LYRICS_H, width: '100%', justifyContent: 'center', alignItems: 'center', marginTop: 10, paddingHorizontal: 4 },
+    lyricsBox: { height: LYRICS_H, width: '100%', justifyContent: 'center', alignItems: 'center', marginTop: 20, paddingHorizontal: 0 },
     lyricHint: { height: LYRICS_H, width: '100%', color: C.dim, fontSize: 13, textAlign: 'center', textAlignVertical: 'center', marginTop: 10, lineHeight: LYRICS_H },
     lyricSide: { color: C.sub, fontSize: 10, opacity: 0.5, textAlign: 'center', width: '100%', ...font },
     lyricCur: { color: C.text, fontSize: 20, fontWeight: '800', textAlign: 'center', marginVertical: 5, width: '100%', ...font },
@@ -2320,16 +3790,15 @@ function makeStyles(base, tileH) {
       elevation: 6,
     },
 
-    /* -- Yeni Ses Sürgüsü -- */
-    /* -- Dikey Ses Sürgüsü Stilleri -- */
     volCol: {
       alignItems: 'center',
+      alignSelf: 'stretch',
       paddingVertical: 14,
       paddingHorizontal: 10,
       backgroundColor: C.card,
       ...box(Math.min(shape.card, 20)),
       marginRight: 20,
-      justifyContent: 'center',
+      justifyContent: 'space-between',
     },
     volRow: {
       flexDirection: 'row',
@@ -2357,29 +3826,30 @@ function makeStyles(base, tileH) {
       shadowRadius: 3,
       elevation: 3,
     },
-    volTrackTouchVert: { 
-      width: 36, 
-      height: 180, 
-      alignItems: 'center', 
+    volTrackTouchVert: {
+      flex: 1,
+      width: 36,
+      minHeight: 220,
+      alignItems: 'center',
       justifyContent: 'flex-start',
       position: 'relative',
     },
-    volTrackBgVert: { 
-      width: 6, 
-      height: '100%', 
-      borderRadius: 3, 
-      backgroundColor: 'rgba(255,255,255,0.1)', 
-      overflow: 'hidden', 
+    volTrackBgVert: {
+      width: 6,
+      height: '100%',
+      borderRadius: 3,
+      backgroundColor: 'rgba(255,255,255,0.1)',
+      overflow: 'hidden',
       justifyContent: 'flex-end',
       position: 'absolute',
       left: (36 - 6) / 2,
       top: 0,
       bottom: 0,
     },
-    volTrackFillVert: { 
-      width: '100%', 
-      backgroundColor: ACCENT, 
-      borderRadius: 3, 
+    volTrackFillVert: {
+      width: '100%',
+      backgroundColor: ACCENT,
+      borderRadius: 3,
       position: 'absolute',
       bottom: 0,
     },
@@ -2404,7 +3874,6 @@ function makeStyles(base, tileH) {
       marginBottom: 5,
       paddingLeft: 12,
       paddingRight: 12,
-
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: C.card,
@@ -2609,7 +4078,8 @@ export default function App() {
 
   const resetSettings = useCallback(() => updateSettings(() => DEFAULT_SETTINGS), [updateSettings]);
 
-  const base = useMemo(() => buildTheme(settings.theme, settings.customAccent), [settings.theme, settings.customAccent]);
+  const scheme = useColorScheme();
+  const base = useMemo(() => buildTheme(settings.theme, settings.customAccent, scheme), [settings.theme, settings.customAccent, scheme]);
   const tileH = { compact: 92, normal: 108, large: 128 }[settings.ui.tileSize] || 108;
   const theme = useMemo(() => ({ ...base, ...makeStyles(base, tileH) }), [base, tileH]);
 

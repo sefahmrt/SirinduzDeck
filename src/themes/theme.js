@@ -158,6 +158,23 @@ const make = (id, name, o, shape) => {
 };
 
 export const THEMES = {
+  /* ---- Varsayılan: Beyaz (açık) ve yanında Karanlık hali ---- */
+  system: { ...make('system', 'Sistem', {
+    bg: '#f2f2f7', rail: '#ffffff', card: '#ffffff', key: '#e9e9ef', accent: '#0a84ff', alpha: 'ff', hi: '55',
+    line: '0,0,0', lineA: 0.12, text: '#1c1c1e', sub: '#55555c', artist: '#8a8a92', title: '#111114',
+    red: '#ff3b30', dim: '#a0a0a8', green: '#28a745',
+  }, {}), name: 'Sistem' }, // gerçek renkler buildTheme'de cihaz temasına göre seçilir
+  light: make('light', 'Beyaz', {
+    bg: '#f2f2f7', rail: '#ffffff', card: '#ffffff', key: '#e9e9ef', accent: '#0a84ff', alpha: 'ff', hi: '55',
+    line: '0,0,0', lineA: 0.12, text: '#1c1c1e', sub: '#55555c', artist: '#8a8a92', title: '#111114',
+    red: '#ff3b30', dim: '#a0a0a8', green: '#28a745',
+  }, {}),
+  dark: make('dark', 'Beyaz (Karanlık)', {
+    bg: '#0b0b0d', rail: '#17171a', card: '#1c1c20', key: '#2a2a2f', accent: '#4da3ff', alpha: 'ff', hi: '66',
+    line: '255,255,255', lineA: 0.12, text: '#f5f5f7', sub: '#b5b5bd', artist: '#8e8e96', title: '#ffffff',
+    red: '#ff453a', dim: '#6a6a72',
+  }, {}),
+
   /* ---- SENİN TEMAN: değerler App.js'teki orijinalle aynı ---- */
   magenta: {
     id: 'magenta',
@@ -333,8 +350,8 @@ export const ACCENT_PRESETS = [
 export const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
 
 /* Seçilen temayı + (varsa) özel vurgu rengini birleştirir */
-export function buildTheme(id, customAccent) {
-  const base = THEMES[id] || THEMES.magenta;
+export function buildTheme(id, customAccent, scheme) {
+  const base = id === 'system' ? THEMES[scheme === 'dark' ? 'dark' : 'light'] : THEMES[id] || THEMES.light;
   if (!isHex(customAccent)) return base;
   const [r, g, b] = hexToRgb(customAccent);
   return {
@@ -350,5 +367,5 @@ export function buildTheme(id, customAccent) {
   };
 }
 
-export const ThemeContext = createContext(THEMES.magenta);
+export const ThemeContext = createContext(THEMES.light);
 export const useTheme = () => useContext(ThemeContext);

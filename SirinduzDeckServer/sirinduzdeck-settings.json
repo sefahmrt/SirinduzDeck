@@ -1,6 +1,6 @@
 {
   "settings": {
-    "theme": "ocean",
+    "theme": "spider",
     "customAccent": null,
     "startPage": "home",
     "clock": {
@@ -48,35 +48,7 @@
         "recents",
         "youtube"
       ],
-      "hidden": [
-        "media",
-        "quick",
-        "timer",
-        "system",
-        "calendar",
-        "world",
-        "progress",
-        "countdown",
-        "moon",
-        "greeting",
-        "forecast",
-        "hourly",
-        "sun",
-        "wxdetail",
-        "cpu",
-        "ram",
-        "gpu",
-        "network",
-        "storage",
-        "battery",
-        "procs",
-        "volume",
-        "power",
-        "apps",
-        "shortcuts",
-        "recents",
-        "youtube"
-      ],
+      "hidden": [],
       "locked": false
     },
     "widgetSizes": {},
@@ -122,7 +94,13 @@
       "railOpen": true,
       "headerStats": true,
       "haptics": true,
-      "sounds": false
+      "sounds": false,
+      "layoutProfile": "classic",
+      "bubble": {
+        "x": 0.9575,
+        "y": 0.8290821256038647
+      },
+      "arcCorner": "br"
     },
     "profile": "power",
     "railHidden": [],

@@ -591,6 +591,40 @@ function parseLrc(text) {
   return out;
 }
 
+function cleanTrackTitle(title) {
+  return String(title || '')
+    .replace(/\s*[\(\[\{].*?(remaster|live|feat\.?|ft\.?|official|video|audio|edit|remix|version|karaoke|sped up|slowed).*?[\)\]\}]/gi, '')
+    .replace(/\s*-\s*(remaster(ed)?|live|official\s*(music\s*)?video|radio\s*edit).*$/i, '')
+    .trim();
+}
+
+function lyricsMatchScore(expected, candidate) {
+  const normalize = (value) =>
+    String(value || '')
+      .normalize('NFKD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  const left = normalize(expected);
+  const right = normalize(candidate);
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+  const leftWords = new Set(left.split(/\s+/));
+  const rightWords = new Set(right.split(/\s+/));
+  const shared = [...leftWords].filter((word) => rightWords.has(word)).length;
+  const union = leftWords.size + rightWords.size - shared;
+  return (shared / Math.min(leftWords.size, rightWords.size)) * 0.65 + (shared / union) * 0.35;
+}
+
+function isLyricsMatch(title, artist, duration, candidate) {
+  const titleScore = lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(candidate.title));
+  const artistScore = lyricsMatchScore(artist, candidate.artist);
+  if (titleScore < 0.88 || (artist && candidate.artist && artistScore < 0.5)) return false;
+  if (artist && !candidate.artist && titleScore < 0.98) return false;
+  return !(duration > 0 && candidate.duration > 0 && Math.abs(candidate.duration - duration) > 8);
+}
+
 const lyricsCache = new Map();
 
 async function findLrclib(title, artist, duration) {
@@ -600,48 +634,154 @@ async function findLrclib(title, artist, duration) {
       .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
       .join('&');
   const base = 'https://lrclib.net/api';
-  let rec = null;
-  if (title && artist) {
-    try {
-      rec = await getJsonHttps(`${base}/get?${qs({ track_name: title, artist_name: artist, duration: duration > 0 ? Math.round(duration) : '' })}`);
-    } catch (e) { }
-    if (rec && rec.syncedLyrics) return parseLrc(rec.syncedLyrics);
-  }
-  const list = await getJsonHttps(
-    `${base}/search?${qs(artist ? { track_name: title, artist_name: artist } : { q: title })}`
-  );
-  if (Array.isArray(list)) {
-    const cands = list
-      .filter((r) => r && r.syncedLyrics)
-      .filter((r) => !(duration > 0) || !r.duration || Math.abs(r.duration - duration) <= 6)
-      .sort((a, b) => Math.abs((a.duration || 0) - duration) - Math.abs((b.duration || 0) - duration));
-    if (cands.length) return parseLrc(cands[0].syncedLyrics);
+  const cleanTitle = cleanTrackTitle(title);
+
+  for (const t of [...new Set([title, cleanTitle].filter(Boolean))]) {
+    if (t && artist) {
+      try {
+        const rec = await getJsonHttps(
+          `${base}/get?${qs({ track_name: t, artist_name: artist, duration: duration > 0 ? Math.round(duration) : '' })}`
+        );
+        if (
+          rec &&
+          rec.syncedLyrics &&
+          isLyricsMatch(title, artist, duration, {
+            title: rec.trackName,
+            artist: rec.artistName,
+            duration: rec.duration,
+          })
+        ) {
+          return parseLrc(rec.syncedLyrics);
+        }
+      } catch (e) { }
+    }
+    const list = await getJsonHttps(
+      `${base}/search?${qs(artist ? { track_name: t, artist_name: artist } : { q: t })}`
+    );
+    if (Array.isArray(list)) {
+      const cands = list
+        .filter((r) => r && r.syncedLyrics)
+        .filter((r) =>
+          isLyricsMatch(title, artist, duration, {
+            title: r.trackName,
+            artist: r.artistName,
+            duration: r.duration,
+          })
+        )
+        .sort(
+          (a, b) =>
+            lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(b.trackName)) -
+              lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(a.trackName)) ||
+            lyricsMatchScore(artist, b.artistName) - lyricsMatchScore(artist, a.artistName) ||
+            Math.abs((a.duration || duration) - duration) - Math.abs((b.duration || duration) - duration)
+        );
+      if (cands.length) return parseLrc(cands[0].syncedLyrics);
+    }
   }
   return [];
 }
 
 async function findNetease(title, artist, duration) {
   const H = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36',
     Referer: 'https://music.163.com/',
     Accept: 'application/json',
   };
-  const q = encodeURIComponent(`${title} ${artist}`.trim());
+  const cleanTitle = cleanTrackTitle(title) || title;
+  const q = encodeURIComponent(`${cleanTitle} ${artist}`.trim());
   const r = await getJsonHttps(
     `https://music.163.com/api/search/get/web?csrf_token=&s=${q}&type=1&offset=0&total=true&limit=8`,
     7000,
     H
   );
   const songs = (r && r.result && r.result.songs) || [];
-  const norm = (x) => String(x || '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu, '');
-  const nt = norm(title);
   const cands = songs
-    .filter((x) => !(duration > 0) || !x.duration || Math.abs(x.duration / 1000 - duration) <= 6)
-    .sort((a, b) => Number(norm(b.name).includes(nt)) - Number(norm(a.name).includes(nt)));
-  for (const c of cands.slice(0, 3)) {
-    if (!norm(c.name).includes(nt) && !nt.includes(norm(c.name))) continue;
+    .map((song) => ({
+      ...song,
+      lyricArtist: Array.isArray(song.artists)
+        ? song.artists.map((entry) => entry && entry.name).filter(Boolean).join(' ')
+        : '',
+      lyricDuration: song.duration > 0 ? song.duration / 1000 : 0,
+    }))
+    .filter((song) =>
+      isLyricsMatch(title, artist, duration, {
+        title: song.name,
+        artist: song.lyricArtist,
+        duration: song.lyricDuration,
+      })
+    )
+    .sort(
+      (a, b) =>
+        lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(b.name)) -
+          lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(a.name)) ||
+        lyricsMatchScore(artist, b.lyricArtist) - lyricsMatchScore(artist, a.lyricArtist) ||
+        Math.abs((a.lyricDuration || duration) - duration) - Math.abs((b.lyricDuration || duration) - duration)
+    );
+  for (const c of cands.slice(0, 4)) {
     const l = await getJsonHttps(`https://music.163.com/api/song/lyric?id=${c.id}&lv=1&kv=1&tv=-1`, 7000, H);
     const lines = parseLrc(l && l.lrc && l.lrc.lyric);
+    if (lines.length) return lines;
+  }
+  return [];
+}
+
+async function findQqMusic(title, artist, duration) {
+  const H = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36',
+    Referer: 'https://y.qq.com/',
+    Accept: 'application/json',
+  };
+  const cleanTitle = cleanTrackTitle(title) || title;
+  const kw = encodeURIComponent(`${cleanTitle} ${artist}`.trim());
+  const searchData = await getJsonHttps(
+    `https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&n=5&w=${kw}`,
+    7000,
+    H
+  );
+  const songList = searchData && searchData.data && searchData.data.song && searchData.data.song.list;
+  if (!Array.isArray(songList) || !songList.length) return [];
+
+  const filtered = songList
+    .filter((s) => s && s.songmid)
+    .filter((s) =>
+      isLyricsMatch(title, artist, duration, {
+        title: s.songname,
+        artist: Array.isArray(s.singer)
+          ? s.singer.map((entry) => entry && (entry.name || entry.title)).filter(Boolean).join(' ')
+          : s.singer,
+        duration: s.interval || 0,
+      })
+    )
+    .sort(
+      (a, b) =>
+        lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(b.songname)) -
+          lyricsMatchScore(cleanTrackTitle(title), cleanTrackTitle(a.songname)) ||
+        lyricsMatchScore(
+          artist,
+          Array.isArray(b.singer) ? b.singer.map((entry) => entry && (entry.name || entry.title)).filter(Boolean).join(' ') : b.singer
+        ) -
+          lyricsMatchScore(
+            artist,
+            Array.isArray(a.singer) ? a.singer.map((entry) => entry && (entry.name || entry.title)).filter(Boolean).join(' ') : a.singer
+          ) ||
+        Math.abs((a.interval || duration) - duration) - Math.abs((b.interval || duration) - duration)
+    );
+
+  for (const s of filtered.slice(0, 3)) {
+    const lyricData = await getJsonHttps(
+      `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid=${encodeURIComponent(s.songmid)}`,
+      7000,
+      H
+    );
+    const rawLyric = lyricData && lyricData.lyric;
+    if (!rawLyric) continue;
+    const decoded = rawLyric
+      .replace(/&apos;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>');
+    const lines = parseLrc(decoded);
     if (lines.length) return lines;
   }
   return [];
@@ -661,7 +801,11 @@ async function findLyrics(title, artist, duration) {
       }
     );
   try {
-    return await Promise.any([wrap(findLrclib(title, artist, duration)), wrap(findNetease(title, artist, duration))]);
+    return await Promise.any([
+      wrap(findLrclib(title, artist, duration)),
+      wrap(findNetease(title, artist, duration)),
+      wrap(findQqMusic(title, artist, duration)),
+    ]);
   } catch (e) {
     if (lastErr) throw lastErr;
     return [];
@@ -828,6 +972,439 @@ function startVolumeReader() {
 
 app.get('/volume', (req, res) => {
   res.json({ volume: sysVolState.level, muted: sysVolState.muted });
+});
+
+const SPOTIFY_CLIENT_ID = 'df3c931cedc24fb58330781473a4e48a';
+const SPOTIFY_CLIENT_SECRET = '10b4b7c403a64514935db6edc9e595cc';
+const SPOTIFY_REDIRECT_URI = `http://127.0.0.1:${PORT}/spotify/callback`;
+const SPOTIFY_TOKEN_FILE = path.join(__dirname, 'sirinduzdeck-spotify.json');
+const SPOTIFY_SCOPES = [
+  'user-read-playback-state',
+  'user-modify-playback-state',
+  'user-read-currently-playing',
+  'playlist-read-private',
+  'playlist-read-collaborative',
+].join(' ');
+
+let spotifyAuth = null;
+try {
+  const rawSp = JSON.parse(fs.readFileSync(SPOTIFY_TOKEN_FILE, 'utf8'));
+  if (rawSp && typeof rawSp === 'object' && rawSp.refresh_token) {
+    spotifyAuth = {
+      access_token: rawSp.access_token || '',
+      refresh_token: rawSp.refresh_token,
+      expires_at: Number(rawSp.expires_at) || 0,
+    };
+  }
+} catch (e) {}
+
+function saveSpotifyAuth(nextAuth) {
+  spotifyAuth = nextAuth;
+  try {
+    const tmp = SPOTIFY_TOKEN_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(nextAuth, null, 2), 'utf8');
+    fs.renameSync(tmp, SPOTIFY_TOKEN_FILE);
+  } catch (e) {
+    console.error('[spotify] token kaydedilemedi:', e.message);
+  }
+}
+
+function spotifyRequest(method, urlStr, bodyObj, basicAuthHeader, bearerToken) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const bodyStr = bodyObj ? (typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj)) : null;
+    const headers = {};
+    if (basicAuthHeader) headers.Authorization = `Basic ${basicAuthHeader}`;
+    else if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
+    if (typeof bodyObj === 'string') {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      headers['Content-Length'] = Buffer.byteLength(bodyStr);
+    } else if (bodyObj) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = Buffer.byteLength(bodyStr);
+    }
+
+    const req = https.request(
+      {
+        hostname: u.hostname,
+        port: u.port || 443,
+        path: `${u.pathname}${u.search}`,
+        method,
+        headers,
+        timeout: 8000,
+      },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          let parsed = null;
+          if (data) {
+            try {
+              parsed = JSON.parse(data);
+            } catch (e) {
+              parsed = data;
+            }
+          }
+          resolve({ status: res.statusCode, data: parsed });
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('zaman asimi')));
+    req.on('error', reject);
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+}
+
+async function getSpotifyPlaylistItems(playlistId, token) {
+  const items = [];
+  let nextUrl = `https://api.spotify.com/v1/playlists/${encodeURIComponent(playlistId)}/items?limit=50`;
+  let pageCount = 0;
+  while (nextUrl) {
+    if (pageCount >= 200) throw new Error('Çalma listesi sayfa sınırını aştı');
+    pageCount += 1;
+    const page = await spotifyRequest('GET', nextUrl, null, null, token);
+    if (page.status !== 200 || !page.data || !Array.isArray(page.data.items)) {
+      return { status: page.status, data: page.data, items: null };
+    }
+    items.push(...page.data.items.map((item, index) => ({ ...item, _playlistPosition: items.length + index })));
+    nextUrl = page.data.next || null;
+  }
+  return { status: 200, data: null, items };
+}
+
+async function getSpotifyToken() {
+  if (!spotifyAuth || !spotifyAuth.refresh_token) {
+    throw new Error('Spotify bagli degil. Tarayicida /spotify/auth adresine gir.');
+  }
+  if (spotifyAuth.access_token && Date.now() < spotifyAuth.expires_at - 30000) {
+    return spotifyAuth.access_token;
+  }
+  const basic = Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
+  const form = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: spotifyAuth.refresh_token,
+  }).toString();
+  const r = await spotifyRequest('POST', 'https://accounts.spotify.com/api/token', form, basic, null);
+  if (r.status !== 200 || !r.data || !r.data.access_token) {
+    throw new Error('Spotify token yenilenemedi');
+  }
+  saveSpotifyAuth({
+    access_token: r.data.access_token,
+    refresh_token: r.data.refresh_token || spotifyAuth.refresh_token,
+    expires_at: Date.now() + (Number(r.data.expires_in) || 3600) * 1000,
+  });
+  return spotifyAuth.access_token;
+}
+
+app.get('/spotify/status', (req, res) => {
+  res.json({ connected: Boolean(spotifyAuth && spotifyAuth.refresh_token) });
+});
+
+app.get('/spotify/auth', (req, res) => {
+  const params = new URLSearchParams({
+    client_id: SPOTIFY_CLIENT_ID,
+    response_type: 'code',
+    redirect_uri: SPOTIFY_REDIRECT_URI,
+    scope: SPOTIFY_SCOPES,
+    show_dialog: 'true',
+  });
+  res.redirect(`https://accounts.spotify.com/authorize?${params.toString()}`);
+});
+
+app.get('/spotify/callback', async (req, res) => {
+  const code = String(req.query.code || '');
+  if (!code) return res.status(400).send('Yetkilendirme kodu gelmedi.');
+  try {
+    const basic = Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: SPOTIFY_REDIRECT_URI,
+    }).toString();
+    const r = await spotifyRequest('POST', 'https://accounts.spotify.com/api/token', form, basic, null);
+    if (r.status !== 200 || !r.data || !r.data.access_token) {
+      return res.status(500).send('Token alinamadi.');
+    }
+    saveSpotifyAuth({
+      access_token: r.data.access_token,
+      refresh_token: r.data.refresh_token || (spotifyAuth && spotifyAuth.refresh_token) || '',
+      expires_at: Date.now() + (Number(r.data.expires_in) || 3600) * 1000,
+    });
+    res.send('Spotify baglantisi tamamlandi. Bu sekmeyi kapatabilirsin.');
+  } catch (e) {
+    res.status(500).send(`Hata: ${e.message}`);
+  }
+});
+
+app.get('/spotify/playlists', async (req, res) => {
+  try {
+    const token = await getSpotifyToken();
+    const r = await spotifyRequest('GET', 'https://api.spotify.com/v1/me/playlists?limit=50', null, null, token);
+    if (r.status !== 200 || !r.data || !Array.isArray(r.data.items)) {
+      const message = (r.data && r.data.error && r.data.error.message) || `Spotify hata (${r.status})`;
+      return res.json({ status: 'error', message, playlists: [] });
+    }
+
+    const playlists = r.data.items
+      .filter((playlist) => playlist && playlist.id && playlist.uri)
+      .map((playlist) => ({
+        id: playlist.id,
+        uri: playlist.uri,
+        name: playlist.name || 'Liste',
+        owner: (playlist.owner && (playlist.owner.display_name || playlist.owner.id)) || '',
+        artwork:
+          (Array.isArray(playlist.images) && playlist.images[0] && playlist.images[0].url) || null,
+      }));
+    res.json({ status: 'ok', playlists });
+  } catch (e) {
+    console.error('[spotify] listeler alınamadı:', e && e.message ? e.message : e);
+    res.json({ status: 'error', message: e.message || 'Çalma listeleri alınamadı', playlists: [] });
+  }
+});
+
+app.get('/spotify/playlist', async (req, res) => {
+  try {
+    const token = await getSpotifyToken();
+    const [player, queue] = await Promise.all([
+      spotifyRequest('GET', 'https://api.spotify.com/v1/me/player', null, null, token),
+      spotifyRequest('GET', 'https://api.spotify.com/v1/me/player/queue', null, null, token),
+    ]);
+
+    if (player.status !== 200 && player.status !== 204) {
+      const message = (player.data && player.data.error && player.data.error.message) || `Spotify hata (${player.status})`;
+      return res.json({ status: 'error', message, tracks: [] });
+    }
+
+    const playerData = player.status === 200 && player.data ? player.data : {};
+    const queueData = queue.status === 200 && queue.data ? queue.data : {};
+    const currentItem = playerData.item || queueData.currently_playing || null;
+    const contextUri = (playerData.context && playerData.context.uri) || null;
+    const contextParts = contextUri ? contextUri.split(':') : [];
+    const playlistIndex = contextParts.lastIndexOf('playlist');
+    const contextType = playlistIndex >= 0 ? 'playlist' : contextParts.length > 1 ? contextParts[1] : '';
+    const contextId = playlistIndex >= 0 ? contextParts[playlistIndex + 1] : contextParts.length > 2 ? contextParts[2] : '';
+    let contextName = contextType ? contextType.charAt(0).toUpperCase() + contextType.slice(1) : 'Kuyruk';
+    let contextItems = [];
+
+    if (contextId && contextType === 'playlist') {
+      const [metadata, items] = await Promise.all([
+        spotifyRequest('GET', `https://api.spotify.com/v1/playlists/${encodeURIComponent(contextId)}`, null, null, token),
+        getSpotifyPlaylistItems(contextId, token),
+      ]);
+      if (metadata.status === 200 && metadata.data) contextName = metadata.data.name || contextName;
+      if (items.status === 200 && Array.isArray(items.items)) contextItems = items.items;
+    } else if (contextId && contextType === 'album') {
+      const [metadata, items] = await Promise.all([
+        spotifyRequest('GET', `https://api.spotify.com/v1/albums/${encodeURIComponent(contextId)}`, null, null, token),
+        spotifyRequest(
+          'GET',
+          `https://api.spotify.com/v1/albums/${encodeURIComponent(contextId)}/tracks?limit=50`,
+          null,
+          null,
+          token
+        ),
+      ]);
+      if (metadata.status === 200 && metadata.data) contextName = metadata.data.name || contextName;
+      if (items.status === 200 && items.data && Array.isArray(items.data.items)) {
+        const artwork = (Array.isArray(metadata.data && metadata.data.images) && metadata.data.images[0] && metadata.data.images[0].url) || null;
+        contextItems = items.data.items.map((track) => ({ ...track, album: track.album || { images: artwork ? [{ url: artwork }] : [] } }));
+      }
+    }
+
+    const sourceItems = contextItems.length
+      ? contextItems
+      : [currentItem, ...(Array.isArray(queueData.queue) ? queueData.queue : [])].filter(Boolean);
+    const tracks = sourceItems
+      .map((entry, index) => {
+        const track = (entry && (entry.track || entry.item)) || entry;
+        if (!track || !track.uri || track.type === 'episode') return null;
+        return {
+          uri: track.uri,
+          title: track.name || 'Bilinmeyen Parça',
+          artist: Array.isArray(track.artists) ? track.artists.map((artist) => artist.name).filter(Boolean).join(', ') : '',
+          duration: Math.round((track.duration_ms || 0) / 1000),
+          artwork:
+            (track.album && Array.isArray(track.album.images) && track.album.images[track.album.images.length - 1]?.url) ||
+            null,
+          contextPosition: Number.isInteger(entry && entry._playlistPosition) ? entry._playlistPosition : index,
+        };
+      })
+      .filter(Boolean);
+
+    res.json({
+      status: 'ok',
+      contextName,
+      contextUri,
+      currentUri: (currentItem && currentItem.uri) || null,
+      tracks,
+    });
+  } catch (e) {
+    console.error('[spotify] aktif liste alınamadı:', e && e.message ? e.message : e);
+    res.json({ status: 'error', message: e.message || 'Aktif liste alınamadı', tracks: [] });
+  }
+});
+
+
+
+app.post('/spotify/play', async (req, res) => {
+  const uri = String((req.body && req.body.uri) || '').trim();
+  const contextUri = req.body && typeof req.body.contextUri === 'string' && req.body.contextUri.trim() ? req.body.contextUri.trim() : null;
+  const uris = Array.isArray(req.body && req.body.uris)
+    ? req.body.uris.map((u) => String(u || '').trim()).filter(Boolean)
+    : [];
+  const offsetIndex = Number.isInteger(req.body && req.body.offsetIndex) && req.body.offsetIndex >= 0 ? req.body.offsetIndex : 0;
+  if (!uri && !contextUri) return res.send({ status: 'error', message: 'Parca veya liste URI eksik' });
+  try {
+    const token = await getSpotifyToken();
+
+    if (contextUri) {
+      const contextBody = { context_uri: contextUri };
+      if (uri) contextBody.offset = { position: offsetIndex };
+      let rCtx = await spotifyRequest(
+        'PUT',
+        'https://api.spotify.com/v1/me/player/play',
+        contextBody,
+        null,
+        token
+      );
+      if (rCtx.status !== 204 && rCtx.status !== 200 && uri) {
+        rCtx = await spotifyRequest(
+          'PUT',
+          'https://api.spotify.com/v1/me/player/play',
+          { context_uri: contextUri, offset: { uri } },
+          null,
+          token
+        );
+      }
+      if (rCtx.status === 204 || rCtx.status === 200) {
+        return res.send({ status: 'success' });
+      }
+      const errMsg = (rCtx.data && rCtx.data.error && rCtx.data.error.message) || `Spotify hata (${rCtx.status})`;
+      return res.send({ status: 'error', message: errMsg });
+    }
+
+    const rDirect = await spotifyRequest('PUT', 'https://api.spotify.com/v1/me/player/play', { uris: [uri].filter(Boolean) }, null, token);
+    if (rDirect.status !== 204 && rDirect.status !== 200) {
+      const errMsg = (rDirect.data && rDirect.data.error && rDirect.data.error.message) || `Spotify hata (${rDirect.status})`;
+      return res.send({ status: 'error', message: errMsg });
+    }
+
+    if (uris.length > 1) {
+      const idx = Math.min(uris.length - 1, Math.max(0, offsetIndex));
+      const nextList = [...uris.slice(idx + 1), ...uris.slice(0, idx)].slice(0, 20);
+      for (const nextUri of nextList) {
+        const queued = await spotifyRequest(
+          'POST',
+          `https://api.spotify.com/v1/me/player/queue?uri=${encodeURIComponent(nextUri)}`,
+          null,
+          null,
+          token
+        );
+        if (queued.status !== 204 && queued.status !== 200) {
+          const errMsg = (queued.data && queued.data.error && queued.data.error.message) || `Spotify kuyruk hatası (${queued.status})`;
+          return res.send({ status: 'error', message: errMsg });
+        }
+      }
+    }
+
+    res.send({ status: 'success' });
+  } catch (e) {
+    res.send({ status: 'error', message: e.message || 'Calma baslatilamadi' });
+  }
+});
+
+app.post('/spotify/skip', async (req, res) => {
+  const direction = req.body && req.body.direction;
+  if (direction !== 'next' && direction !== 'previous') {
+    return res.status(400).json({ status: 'error', message: 'Geçersiz şarkı yönü' });
+  }
+  try {
+    const token = await getSpotifyToken();
+    const r = await spotifyRequest(
+      'POST',
+      `https://api.spotify.com/v1/me/player/${direction}`,
+      null,
+      null,
+      token
+    );
+    if (r.status === 204 || r.status === 200) return res.json({ status: 'success' });
+    const message = (r.data && r.data.error && r.data.error.message) || `Spotify hata (${r.status})`;
+    return res.json({ status: 'error', message });
+  } catch (e) {
+    console.error('[spotify] parça geçişi başarısız:', e && e.message ? e.message : e);
+    return res.json({ status: 'error', message: e.message || 'Şarkı değiştirilemedi' });
+  }
+});
+
+app.get('/spotify/playlist/:id/tracks', async (req, res) => {
+  try {
+    const token = await getSpotifyToken();
+    const plId = String(req.params.id || '').trim();
+    if (!plId) return res.json({ status: 'error', message: 'Liste ID eksik', tracks: [] });
+
+    const [plMeta, plItems, pb] = await Promise.all([
+      spotifyRequest('GET', `https://api.spotify.com/v1/playlists/${encodeURIComponent(plId)}`, null, null, token),
+      getSpotifyPlaylistItems(plId, token),
+      spotifyRequest('GET', 'https://api.spotify.com/v1/me/player', null, null, token),
+    ]);
+
+    const contextName = (plMeta.status === 200 && plMeta.data && plMeta.data.name) || 'Calma Listesi';
+    const contextUri = (plMeta.status === 200 && plMeta.data && plMeta.data.uri) || `spotify:playlist:${plId}`;
+    const currentUri = pb.status === 200 && pb.data && pb.data.item ? pb.data.item.uri : null;
+
+    const endpointItems = plItems.status === 200 && Array.isArray(plItems.items) ? plItems.items : [];
+    const metadataItems =
+      plMeta.status === 200 && plMeta.data && plMeta.data.items && Array.isArray(plMeta.data.items.items)
+        ? plMeta.data.items.items
+        : plMeta.status === 200 && plMeta.data && plMeta.data.tracks && Array.isArray(plMeta.data.tracks.items)
+        ? plMeta.data.tracks.items
+        : [];
+    const rawItems = endpointItems.length
+      ? endpointItems
+      : metadataItems.map((item, index) => ({ ...item, _playlistPosition: index }));
+
+    const tracks = rawItems
+      .map((entry, index) => {
+        const track = (entry && (entry.track || entry.item)) || entry;
+        if (!track || !track.uri || track.type === 'episode') return null;
+        return {
+          uri: track.uri,
+          title: track.name || 'Bilinmeyen Parca',
+          artist: Array.isArray(track.artists) ? track.artists.map((a) => a.name).join(', ') : '',
+          duration: Math.round((track.duration_ms || 0) / 1000),
+          artwork: (track.album && Array.isArray(track.album.images) && track.album.images[track.album.images.length - 1]?.url) || null,
+          contextPosition: Number.isInteger(entry && entry._playlistPosition) ? entry._playlistPosition : index,
+        };
+      })
+      .filter(Boolean);
+
+    if (
+      !tracks.length &&
+      [403, 404].some((status) => plItems.status === status || plMeta.status === status)
+    ) {
+      const spotifyMessage =
+        (plItems.data && plItems.data.error && plItems.data.error.message) ||
+        (plMeta.data && plMeta.data.error && plMeta.data.error.message) ||
+        '';
+      const status = [403, 404].includes(plItems.status) ? plItems.status : plMeta.status;
+      return res.json({
+        status: 'error',
+        message: `Spotify bu listenin öğelerini API üzerinden göstermiyor (HTTP ${status}). API yalnızca sahibi olduğunuz veya ortak olduğunuz listeleri okuyabilir; Spotify tarafından oluşturulan "This Is" listeleri bu kısıta takılabilir.${spotifyMessage ? ` Spotify yanıtı: ${spotifyMessage}` : ''}`,
+        tracks: [],
+      });
+    }
+
+    if (!tracks.length && plItems.status !== 200) {
+      const errMsg = (plItems.data && plItems.data.error && plItems.data.error.message) || `Spotify hata (${plItems.status})`;
+      return res.json({ status: 'error', message: errMsg, tracks: [] });
+    }
+
+    res.json({ status: 'ok', contextName, contextUri, currentUri, tracks });
+  } catch (e) {
+    res.json({ status: 'error', message: e.message || 'Liste sarkilari alinamadi', tracks: [] });
+  }
 });
 
 app.listen(PORT, '0.0.0.0', () => {

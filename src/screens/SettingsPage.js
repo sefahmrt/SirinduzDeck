@@ -8,16 +8,25 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Pressable } from '../components/Press';
 import { Ionicons } from '@expo/vector-icons';
 import { ACCENT_PRESETS, THEMES, THEME_IDS, isHex, useTheme } from '../themes/theme';
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
-import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile } from '../data/settings';
+import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile, LAYOUT_PROFILES } from '../data/settings';
 import { setServerUrl } from '../utils/serverUrl';
 
 const SCtx = React.createContext(null);
+
+const TABS = [
+  { k: 'layout', t: 'Düzen & Profil', icon: 'albums-outline' },
+  { k: 'theme', t: 'Tema & Görünüm', icon: 'color-palette-outline' },
+  { k: 'home', t: 'Ana Ekran & Widget\u2019lar', icon: 'home-outline' },
+  { k: 'menu', t: 'Menü & Sekmeler', icon: 'menu-outline' },
+  { k: 'system', t: 'Sunucu & Sistem', icon: 'server-outline' },
+];
 
 function normalizeIpInput(raw) {
   let v = String(raw || '').trim();
@@ -27,6 +36,57 @@ function normalizeIpInput(raw) {
   const hostPart = v.replace(/^https?:\/\//i, '');
   if (!/:\d+$/.test(hostPart)) v = `${v}:3000`;
   return v;
+}
+
+const PREVIEWS = {
+  right: [{ right: 2, top: 2, bottom: 2, width: 7 }],
+  left: [{ left: 2, top: 2, bottom: 2, width: 7 }],
+  bottom: [{ left: 2, right: 2, bottom: 2, height: 6 }],
+  top: [{ left: 2, right: 2, top: 2, height: 6 }],
+  dual: [{ left: 2, top: 2, bottom: 2, width: 5 }, { right: 2, top: 2, bottom: 2, width: 5 }],
+  grid: [
+    { left: 8, top: 6, width: 8, height: 8 }, { left: 18, top: 6, width: 8, height: 8 }, { left: 28, top: 6, width: 8, height: 8 },
+    { left: 8, top: 17, width: 8, height: 8 }, { left: 18, top: 17, width: 8, height: 8 }, { left: 28, top: 17, width: 8, height: 8 },
+  ],
+  arc: [
+    { right: 3, bottom: 3, width: 8, height: 8, borderRadius: 4 }, { right: 15, bottom: 4, width: 5, height: 5, borderRadius: 3 },
+    { right: 12, bottom: 12, width: 5, height: 5, borderRadius: 3 }, { right: 4, bottom: 15, width: 5, height: 5, borderRadius: 3 },
+  ],
+  sheet: [{ left: 4, right: 4, bottom: 0, height: 11, borderTopLeftRadius: 5, borderTopRightRadius: 5 }],
+  header: [{ left: 2, right: 2, top: 2, height: 5 }, { left: 4, top: 9, width: 14, height: 8 }],
+  strip: [{ left: 5, top: 10, width: 10, height: 13 }, { left: 17, top: 7, width: 10, height: 18 }, { left: 29, top: 10, width: 10, height: 13 }],
+  panel: [{ left: 3, top: 3, width: 24, height: 17, borderRadius: 4 }],
+  fab: [{ right: 3, top: 3, width: 7, height: 7, borderRadius: 4 }],
+  scrub: [{ right: 2, top: 4, bottom: 4, width: 2, borderRadius: 1 }, { right: 7, top: 12, width: 12, height: 6, borderRadius: 3 }],
+  cstack: [
+    { right: 3, bottom: 3, width: 7, height: 7, borderRadius: 4 }, { right: 3, bottom: 12, width: 16, height: 5, borderRadius: 3 },
+    { right: 7, bottom: 19, width: 14, height: 5, borderRadius: 3 }, { right: 11, bottom: 26, width: 12, height: 4, borderRadius: 2 },
+  ],
+  bubble: [{ left: 8, top: 6, width: 9, height: 9, borderRadius: 5 }, { left: 20, top: 10, width: 16, height: 14, borderRadius: 3 }],
+};
+
+function LayoutPreview({ pv, on }) {
+  const { C, ACCENT } = useTheme();
+  const fg = on ? ACCENT : C.sub;
+  return (
+    <View
+      style={{
+        width: 46,
+        height: 32,
+        marginLeft: 8,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: on ? ACCENT : 'rgba(255,255,255,0.18)',
+        backgroundColor: 'rgba(255,255,255,0.05)',
+        overflow: 'hidden',
+      }}
+    >
+      <View style={{ position: 'absolute', left: 12, right: 12, top: 12, bottom: 12, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.10)' }} />
+      {(PREVIEWS[pv] || PREVIEWS.right).map((r, i) => (
+        <View key={i} style={[{ position: 'absolute', borderRadius: 2, backgroundColor: fg, opacity: 0.9 }, r]} />
+      ))}
+    </View>
+  );
 }
 
 function Card({ icon, title, children }) {
@@ -87,6 +147,8 @@ function Toggle({ value, onChange }) {
 
 export default function SettingsPage({ settings, update, connected, stats, serverUrl, apiUrl, onResetAll, showToast }) {
   const { C, ACCENT, RED, shape } = useTheme();
+  const { width: winW } = useWindowDimensions();
+  const slim = winW < 900;
   const px = !!(shape && shape.pixel);
   const sp = !!(shape && shape.skin === 'spider');
   const R = (n) => (px ? 0 : n);
@@ -97,6 +159,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
   const [cityRes, setCityRes] = useState([]);
   const [searching, setSearching] = useState(false);
   const [ping, setPing] = useState(null);
+  const [tab, setTab] = useState('layout');
 
   useEffect(() => {
     setIpInput(serverUrl || '');
@@ -233,8 +296,8 @@ export default function SettingsPage({ settings, update, connected, stats, serve
         chipOn: { backgroundColor: ACCENT },
         profWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 6, paddingBottom: 4 },
         profTile: {
-          width: '48.5%',
-          minHeight: 64,
+          width: slim ? '100%' : '48.5%',
+          minHeight: 72,
           flexDirection: 'row',
           alignItems: 'center',
           paddingHorizontal: 12,
@@ -243,16 +306,21 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           borderWidth: 2,
           borderColor: 'transparent',
           backgroundColor: 'rgba(255,255,255,0.07)',
-          marginRight: '1.5%',
+          marginRight: slim ? 0 : '1.5%',
           marginBottom: 8,
         },
         profTileOn: { borderColor: ACCENT, backgroundColor: 'rgba(255,255,255,0.14)' },
         profIcon: { width: 36, height: 36, borderRadius: R(18), justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.08)', marginRight: 10 },
-        profTitle: { ...F, color: C.text, fontSize: 14, fontWeight: '800' },
-        profDesc: { ...F, color: C.artist, fontSize: 11, marginTop: 1 },
+        profTitle: { ...F, color: C.text, fontSize: 14, lineHeight: 18, fontWeight: '800', flexShrink: 1 },
+        profDesc: { ...F, color: C.artist, fontSize: 11.5, lineHeight: 15, marginTop: 2, flexShrink: 1 },
         profSel: { fontSize: 10, fontWeight: '900', letterSpacing: 0.6, marginTop: 3 },
         profBadge: { marginLeft: 6, paddingHorizontal: 7, height: 18, borderRadius: R(9), justifyContent: 'center', backgroundColor: ACCENT },
         profBadgeText: { fontSize: 9.5, fontWeight: '900', letterSpacing: 0.5 },
+        tabBar: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: C.line, backgroundColor: C.rail },
+        tabBarIn: { paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center' },
+        tabBtn: { flexDirection: 'row', alignItems: 'center', height: 36, paddingHorizontal: 14, borderRadius: R(18), marginRight: 8, backgroundColor: 'rgba(255,255,255,0.07)' },
+        tabBtnOn: { backgroundColor: ACCENT },
+        tabText: { ...F, color: C.sub, fontSize: 13, fontWeight: '700', marginLeft: 7 },
         chipText: { ...F, color: C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 6 },
       }),
     [C, ACCENT, px, sp]
@@ -330,7 +398,51 @@ export default function SettingsPage({ settings, update, connected, stats, serve
 
   return (
     <SCtx.Provider value={{ st, ACCENT, px, sp }}>
-    <ScrollView contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <View style={{ flex: 1 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={st.tabBar} contentContainerStyle={st.tabBarIn} keyboardShouldPersistTaps="handled">
+      {TABS.map((x) => {
+        const on = tab === x.k;
+        return (
+          <Pressable key={x.k} onPress={() => setTab(x.k)} style={[st.tabBtn, on && st.tabBtnOn]}>
+            <Ionicons name={x.icon} size={16} color={on ? C.onAccent : C.sub} />
+            <Text style={[st.tabText, on && { color: C.onAccent }]}>{x.t}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+    <ScrollView key={tab} contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+{tab === 'layout' && (
+      <Card icon="phone-landscape-outline" title="ARAYÜZ PROFİLİ">
+        <Row first label={`Seçili: ${(LAYOUT_PROFILES.find((x) => x.id === (settings.ui.layoutProfile || 'classic')) || LAYOUT_PROFILES[0]).title}`} sub="Menünün ve içeriğin ekrandaki yerleşimini değiştirir. Sayfalar, özel sekmeler ve ayarlar korunur." />
+        <View style={st.profWrap}>
+          {LAYOUT_PROFILES.map((lp) => {
+            const on = (settings.ui.layoutProfile || 'classic') === lp.id;
+            return (
+              <Pressable
+                key={lp.id}
+                style={[st.profTile, on && st.profTileOn]}
+                onPress={() => {
+                  setIn('ui', { layoutProfile: lp.id });
+                  showToast(`Arayüz: ${lp.title}`);
+                }}
+              >
+                <View style={[st.profIcon, on && { backgroundColor: ACCENT }]}>
+                  <Ionicons name={on ? 'checkmark' : lp.icon} size={19} color={on ? C.onAccent : C.sub} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{lp.title}</Text>
+                  <Text style={st.profDesc} numberOfLines={3}>{lp.desc}</Text>
+                  {on ? <Text style={[st.profSel, { color: ACCENT }]}>● SEÇİLİ</Text> : null}
+                </View>
+                <LayoutPreview pv={lp.pv} on={on} />
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+)}
+
+{tab === 'layout' && (
       <Card icon="albums-outline" title="DÜZEN PROFİLLERİ">
         <Row
           first
@@ -352,7 +464,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
                 <View style={[st.profIcon, on && { backgroundColor: ACCENT }]}>
                   <Ionicons name={on ? 'checkmark' : pr.icon} size={19} color={on ? C.onAccent : C.sub} />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{pr.title}</Text>
                   <Text style={st.profDesc} numberOfLines={2}>{pr.desc}</Text>
                   {on ? <Text style={[st.profSel, { color: ACCENT }]}>● SEÇİLİ</Text> : null}
@@ -361,9 +473,14 @@ export default function SettingsPage({ settings, update, connected, stats, serve
             );
           })}
         </View>
-        <View style={st.rowCol}>
-          <Text style={st.label}>Sağ menü sekmeleri</Text>
-          <Text style={st.sub}>Dokunarak göster/gizle. Sırayı sağ menüde basılı tutup sürükleyerek değiştirebilirsin.</Text>
+      </Card>
+)}
+
+{tab === 'menu' && (
+      <Card icon="menu-outline" title="MENÜ SEKMELERİ">
+        <View style={[st.rowCol, { borderTopWidth: 0 }]}>
+          <Text style={st.label}>Menü sekmeleri</Text>
+          <Text style={st.sub}>Dokunarak göster/gizle. Sırayı menüde basılı tutup sürükleyerek değiştirebilirsin.</Text>
         </View>
         <View style={st.chipWrap}>
           {RAIL_PAGES.map((pg) => {
@@ -386,7 +503,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           })}
         </View>
       </Card>
+)}
 
+{tab === 'theme' && (
       <Card icon="color-palette-outline" title="TEMA">
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.themeGrid}>
           {THEME_IDS.map((id) => {
@@ -467,7 +586,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           <View style={{ height: 10 }} />
         </View>
       </Card>
+)}
 
+{tab === 'home' && (
       <Card icon="home-outline" title="ANA EKRAN">
         <Row first label="Saat stili">
           <Seg
@@ -545,7 +666,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           </Pressable>
         </View>
       </Card>
+)}
 
+{tab === 'home' && (
       <Card icon="partly-sunny-outline" title="HAVA DURUMU">
         <Row first label="Konum" sub="Telefonun interneti kullanılır (Open-Meteo)">
           <Text style={[st.label, { color: ACCENT }]}>{settings.weather.city}</Text>
@@ -586,7 +709,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           />
         </Row>
       </Card>
+)}
 
+{tab === 'menu' && (
       <Card icon="options-outline" title="ARAYÜZ">
         <Row first label="Açılış sayfası">
           <Seg
@@ -622,7 +747,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
             ]}
           />
         </Row>
-        <Row label="Sağ menü görünümü" sub="Yalnızca simge ya da simge + isim">
+        <Row label="Menü görünümü" sub="Tüm arayüz profillerinde yalnızca simge ya da simge + isim">
           <Seg
             value={!!settings.ui.railLabels}
             onChange={(v) => setIn('ui', { railLabels: v })}
@@ -632,7 +757,7 @@ export default function SettingsPage({ settings, update, connected, stats, serve
             ]}
           />
         </Row>
-        <Row label="Sağ menüyü göster" sub="Kapatırsan sağ kenardaki küçük tuşla tek dokunuşta geri açarsın">
+        <Row label="Menüyü göster" sub="Sabit menülü arayüz profillerinde geçerlidir. Gizlersen kenardaki küçük tuşla tek dokunuşta geri açarsın">
           <Toggle value={settings.ui.railOpen !== false} onChange={(v) => setIn('ui', { railOpen: v })} />
         </Row>
         <Row label="Menü ve tuş düzenleri" sub="Menüleri basılı tutup sürükle; tuşlar için menüde “Düzenle”ye dokun">
@@ -646,7 +771,12 @@ export default function SettingsPage({ settings, update, connected, stats, serve
             <Text style={st.btnText}>Sıfırla</Text>
           </Pressable>
         </Row>
-        <Row label="Üstte CPU / RAM bilgisi">
+      </Card>
+)}
+
+{tab === 'system' && (
+      <Card icon="hardware-chip-outline" title="SİSTEM">
+        <Row first label="Üstte CPU / RAM bilgisi">
           <Toggle value={settings.ui.headerStats} onChange={(v) => setIn('ui', { headerStats: v })} />
         </Row>
         <Row label="Tuş sesi" sub="Buton basış sesleri (tema sesleri dahil)">
@@ -668,7 +798,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           />
         </Row>
       </Card>
+)}
 
+{tab === 'system' && (
       <Card icon="wifi-outline" title="BAĞLANTI">
         <Row first label="Durum">
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -713,7 +845,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           </View>
         </Row>
       </Card>
+)}
 
+{tab === 'system' && (
       <Card icon="refresh-outline" title="SIFIRLA">
         <Row first label="Tüm ayarları varsayılana döndür" sub="Tema, widget düzeni ve tercihler. Özel sekmeler korunur.">
           <Pressable style={[st.btn, st.btnDanger]} onPress={confirmReset}>
@@ -721,7 +855,9 @@ export default function SettingsPage({ settings, update, connected, stats, serve
           </Pressable>
         </Row>
       </Card>
+)}
     </ScrollView>
+    </View>
     </SCtx.Provider>
   );
 }

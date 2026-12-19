@@ -17,6 +17,7 @@ import { WIDGET_MAP, packLayout, sizeOf } from '../data/settings';
 import ClockWidget from '../components/clocks';
 import * as Wg from '../components/widgets';
 import { WidgetOptions, AddWidget } from '../components/WidgetEditor';
+import * as Haptics from 'expo-haptics';
 
 const PAD = 12;
 
@@ -160,6 +161,8 @@ function DashWidget({
     PanResponder.create({
       onStartShouldSetPanResponder: () => !cb.current.locked,
       onMoveShouldSetPanResponder: () => st.current.active,
+      onStartShouldSetPanResponderCapture: () => !cb.current.locked,
+      onMoveShouldSetPanResponderCapture: () => st.current.active,
       onPanResponderTerminationRequest: () => !st.current.active,
       onPanResponderGrant: () => {
         const t = st.current;
@@ -171,17 +174,16 @@ function DashWidget({
           t.scroll0 = cb.current.scrollGet();
           t.g = { dx: 0, dy: 0, moveY: 0 };
           pos.stopAnimation();
-          if (cb.current.haptics) Vibration.vibrate(14);
+          if (cb.current.haptics) Haptics.selectionAsync().catch(() => {});
           Animated.spring(scale, { toValue: 1.04, useNativeDriver: true, friction: 6 }).start();
           cb.current.registerUpdate(update);
           cb.current.onDragStart(id);
-        }, cb.current.editing ? 160 : 380);
+        }, cb.current.editing ? 160 : 340);
       },
       onPanResponderMove: (e, g) => {
         const t = st.current;
         if (!t.active) {
-          // basılı tutma süresi dolmadan parmak kaydıysa: sürükleme değil, kaydırma
-          if (Math.abs(g.dx) > 8 || Math.abs(g.dy) > 8) clearTimeout(t.timer);
+          if (Math.abs(g.dx) > 14 || Math.abs(g.dy) > 14) clearTimeout(t.timer);
           return;
         }
         t.g = { dx: g.dx, dy: g.dy, moveY: g.moveY };

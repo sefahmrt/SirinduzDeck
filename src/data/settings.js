@@ -90,8 +90,27 @@ export const WORLD_CITIES = [
 const MAIN_ORDER = ['clock', 'date', 'weather', 'perf'];
 const DEFAULT_ORDER = [...MAIN_ORDER, ...WIDGETS.map((w) => w.id).filter((id) => !MAIN_ORDER.includes(id))];
 
+export const LAYOUT_PROFILES = [
+  { id: 'classic', title: 'Klasik', icon: 'apps-outline', pv: 'right', desc: 'İçerik solda, sabit menü sağda' },
+  { id: 'focus', title: 'Tek Tuş Odak', icon: 'scan-outline', pv: 'fab', desc: 'Tam genişlik içerik, tek tuşla açılan çekmece' },
+  { id: 'touchbar', title: 'Alt Touch Bar', icon: 'remove-outline', pv: 'bottom', desc: 'Altta yatay kaydırılabilir menü şeridi' },
+  { id: 'left_rail', title: 'Sol Menü', icon: 'chevron-back-circle-outline', pv: 'left', desc: 'Menü solda, içerik sağda geniş' },
+  { id: 'top_bar', title: 'Üst Şerit', icon: 'reorder-two-outline', pv: 'top', desc: 'Üstte simge ve isim kapsülleri' },
+  { id: 'dual_rail', title: 'Çift Yan Şerit', icon: 'swap-horizontal-outline', pv: 'dual', desc: 'Menü iki yana bölünür, içerik ortada' },
+  { id: 'launcher', title: 'Izgara Başlatıcı', icon: 'grid-outline', pv: 'grid', desc: 'Köşe tuşuyla açılan tam ekran ızgara' },
+  { id: 'corner_arc', title: 'Köşe Yay Menü', icon: 'radio-button-on-outline', pv: 'arc', desc: 'Sağ alt köşeden yelpaze gibi açılan menü' },
+  { id: 'bottom_sheet', title: 'Alt Çekmece', icon: 'chevron-up-circle-outline', pv: 'sheet', desc: 'Alttaki tutamaçtan yukarı kayan sayfa' },
+  { id: 'header_bar', title: 'Başlık Menüsü', icon: 'browsers-outline', pv: 'header', desc: 'Başlıkta sayfa adı ve açılır liste' },
+  { id: 'carousel_strip', title: 'Kart Destesi', icon: 'albums-outline', pv: 'strip', desc: 'Ortada yatay kaydırılan büyük kartlar' },
+  { id: 'control_center', title: 'Kontrol Merkezi', icon: 'options-outline', pv: 'panel', desc: 'Menü, medya ve ayarlar tek panelde' },
+  { id: 'edge_scrub', title: 'Kenar Kaydırma', icon: 'resize-outline', pv: 'scrub', desc: 'Sağ kenar rayında kaydırarak sayfa değiştir' },
+  { id: 'corner_stack', title: 'Köşe Kart Destesi', icon: 'layers-outline', pv: 'cstack', desc: 'Sağ alttan basamaklı, adı yazan kapsüller' },
+  { id: 'free_bubble', title: 'Yüzen Balon', icon: 'ellipse-outline', pv: 'bubble', desc: 'İstediğin yere sürüklenen tek menü balonu' },
+];
+export const LAYOUT_IDS = LAYOUT_PROFILES.map((x) => x.id);
+
 export const DEFAULT_SETTINGS = {
-  theme: 'magenta',
+  theme: 'system',
   customAccent: null, // '#rrggbb' ya da null (temanın kendi vurgusu)
   startPage: 'home',
   clock: { style: 'stacked', h24: true, seconds: false },
@@ -103,7 +122,7 @@ export const DEFAULT_SETTINGS = {
   countdown: { label: '', date: '' }, // boşsa yılbaşı
   favorites: ['copy', 'paste', 'show_desktop', 'tool_shot', 'app_chrome', 'app_spotify', 'lock', 'alt_tab'],
   dim: { after: 0, level: 0.6 }, // after: dakika (0 = kapalı)
-  ui: { orientation: 'auto', tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true, sounds: true },
+  ui: { orientation: 'auto', tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true, sounds: true, layoutProfile: 'classic', bubble: { x: 0.93, y: 0.66 } },
   // railLabels: true = simge + isim, false = yalnızca simge · railOpen: sağ menü açık mı
   profile: null, // seçili düzen profili id'si (null = özel / profilsiz)
   railHidden: [], // sağ menüde gizlenen hazır sayfa anahtarları (özel sekmeler ve Ayarlar asla gizlenmez)
@@ -158,7 +177,15 @@ export function mergeSettings(saved) {
     countdown: { ...d.countdown, ...obj(s.countdown) },
     favorites: Array.isArray(s.favorites) ? s.favorites.filter((x) => typeof x === 'string') : d.favorites,
     dim: { ...d.dim, ...obj(s.dim) },
-    ui: { ...d.ui, ...obj(s.ui) },
+    ui: (() => {
+      const u = { ...d.ui, ...obj(s.ui) };
+      if (!LAYOUT_IDS.includes(u.layoutProfile)) u.layoutProfile = d.ui.layoutProfile;
+      const bb = obj(u.bubble);
+      const bx = Number(bb.x);
+      const by = Number(bb.y);
+      u.bubble = { x: bx >= 0 && bx <= 1 ? bx : d.ui.bubble.x, y: by >= 0 && by <= 1 ? by : d.ui.bubble.y };
+      return u;
+    })(),
     statsMs: [2000, 3000, 5000, 10000].includes(s.statsMs) ? s.statsMs : d.statsMs,
     profile: typeof s.profile === 'string' && PROFILE_MAP[s.profile] ? s.profile : null,
     railHidden: Array.isArray(s.railHidden) ? uniq(s.railHidden, RAIL_KEYS) : [],
