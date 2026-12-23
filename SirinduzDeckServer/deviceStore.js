@@ -3,7 +3,7 @@ const path = require('path');
 
 const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'devices.json');
-const ONLINE_WINDOW_MS = 45000;
+const ONLINE_WINDOW_MS = 15000;
 const FLUSH_DELAY_MS = 4000;
 
 function ensureDataDir() {
@@ -59,6 +59,7 @@ function createEmptyProfile() {
 function createDeviceStore(options = {}) {
   const sanitizeMacro = typeof options.sanitizeMacroGraph === 'function' ? options.sanitizeMacroGraph : (x) => x;
   let devicesById = {};
+  const sessionLastSeenById = new Map();
   let flushTimer = null;
   let dirtyLastSeen = false;
 
@@ -148,7 +149,9 @@ function createDeviceStore(options = {}) {
 
   function formatDeviceSummary(entry, now) {
     const lastSeen = Number(entry.lastSeen) || 0;
+    const sessionSeen = sessionLastSeenById.get(entry.deviceId) || 0;
     const profileUpdatedAt = entry.profile && Number(entry.profile.updatedAt) ? Number(entry.profile.updatedAt) : 0;
+    const age = now - sessionSeen;
     return {
       deviceId: entry.deviceId,
       name: entry.name || 'Mobil Cihaz',
@@ -157,7 +160,7 @@ function createDeviceStore(options = {}) {
       createdAt: Number(entry.createdAt) || 0,
       lastSeen,
       updatedAt: profileUpdatedAt,
-      online: Boolean(lastSeen > 0 && now - lastSeen <= ONLINE_WINDOW_MS),
+      online: Boolean(sessionSeen > 0 && age >= 0 && age <= ONLINE_WINDOW_MS),
     };
   }
 
@@ -165,6 +168,7 @@ function createDeviceStore(options = {}) {
     const id = sanitizeDeviceId(rawDeviceId);
     if (!id) return null;
     const now = Date.now();
+    sessionLastSeenById.set(id, now);
     let entry = devicesById[id];
     if (!entry) {
       entry = {
@@ -193,6 +197,7 @@ function createDeviceStore(options = {}) {
     const id = sanitizeDeviceId(payload.deviceId);
     if (!id) return null;
     const now = Date.now();
+    sessionLastSeenById.set(id, now);
     const prev = devicesById[id] || null;
     const cleanName =
       typeof payload.name === 'string' && payload.name.trim()
@@ -221,7 +226,12 @@ function createDeviceStore(options = {}) {
   function listDevices() {
     const now = Date.now();
     return Object.values(devicesById)
-      .sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0))
+      .sort((a, b) => {
+        const sa = sessionLastSeenById.get(a.deviceId) || 0;
+        const sb = sessionLastSeenById.get(b.deviceId) || 0;
+        if (sb !== sa) return sb - sa;
+        return (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0);
+      })
       .map((entry) => formatDeviceSummary(entry, now));
   }
 

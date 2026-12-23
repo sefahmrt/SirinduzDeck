@@ -1,10 +1,21 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace SirinduzDeckStudio.Services
 {
+    public sealed class DeviceScreenInfo
+    {
+        [JsonPropertyName("width")]
+        public int Width { get; set; }
+
+        [JsonPropertyName("height")]
+        public int Height { get; set; }
+
+        [JsonPropertyName("scale")]
+        public double Scale { get; set; }
+    }
+
     public sealed class DeviceInfo
     {
         [JsonPropertyName("deviceId")]
@@ -15,6 +26,9 @@ namespace SirinduzDeckStudio.Services
 
         [JsonPropertyName("platform")]
         public string Platform { get; set; } = string.Empty;
+
+        [JsonPropertyName("screen")]
+        public DeviceScreenInfo? Screen { get; set; }
 
         [JsonPropertyName("online")]
         public bool Online { get; set; }
@@ -44,25 +58,46 @@ namespace SirinduzDeckStudio.Services
 
         public async Task<List<DeviceInfo>> GetDevicesAsync(int port)
         {
-            string url = $"http://127.0.0.1:{port}/api/devices";
-            DeviceListResponse? response = await _http.GetFromJsonAsync<DeviceListResponse>(url);
-            return response?.Devices ?? new List<DeviceInfo>();
+            try
+            {
+                string url = $"http://127.0.0.1:{port}/api/devices";
+                DeviceListResponse? response = await _http.GetFromJsonAsync<DeviceListResponse>(url);
+                return response?.Devices ?? new List<DeviceInfo>();
+            }
+            catch
+            {
+                return new List<DeviceInfo>();
+            }
         }
 
         public async Task<string?> GetProfileJsonAsync(int port, string deviceId)
         {
-            string url = $"http://127.0.0.1:{port}/api/devices/{Uri.EscapeDataString(deviceId)}/profile";
-            using HttpResponseMessage res = await _http.GetAsync(url);
-            if (!res.IsSuccessStatusCode) return null;
-            return await res.Content.ReadAsStringAsync();
+            try
+            {
+                string url = $"http://127.0.0.1:{port}/api/devices/{Uri.EscapeDataString(deviceId)}/profile";
+                using HttpResponseMessage res = await _http.GetAsync(url);
+                if (!res.IsSuccessStatusCode) return null;
+                return await res.Content.ReadAsStringAsync();
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         public async Task<bool> SaveProfileJsonAsync(int port, string deviceId, string profileJson)
         {
-            string url = $"http://127.0.0.1:{port}/api/devices/{Uri.EscapeDataString(deviceId)}/profile";
-            using StringContent content = new(profileJson, Encoding.UTF8, "application/json");
-            using HttpResponseMessage res = await _http.PutAsync(url, content);
-            return res.IsSuccessStatusCode;
+            try
+            {
+                string url = $"http://127.0.0.1:{port}/api/devices/{Uri.EscapeDataString(deviceId)}/profile";
+                using StringContent content = new(profileJson, Encoding.UTF8, "application/json");
+                using HttpResponseMessage res = await _http.PutAsync(url, content);
+                return res.IsSuccessStatusCode;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public void Dispose()
@@ -79,7 +114,7 @@ namespace SirinduzDeckStudio.Services
                 using HttpRequestMessage req = new(new HttpMethod(method.ToUpperInvariant()), url);
                 if (!string.IsNullOrEmpty(jsonBody))
                 {
-                    req.Content = new StringContent(jsonBody, System.Text.Encoding.UTF8, "application/json");
+                    req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
                 }
 
                 using HttpResponseMessage res = await _http.SendAsync(req);

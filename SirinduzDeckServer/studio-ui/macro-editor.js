@@ -2774,8 +2774,8 @@
     }
 
     if (!state.device || data.error || !data.profile) {
-      dom.emptyTitle.textContent = state.device ? 'Profil Alınamadı' : 'Aktif Cihaz Yok';
-      dom.emptyDesc.textContent = data.error || 'Makro Stüdyosu için sunucuyu başlatın ve telefonunuzu bağlayın.';
+      dom.emptyTitle.textContent = state.device ? 'Profil Alınamadı' : 'Bağlı Cihaz Bulunamadı';
+      dom.emptyDesc.textContent = data.error || 'Makro Stüdyosu için telefonun bağlı olması gerekir.';
       dom.emptyOverlay.style.display = 'flex';
       clearTimeout(pollTimer);
       return;

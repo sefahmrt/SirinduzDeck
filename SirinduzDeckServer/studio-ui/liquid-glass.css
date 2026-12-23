@@ -1,0 +1,153 @@
+:root {
+  --lg-tint: rgba(22, 27, 40, 0.44);
+  --lg-tint-panel: rgba(16, 20, 30, 0.58);
+  --lg-tint-card: rgba(24, 29, 43, 0.48);
+  --lg-rim-top: rgba(255, 255, 255, 0.34);
+  --lg-rim-edge: rgba(255, 255, 255, 0.14);
+  --lg-shadow: 0 12px 34px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+html,
+body,
+.app {
+  background-color: #0b0e16 !important;
+  background-image:
+    radial-gradient(620px circle at 14% 12%, rgba(29, 112, 245, 0.16), transparent 62%),
+    radial-gradient(540px circle at 86% 84%, rgba(6, 182, 212, 0.13), transparent 60%),
+    radial-gradient(480px circle at 52% 48%, rgba(124, 58, 237, 0.08), transparent 65%) !important;
+}
+
+.graph-wrap {
+  background-color: transparent !important;
+}
+
+.lg-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%),
+    var(--lg-tint-panel) !important;
+  border-color: var(--lg-rim-edge) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 8px 26px rgba(0, 0, 0, 0.34) !important;
+  backdrop-filter: blur(12px) saturate(180%) brightness(1.04);
+  -webkit-backdrop-filter: blur(12px) saturate(180%) brightness(1.04);
+}
+
+.lg-surface {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.01) 100%),
+    var(--lg-tint) !important;
+  border: 1px solid var(--lg-rim-edge) !important;
+  box-shadow:
+    var(--lg-shadow),
+    inset 0 1px 0.5px var(--lg-rim-top),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
+    inset 1px 0 1px rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(12px) saturate(195%) brightness(1.07);
+  -webkit-backdrop-filter: blur(12px) saturate(195%) brightness(1.07);
+  isolation: isolate;
+}
+
+.lg-pill {
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.05) 55%, rgba(255, 255, 255, 0.01) 100%),
+    rgba(24, 30, 44, 0.46) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border-radius: 999px !important;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.4),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.08) !important;
+  backdrop-filter: blur(10px) saturate(205%) brightness(1.09);
+  -webkit-backdrop-filter: blur(10px) saturate(205%) brightness(1.09);
+  isolation: isolate;
+}
+
+.lg-card {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.02) 60%, rgba(255, 255, 255, 0) 100%),
+    var(--lg-tint-card) !important;
+  border-color: rgba(255, 255, 255, 0.13) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 20px rgba(0, 0, 0, 0.28) !important;
+}
+
+.lg-btn {
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22),
+    0 4px 12px rgba(0, 0, 0, 0.26) !important;
+  transition: transform 0.12s ease, border-color 0.15s ease !important;
+}
+
+.lg-btn:not(.btn-primary):not(.btn-play):not(.btn-stop):not(.btn-danger):not(.btn-cyan):not(.active) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%) !important;
+}
+
+.lg-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 6px 18px rgba(0, 0, 0, 0.34) !important;
+}
+
+.lg-btn:active {
+  transform: scale(0.97) !important;
+}
+
+.graph-hint.lg-pill {
+  backdrop-filter: blur(12px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(160%) !important;
+  background: rgba(15, 18, 28, 0.68) !important;
+  color: #b7c2d6 !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+.sd-lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(11, 14, 22, 0.82);
+}
+
+.sd-lock-overlay.show {
+  display: flex;
+}
+
+.sd-lock-card {
+  width: 390px;
+  max-width: 90vw;
+  padding: 26px 28px 24px;
+  border-radius: 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-lock-card h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.sd-lock-card p {
+  margin: 0 0 10px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #949cac;
+}
+
+.sd-lock-card .btn {
+  padding: 7px 18px;
+  border-radius: 8px;
+  font-weight: 600;
+}

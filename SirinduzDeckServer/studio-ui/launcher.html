@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Başlatıcı — SirinduzDeck Studio</title>
+<style>
+  :root {
+    --bg: #0b0e16;
+    --card: #181d2b;
+    --console-bg: #0b0d12;
+    --border: #2a2f3e;
+    --text: #f3f4f6;
+    --muted: #949cac;
+    --blue: #1d70f5;
+    --blue-hover: #3180ff;
+    --green: #16a34a;
+    --green-hover: #22b959;
+    --red: #dc2626;
+    --red-hover: #ef4444;
+    --pill-green-bg: rgba(19, 46, 35, 0.85);
+    --pill-green-fg: #22c55e;
+    --pill-red-bg: rgba(51, 27, 34, 0.85);
+    --pill-red-fg: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    overflow: hidden;
+  }
+  .launcher {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 14px;
+    gap: 14px;
+  }
+  .top-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .top-grid.single {
+    grid-template-columns: 1fr;
+  }
+  .console-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .console-grid.single {
+    grid-template-columns: 1fr;
+  }
+  .card {
+    border-radius: 14px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 1px solid var(--border);
+    min-height: 184px;
+  }
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .card-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--pill-red-bg);
+    color: var(--pill-red-fg);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    white-space: nowrap;
+  }
+  .status-pill.active {
+    background: var(--pill-green-bg);
+    color: var(--pill-green-fg);
+    border-color: rgba(34, 197, 94, 0.35);
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .meta-line {
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 8px;
+  }
+  .expo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    color: var(--text);
+    font-size: 13px;
+    user-select: none;
+  }
+  .check-label input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--blue);
+    cursor: pointer;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .btn {
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: rgba(34, 38, 52, 0.85);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .btn:hover:not(:disabled) { background: rgba(46, 51, 69, 0.95); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-start {
+    flex: 1;
+    background: var(--green);
+    border-color: transparent;
+    color: #fff;
+  }
+  .btn-start:hover:not(:disabled) { background: var(--green-hover); }
+  .btn-start.running {
+    background: var(--red);
+  }
+  .btn-start.running:hover:not(:disabled) { background: var(--red-hover); }
+  .btn-restart {
+    width: 50px;
+    padding: 0;
+    font-size: 16px;
+  }
+  .btn-qr {
+    width: 52px;
+    padding: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .console-card {
+    border-radius: 14px;
+    padding: 14px 16px 16px;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .console-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+  }
+  .console-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .console-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .console-actions .btn {
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+  .log-box {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--console-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .log-line { margin: 0; }
+  .log-time { color: #22c55e; }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: 320px;
+    padding: 20px;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .qr-frame {
+    width: 210px;
+    height: 210px;
+    background: #fff;
+    border-radius: 12px;
+    padding: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .qr-frame img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .qr-url {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+    word-break: break-all;
+  }
+  .modal-actions {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+  }
+  .modal-actions .btn { flex: 1; }
+  .btn-primary {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--blue-hover); }
+  .hidden { display: none !important; }
+</style>
+<link rel="stylesheet" href="./liquid-glass.css">
+</head>
+<body>
+  <div class="launcher">
+    <div class="top-grid" id="topGrid">
+      <section class="card lg-card">
+        <div>
+          <div class="card-header">
+            <span class="card-title">Node.js Sunucu</span>
+            <span class="status-pill" id="serverStatus"><span class="status-dot"></span><span id="serverStatusText">Durduruldu</span></span>
+          </div>
+          <div class="meta-line" id="serverInfo">Port: 3000  •  IP: 127.0.0.1</div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-start" id="btnServerStart">▶  Başlat</button>
+          <button type="button" class="btn btn-restart" id="btnServerRestart" title="Yeniden Başlat" disabled>↻</button>
+        </div>
+      </section>
+
+      <section class="card lg-card" id="expoCard">
+        <div>
+          <div class="card-header">
+            <span class="card-title">Expo Geliştirme</span>
+            <span class="status-pill" id="expoStatus"><span class="status-dot"></span><span id="expoStatusText">Durduruldu</span></span>
+          </div>
+          <div class="expo-row">
+            <label class="check-label">
+              <input type="checkbox" id="chkExpoClearCache" checked />
+              <span>Önbelleği temizle (-c)</span>
+            </label>
+            <button type="button" class="btn btn-qr hidden" id="btnExpoQr">QR</button>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-start" id="btnExpoStart">▶  Başlat</button>
+          <button type="button" class="btn btn-restart" id="btnExpoRestart" title="Yeniden Başlat" disabled>↻</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="console-grid" id="consoleGrid">
+      <section class="console-card lg-card">
+        <div class="console-header">
+          <span class="console-title">Sunucu Logları</span>
+          <div class="console-actions">
+            <button type="button" class="btn" id="btnOpenFolder">Klasörü Aç</button>
+            <button type="button" class="btn" id="btnClearLog">Temizle</button>
+          </div>
+        </div>
+        <div class="log-box" id="serverLogs"></div>
+      </section>
+
+      <section class="console-card lg-card" id="expoConsoleCard">
+        <div class="console-header">
+          <span class="console-title">Expo Logları</span>
+          <div class="console-actions">
+            <button type="button" class="btn" id="btnExpoOpenFolder">Klasörü Aç</button>
+            <button type="button" class="btn" id="btnExpoClearLog">Temizle</button>
+          </div>
+        </div>
+        <div class="log-box" id="expoLogs"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="qrModal">
+    <div class="modal-card lg-surface">
+      <div class="card-title">Expo Bağlantı QR Kodu</div>
+      <div class="qr-frame"><img id="qrImage" alt="QR" /></div>
+      <div class="qr-url" id="qrUrl"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-primary" id="btnCopyQr">Adresi Kopyala</button>
+        <button type="button" class="btn" id="btnCloseQr">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./launcher.js"></script>
+  <script src="./liquid-glass.js"></script>
+</body>
+</html>

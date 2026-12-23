@@ -4,39 +4,39 @@
   const COLORS = ['#1D70F5', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4'];
 
   const WIDGET_TYPES = [
-    { id: 'shortcut', label: 'Kısayol / Program', icon: '⚡', w: 1, h: 1, isShortcut: true },
-    { id: 'clock', label: 'Saat', icon: '🕒', w: 2, h: 2 },
-    { id: 'media', label: 'Medya', icon: '🎵', w: 2, h: 1 },
-    { id: 'date', label: 'Tarih', icon: '📅', w: 1, h: 1 },
-    { id: 'weather', label: 'Hava Durumu', icon: '⛅', w: 1, h: 1 },
-    { id: 'perf', label: 'Performans', icon: '📊', w: 2, h: 1 },
-    { id: 'quick', label: 'Hızlı İşlemler', icon: '⚙️', w: 2, h: 1 },
-    { id: 'timer', label: 'Zamanlayıcı', icon: '⏱️', w: 1, h: 1 },
-    { id: 'system', label: 'Sistem', icon: '🖥️', w: 1, h: 1 },
-    { id: 'calendar', label: 'Takvim', icon: '🗓️', w: 2, h: 2 },
-    { id: 'world', label: 'Dünya Saati', icon: '🌍', w: 2, h: 1 },
-    { id: 'progress', label: 'İlerleme', icon: '⏳', w: 2, h: 1 },
-    { id: 'countdown', label: 'Geri Sayım', icon: '⏳', w: 1, h: 1 },
-    { id: 'moon', label: 'Ay Evresi', icon: '🌙', w: 1, h: 1 },
-    { id: 'greeting', label: 'Karşılama', icon: '👋', w: 2, h: 1 },
-    { id: 'forecast', label: 'Günlük Tahmin', icon: '🌦️', w: 2, h: 1 },
-    { id: 'hourly', label: 'Saatlik Tahmin', icon: '🌡️', w: 2, h: 1 },
-    { id: 'sun', label: 'Güneş', icon: '☀️', w: 1, h: 1 },
-    { id: 'wxdetail', label: 'Hava Detayı', icon: '💨', w: 2, h: 1 },
-    { id: 'cpu', label: 'CPU', icon: '🧠', w: 1, h: 1 },
-    { id: 'ram', label: 'RAM', icon: '💾', w: 1, h: 1 },
-    { id: 'gpu', label: 'GPU', icon: '🎮', w: 1, h: 1 },
-    { id: 'network', label: 'Ağ', icon: '🌐', w: 2, h: 1 },
-    { id: 'storage', label: 'Depolama', icon: '💿', w: 1, h: 1 },
-    { id: 'battery', label: 'Pil', icon: '🔋', w: 1, h: 1 },
-    { id: 'procs', label: 'İşlemler', icon: '📋', w: 2, h: 2 },
-    { id: 'volume', label: 'Ses', icon: '🔊', w: 2, h: 1 },
-    { id: 'power', label: 'Güç', icon: '⏻', w: 1, h: 1 },
-    { id: 'apps', label: 'Uygulamalar', icon: '📱', w: 2, h: 2 },
-    { id: 'shortcuts', label: 'Kısayollar', icon: '🧩', w: 2, h: 1 },
-    { id: 'youtube', label: 'YouTube', icon: '▶️', w: 2, h: 1 },
-    { id: 'clipboard', label: 'Pano', icon: '📋', w: 1, h: 1 },
-    { id: 'recents', label: 'Son Kullanılanlar', icon: '🕘', w: 2, h: 1 }
+    { id: 'shortcut', label: 'Kısayol / Program', icon: '⚡', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'], isShortcut: true },
+    { id: 'clock', label: 'Saat', icon: '🕒', w: 2, h: 2, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '3x2', '4x2'] },
+    { id: 'media', label: 'Medya', icon: '🎵', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '3x2', '4x1'] },
+    { id: 'date', label: 'Tarih', icon: '📅', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'weather', label: 'Hava Durumu', icon: '⛅', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'perf', label: 'Performans', icon: '📊', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '1x2', '2x2', '3x2', '4x2', '4x3'] },
+    { id: 'quick', label: 'Hızlı İşlemler', icon: '⚙️', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '4x1'] },
+    { id: 'timer', label: 'Zamanlayıcı', icon: '⏱️', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'system', label: 'Sistem', icon: '🖥️', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'calendar', label: 'Takvim', icon: '🗓️', w: 2, h: 2, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '3x2'] },
+    { id: 'world', label: 'Dünya Saati', icon: '🌍', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '4x1'] },
+    { id: 'progress', label: 'İlerleme', icon: '⏳', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'countdown', label: 'Geri Sayım', icon: '⏳', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'moon', label: 'Ay Evresi', icon: '🌙', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'greeting', label: 'Karşılama', icon: '👋', w: 2, h: 1, sizes: ['0.5x0.5', '2x1', '2x2', '4x1'] },
+    { id: 'forecast', label: 'Günlük Tahmin', icon: '🌦️', w: 2, h: 1, sizes: ['0.5x0.5', '2x1', '2x2', '3x2', '4x1'] },
+    { id: 'hourly', label: 'Saatlik Tahmin', icon: '🌡️', w: 2, h: 1, sizes: ['0.5x0.5', '2x1', '2x2', '3x1', '4x1'] },
+    { id: 'sun', label: 'Güneş', icon: '☀️', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'wxdetail', label: 'Hava Detayı', icon: '💨', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'cpu', label: 'CPU', icon: '🧠', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'ram', label: 'RAM', icon: '💾', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'gpu', label: 'GPU', icon: '🎮', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'network', label: 'Ağ', icon: '🌐', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'storage', label: 'Depolama', icon: '💿', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'battery', label: 'Pil', icon: '🔋', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1'] },
+    { id: 'procs', label: 'İşlemler', icon: '📋', w: 2, h: 2, sizes: ['0.5x0.5', '2x1', '2x2', '3x2'] },
+    { id: 'volume', label: 'Ses', icon: '🔊', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'power', label: 'Güç', icon: '⏻', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '4x1'] },
+    { id: 'apps', label: 'Uygulamalar', icon: '📱', w: 2, h: 2, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '4x1', '4x2'] },
+    { id: 'shortcuts', label: 'Kısayollar', icon: '🧩', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '3x2', '4x1', '4x2'] },
+    { id: 'youtube', label: 'YouTube', icon: '▶️', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'clipboard', label: 'Pano', icon: '📋', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
+    { id: 'recents', label: 'Son Kullanılanlar', icon: '🕘', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '4x1'] }
   ];
 
   const TYPE_MAP = {};
@@ -50,11 +50,13 @@
     activeTab: 'home',
     orientation: 'landscape',
     cellPx: 96,
+    lockedCellPx: null,
     selectedId: null,
     dirty: false,
     pendingSaveId: null,
     pendingPicks: {},
-    drag: null
+    drag: null,
+    dropTimer: null
   };
 
   const el = {
@@ -73,6 +75,10 @@
     addModal: document.getElementById('addModal'),
     addModalBody: document.getElementById('addModalBody'),
     btnCloseModal: document.getElementById('btnCloseModal'),
+    lockOverlay: document.getElementById('lockOverlay'),
+    lockTitle: document.getElementById('lockTitle'),
+    lockDesc: document.getElementById('lockDesc'),
+    btnLockReload: document.getElementById('btnLockReload'),
     toast: document.getElementById('toast')
   };
 
@@ -100,6 +106,30 @@
     return Math.round(val / SNAP) * SNAP;
   }
 
+  function calcGap(cellPx) {
+    return Math.max(3, Math.round(cellPx * 0.045));
+  }
+
+  function isDeviceConnected() {
+    return Boolean(state.device && state.device.online !== false && state.profile && !state.error);
+  }
+
+  function updateLockOverlay() {
+    if (!el.lockOverlay) return;
+    if (isDeviceConnected()) {
+      el.lockOverlay.classList.remove('show');
+      return;
+    }
+    if (state.error) {
+      el.lockTitle.textContent = 'Profil Yüklenemedi';
+      el.lockDesc.textContent = state.error;
+    } else {
+      el.lockTitle.textContent = 'Bağlı Cihaz Bulunamadı';
+      el.lockDesc.textContent = 'Ana Ekran Düzenleyici için telefonun bağlı olması gerekir.';
+    }
+    el.lockOverlay.classList.add('show');
+  }
+
   function getGridMetrics() {
     const scr = state.device && state.device.screen;
     const sw = scr && Number(scr.width) > 0 ? Number(scr.width) : 414;
@@ -119,7 +149,48 @@
     };
   }
 
-  function normalizeSize(w, h, maxCols) {
+  function getWidgetDef(id) {
+    if (isShortcutId(id)) return TYPE_MAP.shortcut;
+    return TYPE_MAP[id] || { id, label: id, icon: '🧩', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] };
+  }
+
+  function parseRawSize(str) {
+    if (typeof str !== 'string') return null;
+    const m = str.match(/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/);
+    if (!m) return null;
+    return { w: Number(m[1]), h: Number(m[2]) };
+  }
+
+  function getAllowedSizesForWidget(id, maxCols) {
+    const def = getWidgetDef(id);
+    const list = Array.isArray(def.sizes) && def.sizes.length ? def.sizes : ['0.5x0.5', '1x1', '2x1', '2x2'];
+    const filtered = list.filter((s) => {
+      const p = parseRawSize(s);
+      return p && p.w <= maxCols;
+    });
+    return filtered.length ? filtered : ['0.5x0.5', '1x1'];
+  }
+
+  function findClosestAllowedSize(id, targetW, targetH, maxCols) {
+    const allowed = getAllowedSizesForWidget(id, maxCols);
+    let best = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < allowed.length; i++) {
+      const p = parseRawSize(allowed[i]);
+      if (!p) continue;
+      const dw = p.w - targetW;
+      const dh = p.h - targetH;
+      const dist = dw * dw + dh * dh;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = p;
+      }
+    }
+    return best || { w: 1, h: 1 };
+  }
+
+  function normalizeSize(w, h, maxCols, id) {
+    if (id) return findClosestAllowedSize(id, w, h, maxCols);
     const nw = Number(w);
     const nh = Number(h);
     if (nw <= 0.75 && nh <= 0.75) return { w: 0.5, h: 0.5 };
@@ -129,27 +200,16 @@
     };
   }
 
-  function parseSizeStr(str, maxCols) {
-    if (typeof str !== 'string') return null;
-    const m = str.match(/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/);
-    if (!m) return null;
-    return normalizeSize(Number(m[1]), Number(m[2]), maxCols);
-  }
-
-  function getValidSizes(maxCols) {
-    const list = ['0.5x0.5'];
-    for (let h = 1; h <= 4; h++) {
-      for (let w = 1; w <= maxCols; w++) {
-        list.push(w + 'x' + h);
-      }
-    }
-    return list;
+  function parseSizeStr(str, maxCols, id) {
+    const raw = parseRawSize(str);
+    if (!raw) return null;
+    return normalizeSize(raw.w, raw.h, maxCols, id);
   }
 
   function setDirty(flag) {
     state.dirty = Boolean(flag);
     el.dirtyPill.classList.toggle('show', state.dirty);
-    el.btnSave.disabled = !state.profile || !state.device;
+    el.btnSave.disabled = !isDeviceConnected();
   }
 
   function ensureLayout() {
@@ -180,7 +240,7 @@
   }
 
   function isShortcutId(id) {
-    return id === 'shortcut' || id.startsWith('shortcut_');
+    return id === 'shortcut' || (typeof id === 'string' && id.startsWith('shortcut_'));
   }
 
   function getShortcutData(id) {
@@ -204,10 +264,36 @@
   function getWidgetSize(id) {
     const l = ensureLayout();
     const { cols } = getGridMetrics();
-    const def = TYPE_MAP[id] || (isShortcutId(id) ? TYPE_MAP.shortcut : { w: 1, h: 1 });
-    const parsed = l && parseSizeStr(l.widgetSizes && l.widgetSizes[id], cols);
+    const def = getWidgetDef(id);
+    const parsed = l && parseSizeStr(l.widgetSizes && l.widgetSizes[id], cols, id);
     if (parsed) return parsed;
-    return normalizeSize(def.w, def.h, cols);
+    return normalizeSize(def.w, def.h, cols, id);
+  }
+
+  function applyWidgetSize(id, nextSize) {
+    const l = ensureLayout();
+    const { cols } = getGridMetrics();
+    const norm = normalizeSize(nextSize.w, nextSize.h, cols, id);
+    if (isAutoArrange()) {
+      l.widgetSizes[id] = norm.w + 'x' + norm.h;
+    } else {
+      const cur = getWidgetRect(id);
+      setWidgetRect(id, { x: cur.x, y: cur.y, w: norm.w, h: norm.h });
+    }
+    setDirty(true);
+    renderCanvas();
+    renderInspector();
+  }
+
+  function cycleWidgetSize(id) {
+    const { cols } = getGridMetrics();
+    const allowed = getAllowedSizesForWidget(id, cols);
+    const cur = getWidgetSize(id);
+    const curKey = cur.w + 'x' + cur.h;
+    const idx = allowed.indexOf(curKey);
+    const nextKey = allowed[(idx + 1) % allowed.length];
+    const parsed = parseRawSize(nextKey);
+    if (parsed) applyWidgetSize(id, parsed);
   }
 
   function slotsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
@@ -381,7 +467,7 @@
   function setWidgetRect(id, rect) {
     const l = ensureLayout();
     const { orientKey, halfCols, cols } = getGridMetrics();
-    const norm = normalizeSize(rect.w, rect.h, cols);
+    const norm = normalizeSize(rect.w, rect.h, cols, id);
     const gw = Math.round(norm.w * 2);
     const gh = Math.round(norm.h * 2);
     const gx = clamp(Math.round(snapHalf(rect.x) * 2), 0, Math.max(0, halfCols - gw));
@@ -423,7 +509,7 @@
         typeLabel: sc ? (sc.type === 'macro' ? 'Makro' : sc.type === 'cmd' ? 'Komut' : 'Hedef Aç') : 'Kısayol'
       };
     }
-    const def = TYPE_MAP[id] || { label: id, icon: '🧩' };
+    const def = getWidgetDef(id);
     return {
       label: meta.label || def.label,
       icon: def.icon,
@@ -434,6 +520,7 @@
   }
 
   function computeCellPx(displayRows) {
+    if (state.lockedCellPx) return state.lockedCellPx;
     const { cols } = getGridMetrics();
     const wrapW = Math.max(240, el.canvasWrap.clientWidth - 28);
     const wrapH = Math.max(200, el.canvasWrap.clientHeight - 28);
@@ -442,10 +529,123 @@
     return clamp(Math.floor(Math.min(byW, byH)), 44, 240);
   }
 
+  function getBoardEl() {
+    return el.canvasWrap.querySelector('.grid-board');
+  }
+
+  function getCardEl(board, id) {
+    if (!board) return null;
+    const cards = board.querySelectorAll('.widget-card');
+    for (let i = 0; i < cards.length; i++) {
+      if (cards[i].dataset.id === id) return cards[i];
+    }
+    return null;
+  }
+
+  function syncSelectionClasses() {
+    const board = getBoardEl();
+    if (!board) return;
+    board.querySelectorAll('.widget-card').forEach((card) => {
+      card.classList.toggle('selected', card.dataset.id === state.selectedId);
+    });
+  }
+
+  function updateDragGhost(board, x, y, w, h, cellPx, gap) {
+    if (!board) return;
+    let ghost = board.querySelector('.drag-ghost');
+    if (!ghost) {
+      ghost = document.createElement('div');
+      ghost.className = 'drag-ghost';
+      board.insertBefore(ghost, board.children[1] || null);
+    }
+    ghost.style.left = x * cellPx + gap + 'px';
+    ghost.style.top = y * cellPx + gap + 'px';
+    ghost.style.width = w * cellPx - gap * 2 + 'px';
+    ghost.style.height = h * cellPx - gap * 2 + 'px';
+  }
+
+  function removeDragGhost(board) {
+    if (!board) return;
+    const ghost = board.querySelector('.drag-ghost');
+    if (ghost) ghost.remove();
+  }
+
+  function applySlotsInPlace(board, slots, excludeId, cellPx, gap) {
+    if (!board) return;
+    Object.keys(slots).forEach((wid) => {
+      if (wid === excludeId) return;
+      const card = getCardEl(board, wid);
+      const sl = slots[wid];
+      if (!card || !sl) return;
+      card.style.left = sl.x * cellPx + gap + 'px';
+      card.style.top = sl.y * cellPx + gap + 'px';
+      card.style.width = sl.w * cellPx - gap * 2 + 'px';
+      card.style.height = sl.h * cellPx - gap * 2 + 'px';
+    });
+  }
+
+  function computeFreeDragTarget(drag, cxUnits, cyUnits, tlXUnits, tlYUnits) {
+    const { halfCols } = getGridMetrics();
+    const o = drag.orig;
+    const rawGx = Math.round(tlXUnits * 2);
+    const rawGy = Math.round(tlYUnits * 2);
+    const clampedGx = clamp(rawGx, 0, Math.max(0, halfCols - o.gw));
+    const clampedGy = Math.max(0, rawGy);
+
+    const otherSlots = [];
+    let hoveredId = null;
+    Object.keys(drag.baseSlots).forEach((oid) => {
+      if (oid === drag.id) return;
+      const os = drag.baseSlots[oid];
+      otherSlots.push(os);
+      if (!hoveredId && cxUnits >= os.x && cxUnits <= os.x + os.w && cyUnits >= os.y && cyUnits <= os.y + os.h) {
+        hoveredId = oid;
+      }
+    });
+
+    if (hoveredId && drag.baseSlots[hoveredId]) {
+      const hs = drag.baseSlots[hoveredId];
+      if (slotsOverlap(clampedGx, clampedGy, o.gw, o.gh, hs.gx, hs.gy, hs.gw, hs.gh)) {
+        const idSwapGx = clamp(hs.gx, 0, Math.max(0, halfCols - o.gw));
+        const idSwapGy = hs.gy;
+        const otherSwapGx = clamp(o.gx, 0, Math.max(0, halfCols - hs.gw));
+        const otherSwapGy = o.gy;
+
+        if (!slotsOverlap(idSwapGx, idSwapGy, o.gw, o.gh, otherSwapGx, otherSwapGy, hs.gw, hs.gh)) {
+          let collide = false;
+          for (let i = 0; i < otherSlots.length; i++) {
+            const s = otherSlots[i];
+            if (s.id === hoveredId) continue;
+            if (
+              slotsOverlap(idSwapGx, idSwapGy, o.gw, o.gh, s.gx, s.gy, s.gw, s.gh) ||
+              slotsOverlap(otherSwapGx, otherSwapGy, hs.gw, hs.gh, s.gx, s.gy, s.gw, s.gh)
+            ) {
+              collide = true;
+              break;
+            }
+          }
+          if (!collide) {
+            return {
+              gx: idSwapGx,
+              gy: idSwapGy,
+              gw: o.gw,
+              gh: o.gh,
+              swapId: hoveredId,
+              swapTo: { gx: otherSwapGx, gy: otherSwapGy }
+            };
+          }
+        }
+      }
+    }
+
+    const chosen = findNearestFreeSlot(otherSlots, clampedGx, clampedGy, o.gw, o.gh, halfCols);
+    return { gx: chosen.gx, gy: chosen.gy, gw: o.gw, gh: o.gh, swapId: null, swapTo: null };
+  }
+
   function renderTopbar() {
-    if (!state.device) {
+    if (!state.device || state.device.online === false) {
       el.deviceDot.className = 'dot';
-      el.deviceName.textContent = 'Bağlı Cihaz Yok';
+      el.deviceName.textContent = 'Cihaz Bekleniyor...';
       el.deviceMeta.textContent = '';
     } else {
       el.deviceDot.className = 'dot' + (state.device.online ? ' online' : '');
@@ -454,7 +654,7 @@
       const { cols } = getGridMetrics();
       el.deviceMeta.textContent = [state.device.platform, scr ? scr.width + 'x' + scr.height : '', cols + ' sütun'].filter(Boolean).join(' • ');
     }
-    const enabled = Boolean(state.device && state.profile && !state.error);
+    const enabled = isDeviceConnected();
     const auto = isAutoArrange();
     el.btnAdd.disabled = !enabled;
     el.btnAutoArrange.disabled = !enabled;
@@ -483,32 +683,44 @@
       });
     }
     el.tabSelect.value = state.activeTab;
+    updateLockOverlay();
+  }
+
+  function renderResizeGhost(board, cellPx, gap) {
+    const existing = board.querySelector('.resize-ghost');
+    if (existing) existing.remove();
+    if (!state.drag || state.drag.mode !== 'resize' || !state.drag.preview) return;
+    const p = state.drag.preview;
+    const ghost = document.createElement('div');
+    ghost.className = 'resize-ghost';
+    ghost.style.left = p.x * cellPx + gap + 'px';
+    ghost.style.top = p.y * cellPx + gap + 'px';
+    ghost.style.width = p.w * cellPx - gap * 2 + 'px';
+    ghost.style.height = p.h * cellPx - gap * 2 + 'px';
+    const badge = document.createElement('div');
+    badge.className = 'resize-ghost-badge';
+    badge.textContent = p.w + '×' + p.h;
+    ghost.appendChild(badge);
+    board.appendChild(ghost);
   }
 
   function renderCanvas() {
     el.canvasWrap.innerHTML = '';
-    if (!state.device || state.error || !state.profile) {
-      const box = document.createElement('div');
-      box.className = 'empty-state';
-      const h = document.createElement('h3');
-      h.textContent = state.error ? 'Profil Yüklenemedi' : 'Aktif Cihaz Bulunamadı';
-      const p = document.createElement('p');
-      p.textContent = state.error || 'Telefon SirinduzDeck sunucusuna bağlandığında ana ekran düzeni burada görünecektir.';
-      const btn = document.createElement('button');
-      btn.className = 'btn btn-primary';
-      btn.textContent = 'Yenile';
-      btn.onclick = () => postToHost({ type: 'reloadProfile' });
-      box.append(h, p, btn);
-      el.canvasWrap.appendChild(box);
+    updateLockOverlay();
+    if (!isDeviceConnected()) {
       return;
     }
 
     const { cols, baseRows } = getGridMetrics();
     const { slots, maxHalfRows } = resolveActiveLayout();
-    const displayRows = Math.max(baseRows, Math.ceil(maxHalfRows / 2));
+    let extraRows = 0;
+    if (state.drag && state.drag.mode === 'resize' && state.drag.preview) {
+      extraRows = Math.ceil(state.drag.preview.y + state.drag.preview.h);
+    }
+    const displayRows = Math.max(baseRows, Math.ceil(maxHalfRows / 2), extraRows);
     const cellPx = computeCellPx(displayRows);
     state.cellPx = cellPx;
-    const gap = Math.max(3, Math.round(cellPx * 0.045));
+    const gap = calcGap(cellPx);
 
     const board = document.createElement('div');
     board.className = 'grid-board';
@@ -516,9 +728,10 @@
     board.style.width = cols * cellPx + 'px';
     board.style.height = displayRows * cellPx + 'px';
     board.onclick = (e) => {
+      if (state.drag) return;
       if (e.target === board || e.target.classList.contains('grid-lines')) {
         state.selectedId = null;
-        renderCanvas();
+        syncSelectionClasses();
         renderInspector();
       }
     };
@@ -563,14 +776,28 @@
 
       const foot = document.createElement('div');
       foot.className = 'widget-foot';
-      foot.innerHTML = `<span>${meta.typeLabel}</span><span>${r.w}×${r.h}</span>`;
+      const typeSpan = document.createElement('span');
+      typeSpan.textContent = meta.typeLabel;
+      const sizeBtn = document.createElement('button');
+      sizeBtn.type = 'button';
+      sizeBtn.className = 'size-pill-btn';
+      sizeBtn.title = 'Boyutu değiştir (tıkla)';
+      sizeBtn.textContent = r.w + '×' + r.h;
+      sizeBtn.onmousedown = (e) => e.stopPropagation();
+      sizeBtn.onclick = (e) => {
+        e.stopPropagation();
+        state.selectedId = id;
+        cycleWidgetSize(id);
+      };
+      foot.append(typeSpan, sizeBtn);
 
       const handle = document.createElement('div');
       handle.className = 'resize-handle';
+      handle.title = 'Sürükleyerek boyutlandır';
       handle.onmousedown = (e) => startDrag(e, id, 'resize');
 
       card.onmousedown = (e) => {
-        if (e.target === handle) return;
+        if (e.target.closest('.resize-handle') || e.target.closest('.size-pill-btn')) return;
         startDrag(e, id, 'move');
       };
 
@@ -578,62 +805,280 @@
       board.appendChild(card);
     });
 
+    renderResizeGhost(board, cellPx, gap);
     el.canvasWrap.appendChild(board);
   }
 
   function startDrag(e, id, mode) {
+    if (e.button !== 0) return;
+    e.preventDefault();
     e.stopPropagation();
+
+    if (state.dropTimer) {
+      clearTimeout(state.dropTimer);
+      state.dropTimer = null;
+      renderCanvas();
+    }
+
     state.selectedId = id;
-    const { slots } = resolveActiveLayout();
-    if (!isAutoArrange()) snapshotOrientationPositions(slots);
-    const rect = slots[id] || getWidgetRect(id);
-    state.drag = { id, mode, startX: e.clientX, startY: e.clientY, orig: { ...rect }, lastSwap: 0 };
-    renderCanvas();
+    syncSelectionClasses();
     renderInspector();
+
+    const board = getBoardEl();
+    const cardEl = getCardEl(board, id);
+    const { slots, maxHalfRows } = resolveActiveLayout();
+    const rect = slots[id] || getWidgetRect(id);
+    const cellPx = state.cellPx || 88;
+    const gap = calcGap(cellPx);
+    const origLeft = rect.x * cellPx + gap;
+    const origTop = rect.y * cellPx + gap;
+    const origW = rect.w * cellPx - gap * 2;
+    const origH = rect.h * cellPx - gap * 2;
+
+    const clonedBaseSlots = {};
+    Object.keys(slots).forEach((k) => { clonedBaseSlots[k] = { ...slots[k] }; });
+
+    state.lockedCellPx = cellPx;
+    state.drag = {
+      id,
+      mode,
+      active: mode === 'resize',
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      dxPx: 0,
+      dyPx: 0,
+      orig: { ...rect },
+      origLeft,
+      origTop,
+      origW,
+      origH,
+      cellPx,
+      gap,
+      baseRowsCount: Math.max(getGridMetrics().baseRows, Math.ceil(maxHalfRows / 2)),
+      baseSlots: clonedBaseSlots,
+      cardEl,
+      board,
+      freeGhost: { gx: rect.gx, gy: rect.gy, gw: rect.gw, gh: rect.gh, swapId: null, swapTo: null },
+      lastKey: rect.x + ',' + rect.y + ',' + rect.w + ',' + rect.h,
+      preview: mode === 'resize' ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h } : null,
+      lastSwap: 0,
+      lastSwapX: e.clientX,
+      lastSwapY: e.clientY
+    };
+
+    if (mode === 'resize') {
+      document.body.style.cursor = 'nwse-resize';
+      renderResizeGhost(board, cellPx, gap);
+    }
   }
 
   window.addEventListener('mousemove', (e) => {
-    if (!state.drag) return;
-    const cell = state.cellPx || 88;
-    const { cols } = getGridMetrics();
-    const dx = (e.clientX - state.drag.startX) / cell;
-    const dy = (e.clientY - state.drag.startY) / cell;
-    const o = state.drag.orig;
-    if (state.drag.mode === 'move' && isAutoArrange()) {
+    const d = state.drag;
+    if (!d) return;
+
+    const dxPx = e.clientX - d.startX;
+    const dyPx = e.clientY - d.startY;
+    const cell = d.cellPx || 88;
+    const gap = d.gap;
+    const { cols, baseRows } = getGridMetrics();
+
+    if (d.mode === 'resize') {
+      d.moved = true;
+      const nextSize = findClosestAllowedSize(d.id, d.orig.w + dxPx / cell, d.orig.h + dyPx / cell, cols);
+      const previewX = clamp(d.orig.x, 0, Math.max(0, cols - nextSize.w));
+      const key = previewX + ',' + d.orig.y + ',' + nextSize.w + ',' + nextSize.h;
+      if (key === d.lastKey) return;
+      d.lastKey = key;
+      d.preview = { x: previewX, y: d.orig.y, w: nextSize.w, h: nextSize.h };
+      if (d.board) {
+        const neededRows = Math.max(d.baseRowsCount, Math.ceil(d.orig.y + nextSize.h));
+        d.board.style.height = neededRows * cell + 'px';
+        renderResizeGhost(d.board, cell, gap);
+      }
+      return;
+    }
+
+    if (!d.active) {
+      if (Math.hypot(dxPx, dyPx) < 4) return;
+      d.active = true;
+      d.moved = true;
+      if (!isAutoArrange()) snapshotOrientationPositions(d.baseSlots);
+      document.body.style.cursor = 'grabbing';
+      if (d.board) d.board.classList.add('is-dragging');
+      if (d.cardEl) {
+        d.cardEl.classList.remove('dropping');
+        d.cardEl.classList.add('dragging');
+      }
+      updateDragGhost(d.board, d.orig.x, d.orig.y, d.orig.w, d.orig.h, cell, gap);
+    }
+
+    d.dxPx = dxPx;
+    d.dyPx = dyPx;
+
+    if (d.cardEl) {
+      d.cardEl.style.transform = `translate3d(${dxPx}px, ${dyPx}px, 0) scale(1.035)`;
+    }
+
+    const visualLeft = d.origLeft + dxPx;
+    const visualTop = d.origTop + dyPx;
+    const cxUnits = (visualLeft + d.origW / 2) / cell;
+    const cyUnits = (visualTop + d.origH / 2) / cell;
+
+    if (isAutoArrange()) {
       const now = Date.now();
-      if (now - state.drag.lastSwap < 180) return;
-      const board = el.canvasWrap.querySelector('.grid-board');
-      if (!board) return;
-      const br = board.getBoundingClientRect();
-      const bx = (e.clientX - br.left) / cell;
-      const by = (e.clientY - br.top) / cell;
+      const movedSinceSwap = Math.hypot(e.clientX - d.lastSwapX, e.clientY - d.lastSwapY);
+      if (now - d.lastSwap < 190 || (d.lastSwap > 0 && movedSinceSwap < 10)) return;
       const { slots } = resolveActiveLayout();
       const hitId = Object.keys(slots).find((oid) => {
-        if (oid === state.drag.id) return false;
+        if (oid === d.id) return false;
         const s = slots[oid];
-        return bx >= s.x && bx <= s.x + s.w && by >= s.y && by <= s.y + s.h;
+        return cxUnits >= s.x && cxUnits <= s.x + s.w && cyUnits >= s.y && cyUnits <= s.y + s.h;
       });
-      if (!hitId || !reorderActiveItem(state.drag.id, hitId)) return;
-      state.drag.lastSwap = now;
-    } else if (state.drag.mode === 'move') {
-      setWidgetRect(state.drag.id, { x: o.x + dx, y: o.y + dy, w: o.w, h: o.h });
-    } else {
-      const l = ensureLayout();
-      const nextSize = normalizeSize(o.w + dx, o.h + dy, cols);
-      if (isAutoArrange()) {
-        l.widgetSizes[state.drag.id] = nextSize.w + 'x' + nextSize.h;
-      } else {
-        setWidgetRect(state.drag.id, { x: o.x, y: o.y, w: nextSize.w, h: nextSize.h });
+      if (!hitId || !reorderActiveItem(d.id, hitId)) return;
+      d.lastSwap = now;
+      d.lastSwapX = e.clientX;
+      d.lastSwapY = e.clientY;
+      setDirty(true);
+
+      const nextLayout = resolveActiveLayout();
+      applySlotsInPlace(d.board, nextLayout.slots, d.id, cell, gap);
+      const mySlot = nextLayout.slots[d.id];
+      if (mySlot) {
+        updateDragGhost(d.board, mySlot.x, mySlot.y, mySlot.w, mySlot.h, cell, gap);
       }
+      if (d.board) {
+        const nextRows = Math.max(baseRows, Math.ceil(nextLayout.maxHalfRows / 2));
+        d.board.style.height = nextRows * cell + 'px';
+      }
+      return;
     }
-    setDirty(true);
-    renderCanvas();
-    renderInspector();
+
+    const tlXUnits = (visualLeft - gap) / cell;
+    const tlYUnits = (visualTop - gap) / cell;
+    const nextGhost = computeFreeDragTarget(d, cxUnits, cyUnits, tlXUnits, tlYUnits);
+    const key = nextGhost.gx + ',' + nextGhost.gy + ',' + (nextGhost.swapId || '');
+    if (key === d.lastKey) return;
+    d.lastKey = key;
+    d.freeGhost = nextGhost;
+
+    updateDragGhost(d.board, nextGhost.gx / 2, nextGhost.gy / 2, nextGhost.gw / 2, nextGhost.gh / 2, cell, gap);
+
+    const previewSlots = {};
+    Object.keys(d.baseSlots).forEach((oid) => {
+      if (oid === d.id) return;
+      const base = d.baseSlots[oid];
+      if (nextGhost.swapId === oid && nextGhost.swapTo) {
+        previewSlots[oid] = { ...base, gx: nextGhost.swapTo.gx, gy: nextGhost.swapTo.gy, x: nextGhost.swapTo.gx / 2, y: nextGhost.swapTo.gy / 2 };
+      } else {
+        previewSlots[oid] = base;
+      }
+    });
+    applySlotsInPlace(d.board, previewSlots, d.id, cell, gap);
+
+    if (d.board) {
+      let maxH = baseRows * 2;
+      Object.values(previewSlots).forEach((s) => { maxH = Math.max(maxH, s.gy + s.gh); });
+      maxH = Math.max(maxH, nextGhost.gy + nextGhost.gh);
+      d.board.style.height = Math.max(baseRows, Math.ceil(maxH / 2)) * cell + 'px';
+    }
   });
 
-  window.addEventListener('mouseup', () => {
+  function finishDrag() {
+    const d = state.drag;
+    if (!d) return;
     state.drag = null;
-  });
+    state.lockedCellPx = null;
+    document.body.style.cursor = '';
+
+    if (d.mode === 'resize') {
+      if (d.preview && (d.preview.w !== d.orig.w || d.preview.h !== d.orig.h)) {
+        applyWidgetSize(d.id, { w: d.preview.w, h: d.preview.h });
+        return;
+      }
+      renderCanvas();
+      renderInspector();
+      return;
+    }
+
+    if (!d.active) {
+      return;
+    }
+
+    const cell = d.cellPx;
+    const gap = d.gap;
+    let targetX = d.orig.x;
+    let targetY = d.orig.y;
+
+    if (isAutoArrange()) {
+      const finalLayout = resolveActiveLayout();
+      if (finalLayout.slots[d.id]) {
+        targetX = finalLayout.slots[d.id].x;
+        targetY = finalLayout.slots[d.id].y;
+      }
+    } else if (d.freeGhost) {
+      const g = d.freeGhost;
+      const changed = g.gx !== d.orig.gx || g.gy !== d.orig.gy || Boolean(g.swapId);
+      if (changed) {
+        const l = ensureLayout();
+        const { orientKey } = getGridMetrics();
+        snapshotOrientationPositions(d.baseSlots);
+        const setOrientPos = (wid, gx, gy) => {
+          const prev = { ...(l.widgets.positions[wid] || {}), ...(l.widgetPositions[wid] || {}) };
+          delete prev.x; delete prev.y; delete prev.w; delete prev.h;
+          const entry = { ...prev, [orientKey]: { gx, gy } };
+          l.widgetPositions[wid] = { ...entry };
+          l.widgets.positions[wid] = { ...entry };
+        };
+        setOrientPos(d.id, g.gx, g.gy);
+        if (g.swapId && g.swapTo) {
+          setOrientPos(g.swapId, g.swapTo.gx, g.swapTo.gy);
+        }
+        setDirty(true);
+      }
+      targetX = g.gx / 2;
+      targetY = g.gy / 2;
+    }
+
+    removeDragGhost(d.board);
+
+    const card = d.cardEl;
+    if (card && card.isConnected) {
+      const targetLeft = targetX * cell + gap;
+      const targetTop = targetY * cell + gap;
+      const curLeft = d.origLeft + d.dxPx;
+      const curTop = d.origTop + d.dyPx;
+      const remainX = curLeft - targetLeft;
+      const remainY = curTop - targetTop;
+
+      card.style.left = targetLeft + 'px';
+      card.style.top = targetTop + 'px';
+      card.style.transform = `translate3d(${remainX}px, ${remainY}px, 0) scale(1.035)`;
+      void card.offsetWidth;
+
+      card.classList.remove('dragging');
+      card.classList.add('dropping');
+      card.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+
+      renderInspector();
+      state.dropTimer = setTimeout(() => {
+        state.dropTimer = null;
+        if (d.board) d.board.classList.remove('is-dragging');
+        if (card.isConnected) {
+          card.classList.remove('dropping');
+          card.style.transform = '';
+        }
+        if (!state.drag) renderCanvas();
+      }, 260);
+    } else {
+      if (d.board) d.board.classList.remove('is-dragging');
+      renderCanvas();
+      renderInspector();
+    }
+  }
+
+  window.addEventListener('mouseup', finishDrag);
+  window.addEventListener('blur', finishDrag);
 
   function renderInspector() {
     el.inspector.innerHTML = '';
@@ -642,7 +1087,7 @@
     title.textContent = 'Özellikler';
     el.inspector.appendChild(title);
 
-    if (!state.profile || !state.device || !state.selectedId) {
+    if (!isDeviceConnected() || !state.selectedId) {
       const hint = document.createElement('div');
       hint.style.color = 'var(--muted)';
       hint.style.lineHeight = '1.5';
@@ -676,7 +1121,11 @@
       if (sc) sc.label = lblInput.value;
       else l.widgetMeta[id].label = lblInput.value;
       setDirty(true);
-      renderCanvas();
+      const card = getCardEl(getBoardEl(), id);
+      if (card) {
+        const t = card.querySelector('.widget-title');
+        if (t) t.textContent = lblInput.value || getWidgetMeta(id).label;
+      }
     };
     addField('Etiket', lblInput);
 
@@ -804,32 +1253,22 @@
     });
     el.inspector.appendChild(posGrid);
 
-    const sizeSel = document.createElement('select');
-    sizeSel.className = 'select';
-    const validSizes = getValidSizes(cols);
+    const chipsWrap = document.createElement('div');
+    chipsWrap.className = 'size-chips';
+    const allowedSizes = getAllowedSizesForWidget(id, cols);
     const curSizeKey = rect.w + 'x' + rect.h;
-    if (!validSizes.includes(curSizeKey)) validSizes.unshift(curSizeKey);
-    validSizes.forEach((sz) => {
-      const opt = document.createElement('option');
-      opt.value = sz;
-      opt.textContent = sz.replace('x', '×') + (sz === '0.5x0.5' ? ' (Mini)' : '');
-      sizeSel.appendChild(opt);
+    allowedSizes.forEach((sz) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'size-chip' + (sz === curSizeKey ? ' active' : '');
+      chip.textContent = sz === '0.5x0.5' ? '0.5×0.5 (Mini)' : sz.replace('x', '×');
+      chip.onclick = () => {
+        const parsed = parseRawSize(sz);
+        if (parsed) applyWidgetSize(id, parsed);
+      };
+      chipsWrap.appendChild(chip);
     });
-    sizeSel.value = curSizeKey;
-    sizeSel.onchange = () => {
-      const parsed = parseSizeStr(sizeSel.value, cols);
-      if (!parsed) return;
-      if (isAutoArrange()) {
-        l.widgetSizes[id] = parsed.w + 'x' + parsed.h;
-      } else {
-        const cur = getWidgetRect(id);
-        setWidgetRect(id, { x: cur.x, y: cur.y, w: parsed.w, h: parsed.h });
-      }
-      setDirty(true);
-      renderCanvas();
-      renderInspector();
-    };
-    addField('Boyut (W×H)', sizeSel);
+    addField('Boyut (W×H)', chipsWrap);
 
     const colorRow = document.createElement('div');
     colorRow.className = 'color-row';
@@ -841,7 +1280,11 @@
       if (sc) sc.color = val;
       else l.widgetMeta[id].color = val;
       setDirty(true);
-      renderCanvas();
+      const card = getCardEl(getBoardEl(), id);
+      if (card) {
+        const acc = card.querySelector('.widget-accent');
+        if (acc) acc.style.background = val;
+      }
     };
     cInput.oninput = () => applyColor(cInput.value);
     const swatches = document.createElement('div');
@@ -884,7 +1327,7 @@
     const { cols, halfCols } = getGridMetrics();
     const activeSet = new Set(getActiveIds());
     WIDGET_TYPES.forEach((wt) => {
-      const sz = normalizeSize(wt.w, wt.h, cols);
+      const sz = normalizeSize(wt.w, wt.h, cols, wt.id);
       const alreadyActive = !wt.isShortcut && activeSet.has(wt.id);
       const btn = document.createElement('button');
       btn.className = 'type-item';
@@ -893,7 +1336,7 @@
         if (alreadyActive) {
           state.selectedId = wt.id;
           el.addModal.classList.remove('open');
-          renderCanvas();
+          syncSelectionClasses();
           renderInspector();
           return;
         }
@@ -933,7 +1376,7 @@
   }
 
   function saveProfile() {
-    if (!state.profile || !state.device) return;
+    if (!isDeviceConnected()) return;
     const { slots } = resolveActiveLayout();
     snapshotOrientationPositions(slots);
     const requestId = uid('save');
@@ -977,20 +1420,34 @@
     }
     setDirty(true);
     renderTopbar();
-    renderCanvas();
-    renderInspector();
+    const board = getBoardEl();
+    if (board) {
+      const { slots, maxHalfRows } = resolveActiveLayout();
+      const cell = state.cellPx || 88;
+      const gap = calcGap(cell);
+      applySlotsInPlace(board, slots, null, cell, gap);
+      const { baseRows } = getGridMetrics();
+      board.style.height = Math.max(baseRows, Math.ceil(maxHalfRows / 2)) * cell + 'px';
+      renderInspector();
+    } else {
+      renderCanvas();
+      renderInspector();
+    }
   };
   el.btnReload.onclick = () => postToHost({ type: 'reloadProfile' });
+  if (el.btnLockReload) {
+    el.btnLockReload.onclick = () => postToHost({ type: 'reloadProfile' });
+  }
   el.btnSave.onclick = saveProfile;
 
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
-      if (state.device && state.profile && !state.error) renderCanvas();
+      if (isDeviceConnected() && !state.drag && !state.dropTimer) renderCanvas();
     });
     ro.observe(el.canvasWrap);
   } else {
     window.addEventListener('resize', () => {
-      if (state.device && state.profile && !state.error) renderCanvas();
+      if (isDeviceConnected() && !state.drag && !state.dropTimer) renderCanvas();
     });
   }
 

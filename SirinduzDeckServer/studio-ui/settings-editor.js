@@ -188,6 +188,8 @@
   let activeTab = 'layout';
   let deviceInfo = null;
   let rawProfile = null;
+  let hasProfile = false;
+  let lastError = '';
   let state = cloneSettings(DEFAULT_SETTINGS);
   let dirty = false;
   let cityResults = [];
@@ -220,10 +222,14 @@
     return Boolean(deviceInfo && deviceInfo.online === true);
   }
 
+  function isDeviceConnected() {
+    return Boolean(isDeviceOnline() && hasProfile && !lastError);
+  }
+
   function setDirty(flag) {
     dirty = Boolean(flag);
     $('dirtyPill').classList.toggle('show', dirty);
-    $('btnSave').disabled = !isDeviceOnline() || !dirty;
+    $('btnSave').disabled = !isDeviceConnected() || !dirty;
   }
 
   function hydrateFromProfile(profile) {
@@ -300,7 +306,7 @@
   }
 
   function saveNow() {
-    if (!isDeviceOnline() || !dirty) return;
+    if (!isDeviceConnected() || !dirty) return;
     pendingSaveId = 'save_' + Date.now();
     $('btnSave').disabled = true;
     postBridge({
@@ -337,12 +343,31 @@
 
   function updateHeader() {
     const online = isDeviceOnline();
+    const connected = isDeviceConnected();
     $('deviceDot').classList.toggle('online', online);
     $('deviceLabel').textContent = online
       ? `${deviceInfo.name || 'Mobil Cihaz'} (${deviceInfo.platform || 'mobile'})`
-      : 'Bağlı Cihaz Yok';
-    $('lockOverlay').classList.toggle('show', !online);
-    $('btnSave').disabled = !online || !dirty;
+      : 'Cihaz Bekleniyor...';
+
+    const overlay = $('lockOverlay');
+    const titleEl = $('lockTitle');
+    const descEl = $('lockDesc');
+    if (overlay) {
+      if (connected) {
+        overlay.classList.remove('show');
+      } else {
+        if (lastError) {
+          if (titleEl) titleEl.textContent = 'Profil Yüklenemedi';
+          if (descEl) descEl.textContent = lastError;
+        } else {
+          if (titleEl) titleEl.textContent = 'Bağlı Cihaz Bulunamadı';
+          if (descEl) descEl.textContent = 'Cihaz Ayarları için telefonun bağlı olması gerekir.';
+        }
+        overlay.classList.add('show');
+      }
+    }
+
+    $('btnSave').disabled = !connected || !dirty;
   }
 
   function el(tag, attrs, children) {
@@ -822,20 +847,23 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'context') {
         deviceInfo = msg.device || null;
-        if (isDeviceOnline() && msg.profile) {
+        lastError = msg.error || '';
+        if (isDeviceOnline() && msg.profile && !lastError) {
+          hasProfile = true;
           hydrateFromProfile(msg.profile);
         } else {
+          hasProfile = false;
           setDirty(false);
         }
         render();
-        if (msg.error) showToast(msg.error);
+        if (lastError) showToast(lastError);
       } else if (msg.type === 'saveResult') {
         if (msg.ok) {
           rawProfile = buildProfilePayload();
           setDirty(false);
           showToast('Ayarlar telefona kaydedildi');
         } else {
-          $('btnSave').disabled = !isDeviceOnline() || !dirty;
+          $('btnSave').disabled = !isDeviceConnected() || !dirty;
           showToast(msg.error || 'Kaydetme hatası');
         }
       } else if (msg.type === 'bridgeError') {

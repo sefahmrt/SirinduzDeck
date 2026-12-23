@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using SirinduzDeckStudio.Controls;
@@ -14,6 +14,8 @@ namespace SirinduzDeckStudio.Views
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         };
 
+        public event Func<Task>? DevicesRefreshRequested;
+
         private readonly Panel _tabBar = new();
         private readonly RadiusButton _btnTabDevice = new();
         private readonly RadiusButton _btnTabStudio = new();
@@ -23,8 +25,9 @@ namespace SirinduzDeckStudio.Views
         private readonly Label _lblPlaceholderSub = new();
 
         private WebView2? _webView;
+        private Task? _initTask;
         private bool _webReady;
-        private bool _initializing;
+        private readonly ContextGate _gate = new();
         private string _mappedFolder = string.Empty;
         private StudioApiClient? _apiClient;
         private string _serverProjectPath = string.Empty;
@@ -35,9 +38,16 @@ namespace SirinduzDeckStudio.Views
         public SettingsView()
         {
             InitializeComponent();
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            DoubleBuffered = true;
             btnBrowseMobile.Click += (_, _) => BrowseFolder(txtMobilePath);
             btnBrowseServer.Click += (_, _) => BrowseFolder(txtServerPath);
             SetupTabs();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Theme.PaintAmbientBackdrop(this, e.Graphics, glassPanelTint: false);
         }
 
         private void SetupTabs()
@@ -46,25 +56,34 @@ namespace SirinduzDeckStudio.Views
             Controls.Clear();
             AutoScroll = false;
 
+            Theme.EnableDoubleBuffer(_pnlStudioHost);
+            Theme.EnableDoubleBuffer(_pnlDeviceHost);
+            Theme.EnableDoubleBuffer(_tabBar);
+
             _pnlStudioHost.Dock = DockStyle.Fill;
             _pnlStudioHost.AutoScroll = true;
-            _pnlStudioHost.BackColor = Color.FromArgb(15, 17, 23);
+            _pnlStudioHost.BackColor = Theme.BgMain;
             _pnlStudioHost.Padding = new Padding(0, 12, 0, 12);
+            _pnlStudioHost.Paint += (_, e) => Theme.PaintAmbientBackdrop(_pnlStudioHost, e.Graphics, glassPanelTint: false);
+            _pnlStudioHost.Scroll += (_, _) => _pnlStudioHost.Invalidate();
             foreach (Control c in studioControls)
             {
                 _pnlStudioHost.Controls.Add(c);
             }
 
             _pnlDeviceHost.Dock = DockStyle.Fill;
-            _pnlDeviceHost.BackColor = Color.FromArgb(15, 17, 23);
+            _pnlDeviceHost.BackColor = Theme.BgMain;
+            _pnlDeviceHost.Paint += (_, e) => Theme.PaintAmbientBackdrop(_pnlDeviceHost, e.Graphics, glassPanelTint: false);
 
             _lblPlaceholderTitle.AutoSize = true;
+            _lblPlaceholderTitle.BackColor = Color.Transparent;
             _lblPlaceholderTitle.Font = new Font("Segoe UI Semibold", 13F);
             _lblPlaceholderTitle.ForeColor = Theme.TextPrimary;
             _lblPlaceholderTitle.Location = new Point(24, 28);
             _lblPlaceholderTitle.Visible = false;
 
             _lblPlaceholderSub.AutoSize = true;
+            _lblPlaceholderSub.BackColor = Color.Transparent;
             _lblPlaceholderSub.Font = new Font("Segoe UI", 9.5F);
             _lblPlaceholderSub.ForeColor = Theme.TextMuted;
             _lblPlaceholderSub.Location = new Point(24, 58);
@@ -75,11 +94,12 @@ namespace SirinduzDeckStudio.Views
 
             _tabBar.Dock = DockStyle.Top;
             _tabBar.Height = 46;
-            _tabBar.BackColor = Color.FromArgb(15, 17, 23);
+            _tabBar.BackColor = Theme.BgMain;
             _tabBar.Padding = new Padding(0, 0, 0, 8);
             _tabBar.Paint += (_, e) =>
             {
-                using Pen p = new(Theme.Border, 1);
+                Theme.PaintAmbientBackdrop(_tabBar, e.Graphics, glassPanelTint: false);
+                using Pen p = new(Theme.GlassBorder, 1);
                 e.Graphics.DrawLine(p, 0, _tabBar.Height - 1, _tabBar.Width, _tabBar.Height - 1);
             };
 
@@ -135,6 +155,24 @@ namespace SirinduzDeckStudio.Views
             _btnTabStudio.ForeColor = !isDevice ? Theme.TextPrimary : Theme.TextMuted;
         }
 
+        public async Task PrewarmAsync(StudioApiClient apiClient, string serverProjectPath, int serverPort, DeviceInfo? activeDevice)
+        {
+            _apiClient = apiClient;
+            _serverProjectPath = serverProjectPath;
+            _serverPort = serverPort;
+            _activeDevice = activeDevice;
+
+            string uiFolder = string.IsNullOrWhiteSpace(serverProjectPath)
+                ? string.Empty
+                : Path.Combine(serverProjectPath, "studio-ui");
+            string entryFile = string.IsNullOrWhiteSpace(uiFolder)
+                ? string.Empty
+                : Path.Combine(uiFolder, "settings-editor.html");
+
+            if (string.IsNullOrWhiteSpace(entryFile) || !File.Exists(entryFile)) return;
+            await EnsureWebViewAsync(uiFolder, showErrorPlaceholder: false);
+        }
+
         public async Task LoadContextAsync(StudioApiClient apiClient, string serverProjectPath, int serverPort, DeviceInfo? activeDevice)
         {
             _apiClient = apiClient;
@@ -162,7 +200,7 @@ namespace SirinduzDeckStudio.Views
                 return;
             }
 
-            await EnsureWebViewAsync(uiFolder);
+            await EnsureWebViewAsync(uiFolder, showErrorPlaceholder: true);
             if (_webReady)
             {
                 await PushContextToWebAsync();
@@ -180,10 +218,8 @@ namespace SirinduzDeckStudio.Views
             }
         }
 
-        private async Task EnsureWebViewAsync(string uiFolder)
+        private Task EnsureWebViewAsync(string uiFolder, bool showErrorPlaceholder)
         {
-            if (_initializing) return;
-
             if (_webView != null && _webView.CoreWebView2 != null)
             {
                 if (!string.Equals(_mappedFolder, uiFolder, StringComparison.OrdinalIgnoreCase))
@@ -197,29 +233,40 @@ namespace SirinduzDeckStudio.Views
                     _webView.CoreWebView2.Navigate($"https://{VirtualHost}/settings-editor.html");
                 }
                 ShowWebView();
-                return;
+                return Task.CompletedTask;
             }
 
-            _initializing = true;
+            if (_initTask != null && !_initTask.IsCompleted)
+            {
+                return _initTask;
+            }
+
+            _initTask = InitWebViewInternalAsync(uiFolder, showErrorPlaceholder);
+            return _initTask;
+        }
+
+        private async Task InitWebViewInternalAsync(string uiFolder, bool showErrorPlaceholder)
+        {
             try
             {
+                if (!IsHandleCreated) CreateControl();
+                if (!_pnlDeviceHost.IsHandleCreated) _pnlDeviceHost.CreateControl();
+
                 _webView = new WebView2
                 {
                     Dock = DockStyle.Fill,
-                    DefaultBackgroundColor = Color.FromArgb(15, 17, 23)
+                    DefaultBackgroundColor = Color.FromArgb(11, 14, 22)
                 };
 
                 _pnlDeviceHost.Controls.Add(_webView);
+                _webView.CreateControl();
                 ShowWebView();
 
-                string userDataDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "SirinduzDeckStudio",
-                    "WebView2");
-                Directory.CreateDirectory(userDataDir);
+                CoreWebView2Environment env = await SharedWebViewEnv.GetAsync();
+                if (IsDisposed || _webView.IsDisposed) return;
 
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
                 await _webView.EnsureCoreWebView2Async(env);
+                if (IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
 
                 _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 _webView.CoreWebView2.Settings.AreDevToolsEnabled = true;
@@ -236,11 +283,8 @@ namespace SirinduzDeckStudio.Views
             }
             catch (Exception ex)
             {
-                ShowPlaceholder("WebView2 Başlatılamadı", ex.Message);
-            }
-            finally
-            {
-                _initializing = false;
+                _initTask = null;
+                if (showErrorPlaceholder) ShowPlaceholder("WebView2 Başlatılamadı", ex.Message);
             }
         }
 
@@ -257,10 +301,16 @@ namespace SirinduzDeckStudio.Views
                 if (type == "ready")
                 {
                     _webReady = true;
+                    _gate.Reset();
                     await PushContextToWebAsync();
                 }
                 else if (type == "reloadProfile")
                 {
+                    _gate.Reset();
+                    if (DevicesRefreshRequested != null)
+                    {
+                        await DevicesRefreshRequested.Invoke();
+                    }
                     await PushContextToWebAsync();
                 }
                 else if (type == "saveProfile")
@@ -294,6 +344,7 @@ namespace SirinduzDeckStudio.Views
                     }, JsonOptions);
 
                     bool ok = await _apiClient.SaveProfileJsonAsync(_serverPort, _activeDevice.DeviceId, payload);
+                    if (ok) ContextGate.Invalidate();
                     PostToWeb(new
                     {
                         type = "saveResult",
@@ -314,13 +365,20 @@ namespace SirinduzDeckStudio.Views
         {
             if (!_webReady || _webView?.CoreWebView2 == null) return;
 
-            if (_apiClient == null || _activeDevice == null || !_activeDevice.Online)
+            DeviceInfo? device = _activeDevice;
+            int port = _serverPort;
+            string key = ContextGate.KeyFor(device, port);
+            if (_gate.IsFresh(key)) return;
+            var (ticket, revision) = _gate.Begin();
+
+            if (_apiClient == null || device == null || !device.Online)
             {
+                if (!_gate.Commit(key, string.Empty, revision)) return;
                 PostToWeb(new
                 {
                     type = "context",
-                    serverPort = _serverPort,
-                    device = _activeDevice,
+                    serverPort = port,
+                    device = (object?)null,
                     updatedAt = 0L,
                     profile = (object?)null
                 });
@@ -329,20 +387,24 @@ namespace SirinduzDeckStudio.Views
 
             try
             {
-                string? rawJson = await _apiClient.GetProfileJsonAsync(_serverPort, _activeDevice.DeviceId);
+                string? rawJson = await _apiClient.GetProfileJsonAsync(port, device.DeviceId);
+                if (!_gate.IsLatest(ticket)) return;
                 if (string.IsNullOrWhiteSpace(rawJson))
                 {
+                    _gate.Reset();
                     PostToWeb(new
                     {
                         type = "context",
-                        serverPort = _serverPort,
-                        device = _activeDevice,
+                        serverPort = port,
+                        device,
                         updatedAt = 0L,
                         profile = (object?)null,
                         error = "Profil alınamadı. Sunucunun açık olduğundan emin olun."
                     });
                     return;
                 }
+
+                if (!_gate.Commit(key, rawJson, revision)) return;
 
                 using JsonDocument doc = JsonDocument.Parse(rawJson);
                 JsonElement root = doc.RootElement;
@@ -356,19 +418,21 @@ namespace SirinduzDeckStudio.Views
                 PostToWeb(new
                 {
                     type = "context",
-                    serverPort = _serverPort,
-                    device = _activeDevice,
+                    serverPort = port,
+                    device,
                     updatedAt,
                     profile
                 });
             }
             catch (Exception ex)
             {
+                if (!_gate.IsLatest(ticket)) return;
+                _gate.Reset();
                 PostToWeb(new
                 {
                     type = "context",
-                    serverPort = _serverPort,
-                    device = _activeDevice,
+                    serverPort = port,
+                    device,
                     updatedAt = 0L,
                     profile = (object?)null,
                     error = ex.Message

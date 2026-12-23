@@ -1,203 +1,329 @@
-﻿using QRCoder;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using QRCoder;
 using SirinduzDeckStudio.Controls;
 
 namespace SirinduzDeckStudio.Views
 {
     public partial class LauncherView : UserControl
     {
+        private const string VirtualHost = "launcher.local";
         private const int MaxLogLines = 500;
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+
+        private readonly WebView2 _webView = new();
+        private Task? _initTask;
+        private bool _webReady;
         private string _activeTab = "server";
+        private int _serverPort = 3000;
+        private string _localIp = "127.0.0.1";
+        private bool _serverRunning;
         private bool _expoRunning;
-        private bool _hasExpoUrl;
-        private readonly List<(string Time, string Message, Color Color)> _serverLogs = new();
-        private readonly List<(string Time, string Message, Color Color)> _expoLogs = new();
+        private bool _developerMode = true;
+        private string _currentQrUrl = string.Empty;
+        private string _qrBase64 = string.Empty;
+        private readonly List<(string Time, string Message, string Color)> _serverLogs = new();
+        private readonly List<(string Time, string Message, string Color)> _expoLogs = new();
 
         public string ActiveLogTab => _activeTab;
+        public bool IsServerRunning => _serverRunning;
+        public bool IsExpoRunning => _expoRunning;
+        public bool ExpoClearCacheChecked { get; private set; } = true;
+
+        public event Action<string>? OpenFolderRequested;
+        public event Action? ServerStartRequested;
+        public event Action? ServerRestartRequested;
+        public event Action<bool>? ExpoStartRequested;
+        public event Action<bool>? ExpoRestartRequested;
 
         public LauncherView()
         {
-            InitializeComponent();
-            btnTabServerLog.Click += (_, _) => SwitchLogTab("server");
-            btnTabExpoLog.Click += (_, _) => SwitchLogTab("expo");
-            btnClearLog.Click += (_, _) => ClearActiveLog();
-            btnCopyUrl.Click += BtnCopyUrl_Click;
-            SetServerRunning(false);
-            SetExpoRunning(false);
+            BackColor = Theme.BgMain;
+            Dock = DockStyle.Fill;
+
+            _webView.Dock = DockStyle.Fill;
+            _webView.DefaultBackgroundColor = Theme.BgMain;
+            Controls.Add(_webView);
+
+            AppendLog("server", "SirinduzDeckServer başlatılmaya hazır.", "#f3f4f6");
+            AppendLog("expo", "Expo geliştirme sunucusu hazır.", "#949cac");
         }
 
-        protected override void OnLoad(EventArgs e)
+        public async Task PrewarmAsync(string serverProjectPath)
         {
-            base.OnLoad(e);
-            if (DesignMode) return;
+            await EnsureWebViewAsync(serverProjectPath);
+        }
 
-            AppendLog("server", "SirinduzDeckServer başlatılmaya hazır.", Theme.TextPrimary);
-            AppendLog("expo", "Expo geliştirme sunucusu hazır.", Theme.TextMuted);
+        public async Task EnsureWebViewAsync(string serverProjectPath)
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired)
+            {
+                await (Task)Invoke(new Func<Task>(() => EnsureWebViewAsync(serverProjectPath)));
+                return;
+            }
+
+            if (_webReady && _webView.CoreWebView2 != null) return;
+
+            string uiFolder = string.IsNullOrWhiteSpace(serverProjectPath)
+                ? string.Empty
+                : Path.Combine(serverProjectPath, "studio-ui");
+            string entryFile = string.IsNullOrWhiteSpace(uiFolder)
+                ? string.Empty
+                : Path.Combine(uiFolder, "launcher.html");
+            if (string.IsNullOrWhiteSpace(entryFile) || !File.Exists(entryFile))
+            {
+                AppendLog("server", "Başlatıcı arayüz dosyası bulunamadı: launcher.html", "#ef4444");
+                return;
+            }
+
+            if (_initTask != null && !_initTask.IsCompleted)
+            {
+                await _initTask;
+                return;
+            }
+
+            _initTask = InitWebViewInternalAsync(uiFolder);
+            await _initTask;
+        }
+
+        private async Task InitWebViewInternalAsync(string uiFolder)
+        {
+            try
+            {
+                if (!IsHandleCreated) CreateControl();
+                if (!_webView.IsHandleCreated) _webView.CreateControl();
+
+                CoreWebView2Environment env = await SharedWebViewEnv.GetAsync();
+                if (IsDisposed || _webView.IsDisposed) return;
+
+                await _webView.EnsureCoreWebView2Async(env);
+                if (IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
+
+                _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                _webView.CoreWebView2.Settings.AreDevToolsEnabled = true;
+                _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+
+                _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    VirtualHost,
+                    uiFolder,
+                    CoreWebView2HostResourceAccessKind.Allow);
+
+                _webView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
+                _webView.CoreWebView2.NavigationStarting += (_, _) => _webReady = false;
+                _webView.CoreWebView2.NavigationCompleted += (_, args) =>
+                {
+                    if (!args.IsSuccess)
+                    {
+                        AppendLog("server", $"Başlatıcı arayüzü yüklenemedi: {args.WebErrorStatus}", "#ef4444");
+                    }
+                };
+
+                TaskCompletionSource<bool> navDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnNav(object? s, CoreWebView2NavigationCompletedEventArgs a) => navDone.TrySetResult(a.IsSuccess);
+                _webView.CoreWebView2.NavigationCompleted += OnNav;
+                _webView.CoreWebView2.Navigate($"https://{VirtualHost}/launcher.html");
+                await Task.WhenAny(navDone.Task, Task.Delay(10000));
+                if (!IsDisposed && _webView.CoreWebView2 != null) _webView.CoreWebView2.NavigationCompleted -= OnNav;
+            }
+            catch (Exception ex)
+            {
+                _initTask = null;
+                _webReady = false;
+                AppendLog("server", $"Başlatıcı arayüzü başlatılamadı: {ex.Message}", "#ef4444");
+            }
+        }
+
+        private void CoreWebView2_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(e.WebMessageAsJson);
+                JsonElement root = doc.RootElement;
+                string type = root.TryGetProperty("type", out JsonElement typeProp)
+                    ? typeProp.GetString() ?? string.Empty
+                    : string.Empty;
+
+                if (type == "ready")
+                {
+                    _webReady = true;
+                    PushStateToWeb();
+                    PushBulkLogs("server", _serverLogs);
+                    PushBulkLogs("expo", _expoLogs);
+                }
+                else if (type == "action")
+                {
+                    string action = root.TryGetProperty("action", out JsonElement actProp)
+                        ? actProp.GetString() ?? string.Empty
+                        : string.Empty;
+
+                    if (action == "serverToggle") ServerStartRequested?.Invoke();
+                    else if (action == "serverRestart") ServerRestartRequested?.Invoke();
+                    else if (action == "expoToggle")
+                    {
+                        ExpoClearCacheChecked = root.TryGetProperty("clearCache", out JsonElement c) && c.GetBoolean();
+                        ExpoStartRequested?.Invoke(ExpoClearCacheChecked);
+                    }
+                    else if (action == "expoRestart")
+                    {
+                        ExpoClearCacheChecked = root.TryGetProperty("clearCache", out JsonElement c) && c.GetBoolean();
+                        ExpoRestartRequested?.Invoke(ExpoClearCacheChecked);
+                    }
+                    else if (action == "openFolder")
+                    {
+                        string tab = root.TryGetProperty("tab", out JsonElement t) ? t.GetString() ?? "server" : "server";
+                        OpenFolderRequested?.Invoke(tab);
+                    }
+                    else if (action == "clearLog")
+                    {
+                        string tab = root.TryGetProperty("tab", out JsonElement t) ? t.GetString() ?? "server" : "server";
+                        ClearLog(tab, notifyWeb: false);
+                    }
+                    else if (action == "copyQr")
+                    {
+                        string url = root.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
+                        if (!string.IsNullOrWhiteSpace(url)) Clipboard.SetText(url);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("server", $"Arayüz mesajı işlenemedi: {ex.Message}", "#ef4444");
+            }
         }
 
         public void SetServerInfo(int port, string ip)
         {
-            lblServerInfo.Text = $"Port: {port}  •  IP: {ip}";
+            _serverPort = port;
+            _localIp = ip;
+            PushStateToWeb();
         }
 
         public void SetServerRunning(bool running)
         {
-            lblServerStatus.IsActive = running;
-            btnServerStart.Enabled = !running;
-            btnServerStop.Enabled = running;
-            btnServerRestart.Enabled = running;
+            _serverRunning = running;
+            PushStateToWeb();
         }
 
         public void SetExpoRunning(bool running)
         {
             _expoRunning = running;
-            lblExpoStatus.IsActive = running;
-            btnExpoStart.Enabled = !running;
-            btnExpoStop.Enabled = running;
-            btnExpoRestart.Enabled = running;
-
             if (!running)
             {
-                ClearConnectionQr();
+                _currentQrUrl = string.Empty;
+                _qrBase64 = string.Empty;
             }
-            else
-            {
-                UpdateQrVisibility();
-            }
+            PushStateToWeb();
         }
 
         public void SetDeveloperMode(bool enabled)
         {
-            pnlExpoCard.Visible = enabled;
-            btnTabExpoLog.Visible = enabled;
-
-            tlpTopCards.ColumnStyles[0].Width = enabled ? 34f : 50f;
-            tlpTopCards.ColumnStyles[1].Width = enabled ? 34f : 0f;
-            tlpTopCards.ColumnStyles[2].Width = enabled ? 32f : 50f;
-
-            if (!enabled && _activeTab == "expo")
-            {
-                SwitchLogTab("server");
-            }
-
-            UpdateQrVisibility();
+            _developerMode = enabled;
+            PushStateToWeb();
         }
 
         public void UpdateConnectionQr(string url)
         {
             if (string.IsNullOrWhiteSpace(url))
             {
-                ClearConnectionQr();
+                _currentQrUrl = string.Empty;
+                _qrBase64 = string.Empty;
+                PushStateToWeb();
                 return;
             }
 
-            lblConnectionUrl.Text = url;
-            Image? oldImg = picQrCode.Image;
-            picQrCode.Image = GenerateQrBitmap(url);
-            oldImg?.Dispose();
-            _hasExpoUrl = true;
-            UpdateQrVisibility();
-        }
-
-        private void ClearConnectionQr()
-        {
-            _hasExpoUrl = false;
-            lblConnectionUrl.Text = string.Empty;
-            Image? oldImg = picQrCode.Image;
-            picQrCode.Image = null;
-            oldImg?.Dispose();
-            UpdateQrVisibility();
-        }
-
-        private void UpdateQrVisibility()
-        {
-            bool visible = _expoRunning && _hasExpoUrl;
-            picQrCode.Visible = visible;
-            pnlQrCard.Visible = visible;
-        }
-
-        private void BtnCopyUrl_Click(object? sender, EventArgs e)
-        {
-            if (string.IsNullOrWhiteSpace(lblConnectionUrl.Text)) return;
-            Clipboard.SetText(lblConnectionUrl.Text);
-            string prev = btnCopyUrl.Text;
-            btnCopyUrl.Text = "Kopyalandı";
-            Task.Delay(1200).ContinueWith(_ =>
-            {
-                if (!IsDisposed && IsHandleCreated)
-                {
-                    BeginInvoke(() => btnCopyUrl.Text = prev);
-                }
-            });
+            _currentQrUrl = url;
+            _qrBase64 = GenerateQrBase64(url);
+            PushStateToWeb();
         }
 
         public void SwitchLogTab(string tab)
         {
             _activeTab = tab;
-            bool isServer = tab == "server";
-
-            btnTabServerLog.FillColor = isServer ? Theme.Blue : Color.Transparent;
-            btnTabServerLog.HoverColor = isServer ? Theme.BlueHover : Theme.BgSecondaryHover;
-            btnTabServerLog.ForeColor = isServer ? Theme.TextPrimary : Theme.TextMuted;
-
-            btnTabExpoLog.FillColor = !isServer ? Theme.Blue : Color.Transparent;
-            btnTabExpoLog.HoverColor = !isServer ? Theme.BlueHover : Theme.BgSecondaryHover;
-            btnTabExpoLog.ForeColor = !isServer ? Theme.TextPrimary : Theme.TextMuted;
-
-            RedrawConsole();
         }
 
         public void AppendLog(string tab, string message, Color color)
         {
+            string hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+            AppendLog(tab, message, hex);
+        }
+
+        private void AppendLog(string tab, string message, string colorHex)
+        {
             string time = $"[{DateTime.Now:HH:mm:ss}] ";
-            var list = tab == "server" ? _serverLogs : _expoLogs;
-            list.Add((time, message, color));
-            if (list.Count > MaxLogLines)
-            {
-                list.RemoveAt(0);
-            }
+            bool isServer = tab != "expo";
+            var list = isServer ? _serverLogs : _expoLogs;
+            list.Add((time, message, colorHex));
+            if (list.Count > MaxLogLines) list.RemoveAt(0);
 
-            if (_activeTab == tab)
+            if (_webReady)
             {
-                AppendLineToBox(time, message, color);
-            }
-        }
-
-        private void ClearActiveLog()
-        {
-            if (_activeTab == "server") _serverLogs.Clear();
-            else _expoLogs.Clear();
-            rtbConsole.Clear();
-        }
-
-        private void RedrawConsole()
-        {
-            rtbConsole.Clear();
-            var list = _activeTab == "server" ? _serverLogs : _expoLogs;
-            foreach (var entry in list)
-            {
-                AppendLineToBox(entry.Time, entry.Message, entry.Color);
+                PostToWeb(new
+                {
+                    type = "log",
+                    tab = isServer ? "server" : "expo",
+                    time,
+                    message,
+                    color = colorHex
+                });
             }
         }
 
-        private void AppendLineToBox(string time, string message, Color color)
+        private void ClearLog(string tab, bool notifyWeb)
         {
-            rtbConsole.SelectionStart = rtbConsole.TextLength;
-            rtbConsole.SelectionColor = Theme.PillGreenText;
-            rtbConsole.AppendText(time);
-            rtbConsole.SelectionColor = color;
-            rtbConsole.AppendText(message + Environment.NewLine);
-            rtbConsole.ScrollToCaret();
+            if (tab == "expo") _expoLogs.Clear();
+            else _serverLogs.Clear();
+
+            if (notifyWeb && _webReady)
+            {
+                PostToWeb(new { type = "clearLog", tab });
+            }
         }
 
-        private static Bitmap GenerateQrBitmap(string content)
+        private void PushStateToWeb()
+        {
+            if (!_webReady) return;
+            PostToWeb(new
+            {
+                type = "state",
+                port = _serverPort,
+                ip = _localIp,
+                serverRunning = _serverRunning,
+                expoRunning = _expoRunning,
+                developerMode = _developerMode,
+                qrUrl = _currentQrUrl,
+                qrBase64 = _qrBase64
+            });
+        }
+
+        private void PushBulkLogs(string tab, List<(string Time, string Message, string Color)> items)
+        {
+            if (!_webReady) return;
+            PostToWeb(new
+            {
+                type = "bulkLogs",
+                tab,
+                items = items.Select(x => new { time = x.Time, message = x.Message, color = x.Color }).ToArray()
+            });
+        }
+
+        private void PostToWeb(object payload)
+        {
+            if (_webView.CoreWebView2 == null || IsDisposed) return;
+            string json = JsonSerializer.Serialize(payload, JsonOptions);
+            _webView.CoreWebView2.PostWebMessageAsJson(json);
+        }
+
+        private static string GenerateQrBase64(string content)
         {
             using QRCodeGenerator generator = new();
             using QRCodeData data = generator.CreateQrCode(content, QRCodeGenerator.ECCLevel.Q);
             using PngByteQRCode qr = new(data);
-            byte[] pngBytes = qr.GetGraphic(8);
-            using MemoryStream ms = new(pngBytes);
-            using Image temp = Image.FromStream(ms);
-            return new Bitmap(temp);
+            return Convert.ToBase64String(qr.GetGraphic(8));
         }
     }
 }
