@@ -1,18 +1,21 @@
-/* Tema tuş sesleri: Minecraft (shape.pixel) ve Örümcek Adam (shape.skin === 'spider').
-   Diğer temalar varsayılan sesi kullanır; ayarlardan kapatılabilir. Her hata sessizce yutulur, uygulama çökmez. */
 const SIZE = 4;
 let audio = null;
 let audioBroken = false;
-const warn = (m, e) => { if (__DEV__) console.warn('[clickSound] ' + m, e && e.message ? e.message : ''); };
+const warn = (m, e) => {
+  if (__DEV__) console.warn('[clickSound] ' + m, e && e.message ? e.message : '');
+};
 
 const SOUNDS = {
   pixel: { load: () => require('../../sounds/mc_click.mp3'), volume: 0.8 },
   spider: { load: () => require('../../sounds/spider_click.mp3'), volume: 0.8 },
   default: { load: () => require('../../sounds/default_click.mp3'), volume: 0.6 },
 };
+
 let enabled = true;
-export const setSoundEnabled = (v) => { enabled = v !== false; };
-const state = {}; // her ses için: { pool, idx, tokens, last, broken }
+export const setSoundEnabled = (v) => {
+  enabled = v !== false;
+};
+const state = {};
 
 const kindOf = (shape) => (shape ? (shape.pixel ? 'pixel' : shape.skin === 'spider' ? 'spider' : 'default') : null);
 
@@ -34,9 +37,10 @@ function init(kind) {
       return p;
     });
   } catch (e) {
+    audioBroken = !audio;
     s.broken = true;
     s.pool = null;
-    warn(kind + ' yüklenemedi (expo-audio kurulu mu? ses dosyası var mı?)', e);
+    warn(kind + ' yüklenemedi', e);
   }
   return s;
 }
@@ -49,17 +53,23 @@ export function playClick(shape) {
     const s = init(kind);
     if (s.broken || !s.pool) return;
     const now = Date.now();
-    if (now - s.last < 45) return; // aynı dokunuştan çift tetiklenmeyi engelle
+    if (now - s.last < 45) return;
     s.last = now;
     const i = s.idx;
     s.idx = (i + 1) % SIZE;
     const p = s.pool[i];
     const tk = (s.tokens[i] = (s.tokens[i] || 0) + 1);
     const go = () => {
-      if (s.tokens[i] !== tk) return; // oynatıcı arada yeniden kullanıldıysa eski çağrıyı iptal et
-      try { p.play(); } catch (e) { warn('çalma hatası', e); }
+      if (s.tokens[i] !== tk) return;
+      try {
+        p.play();
+      } catch (e) {
+        warn('çalma hatası', e);
+      }
     };
-    try { p.pause(); } catch (e) {}
+    try {
+      p.pause();
+    } catch (e) {}
     try {
       Promise.resolve(p.seekTo(0)).then(go, go);
     } catch (e) {

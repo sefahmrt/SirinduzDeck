@@ -1,41 +1,65 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
+  Animated,
+  BackHandler,
+  Dimensions,
+  Easing,
+  FlatList,
+  Image,
+  PanResponder,
+  Platform,
+  ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
-  View,
-  StatusBar,
-  useWindowDimensions,
-  Image,
-  Animated,
-  Easing,
-  ScrollView,
-  Alert,
-  Vibration,
-  Platform,
-  PanResponder,
-  Modal,
   TextInput,
+  Vibration,
+  View,
   useColorScheme,
 } from 'react-native';
-import { Pressable } from './src/components/Press';
-import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
-import { setSoundEnabled } from './src/utils/clickSound';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 
-function placeholderIcon(media, big) {
-  const src = media.source || '';
-  if (src === 'Google Chrome') return 'logo-chrome';
-  if (src === 'Microsoft Edge') return 'logo-edge';
-  if (src === 'Firefox') return 'logo-firefox';
-  if (media.kind === 'video') return 'film-outline';
-  return big ? 'musical-notes' : 'musical-note';
-}
+import { Pressable } from './src/components/Press';
+import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
+import { VolumeSlider, MediaProgress, MarqueeText, LyricsBox, SpotifyListModal } from './src/components/MediaControls';
+
+import TabEditor from './src/components/TabEditor';
+import TimerView from './src/components/TimerView';
+import OnboardingModal, { getOnboardingCompleted } from './src/components/OnboardingModal';
+import ClipboardModal from './src/components/ClipboardModal';
+import MacroBlueprintModal from './src/components/MacroBlueprintModal';
+import {
+  ClassicHeader,
+  ClassicBottomBar,
+  ClassicSidebar,
+  ClassicCategoryStrip,
+  ClassicControlsHub,
+} from './src/components/ClassicChrome';
+import { setSoundEnabled } from './src/utils/clickSound';
+import { getServerUrl, subscribeServerUrl } from './src/utils/serverUrl';
+import {
+  fetchJson,
+  sendCommand,
+  runMacro,
+  stopMacro,
+  getCachedMacroStatus,
+  setCachedMacros,
+  ensureDeviceId,
+  registerDevice,
+  getDeviceProfile,
+  saveDeviceProfile,
+  subscribeRemoteProfileVersion,
+} from './src/utils/api';
+import { useResponsive, clamp, UiScaleProvider, scaleFonts } from './src/utils/responsive';
 import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './src/themes/theme';
 import { PixelBackground, PixelTexture } from './src/themes/PixelBackground';
 import { SpiderBackground, SpiderTexture, SpiderOverlay } from './src/themes/SpiderBackground';
+import { SkinBackground, SkinTexture, isKit, skinPress, kitTile } from './src/themes/SkinKit';
 import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './src/data/settings';
 import { pushHistory } from './src/data/metrics';
 import Home from './src/screens/Home';
@@ -52,16 +76,122 @@ if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
   });
 }
 
-import { getServerUrl, loadSavedServerUrl, subscribeServerUrl } from './src/utils/serverUrl';
-const TOKEN = '';
-const SCROLL_UP = 1;
+const SETTINGS_CACHE_KEY = 'sirinduzdeck:settings_cache_v1';
+const MACROS_CACHE_KEY = 'sirinduzdeck:macros_cache_v1';
+const TABS_CACHE_KEY = 'sirinduzdeck:tabs_cache_v1';
+const PROFILE_META_CACHE_KEY = 'sirinduzdeck:device_profile_meta_v1';
+const DEVICE_NAME_CACHE_KEY = 'sirinduz_device_name';
+const HEARTBEAT_INTERVAL_MS = 25000;
 
-const NEUTRAL_ICON_BG = 'rgba(255,255,255,0.07)';
+function getDefaultDeviceName() {
+  if (Platform.OS === 'ios') return Platform.isPad ? 'iPad' : 'iPhone';
+  if (Platform.OS === 'android') {
+    const model = Platform.constants && Platform.constants.Model ? String(Platform.constants.Model).trim() : '';
+    if (model && !/^sdk_/i.test(model)) return model;
+    return 'Android';
+  }
+  return 'Web';
+}
+
+function getDeviceScreenDimensions() {
+  const win = Dimensions.get('window');
+  const scr = Dimensions.get('screen');
+  const width = Math.round((win && win.width) || (scr && scr.width) || 360);
+  const height = Math.round((win && win.height) || (scr && scr.height) || 640);
+  const scale = Number((win && win.scale) || (scr && scr.scale) || 1);
+  return { width, height, scale };
+}
+
+function buildDeviceProfilePayload(curSettings, curTabs, curMacros) {
+  const s = curSettings || DEFAULT_SETTINGS;
+  const layoutRest = { ...s };
+  delete layoutRest.theme;
+  delete layoutRest.customAccent;
+  delete layoutRest.customBase;
+  return {
+    layout: {
+      ...layoutRest,
+      customTabs: Array.isArray(curTabs) ? curTabs : [],
+    },
+    macros: Array.isArray(curMacros) ? curMacros : [],
+    theme: {
+      id: s.theme || 'system',
+      customAccent: s.customAccent || null,
+      customBase: s.customBase || null,
+    },
+  };
+}
+
+function extractDeviceProfileState(profile, fallbackSettings, fallbackTabs, fallbackMacros) {
+  const raw = profile && typeof profile === 'object' ? profile : {};
+  const rawLayout = raw.layout && typeof raw.layout === 'object' && !Array.isArray(raw.layout) ? raw.layout : null;
+  const rawTheme = raw.theme;
+
+  let nextSettingsInput = { ...(fallbackSettings || DEFAULT_SETTINGS) };
+  if (rawLayout) {
+    const nestedSettings =
+      rawLayout.settings && typeof rawLayout.settings === 'object' && !Array.isArray(rawLayout.settings)
+        ? rawLayout.settings
+        : null;
+    const directLayout = { ...rawLayout };
+    delete directLayout.customTabs;
+    delete directLayout.tabs;
+    delete directLayout.settings;
+    nextSettingsInput = {
+      ...nextSettingsInput,
+      ...(nestedSettings || {}),
+      ...directLayout,
+    };
+  }
+
+  if (typeof rawTheme === 'string' && rawTheme.trim()) {
+    nextSettingsInput.theme = rawTheme.trim();
+  } else if (rawTheme && typeof rawTheme === 'object' && !Array.isArray(rawTheme)) {
+    if (typeof rawTheme.id === 'string' && rawTheme.id.trim()) {
+      nextSettingsInput.theme = rawTheme.id.trim();
+    } else if (typeof rawTheme.theme === 'string' && rawTheme.theme.trim()) {
+      nextSettingsInput.theme = rawTheme.theme.trim();
+    }
+    if ('customAccent' in rawTheme) nextSettingsInput.customAccent = rawTheme.customAccent;
+    if ('customBase' in rawTheme) nextSettingsInput.customBase = rawTheme.customBase;
+  }
+
+  const nextSettings = mergeSettings(nextSettingsInput);
+  const nextTabs =
+    rawLayout && Array.isArray(rawLayout.customTabs)
+      ? rawLayout.customTabs
+      : rawLayout && Array.isArray(rawLayout.tabs)
+        ? rawLayout.tabs
+        : Array.isArray(fallbackTabs)
+          ? fallbackTabs
+          : [];
+  const nextMacros = Array.isArray(raw.macros)
+    ? raw.macros
+    : Array.isArray(fallbackMacros)
+      ? fallbackMacros
+      : [];
+
+  return { nextSettings, nextTabs, nextMacros };
+}
 const RAIL_W = 90;
 const ARC_STEP = 60;
 const ARC_GAP = 64;
+const GRID_PAD = 12;
+const THUMB = 20;
+const TOUCH_H = 44;
+const LYRICS_H = 112;
 const LAZY_PROFILES = ['focus', 'launcher', 'corner_arc', 'bottom_sheet', 'header_bar', 'carousel_strip', 'control_center', 'corner_stack', 'free_bubble'];
 const POP_PROFILES = ['launcher', 'corner_arc', 'bottom_sheet', 'header_bar', 'carousel_strip', 'control_center', 'corner_stack', 'free_bubble'];
+const MC_PLAY = require('./img/mc_play.png');
+
+function placeholderIcon(media, big) {
+  const src = media.source || '';
+  if (src === 'Google Chrome') return 'logo-chrome';
+  if (src === 'Microsoft Edge') return 'logo-edge';
+  if (src === 'Firefox') return 'logo-firefox';
+  if (media.kind === 'video') return 'film-outline';
+  return big ? 'musical-notes' : 'musical-note';
+}
 
 function arcLayout(groups, o = {}) {
   const start = ((o.startDeg || 0) * Math.PI) / 180;
@@ -108,41 +238,12 @@ function arcLayout(groups, o = {}) {
   });
   return out;
 }
-const GRID_PAD = 12;
-const THUMB = 20;
-const TOUCH_H = 44;
-const LYRICS_H = 120;
 
-const pad = (n) => String(n).padStart(2, '0');
-const fmt = (s) => {
-  if (!s || s < 0 || !isFinite(s)) return '0:00';
-  return `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
-};
 const spotifyPlaylistId = (uri) => {
   const parts = String(uri || '').split(':');
   const playlistIndex = parts.lastIndexOf('playlist');
   return playlistIndex >= 0 ? parts[playlistIndex + 1] || null : null;
 };
-const fmtHMS = (s) => {
-  const t = Math.max(0, Math.floor(s));
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  return h > 0 ? `${h}:${pad(m)}:${pad(t % 60)}` : `${pad(m)}:${pad(t % 60)}`;
-};
-
-const api = (path) => {
-  const base = getServerUrl();
-  return `${base}${path}${TOKEN ? (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN) : ''}`;
-};
-
-async function sendCommand(action) {
-  try {
-    const r = await fetch(api(`/control?action=${action}`));
-    return await r.json();
-  } catch (e) {
-    return { status: 'error', message: 'Bağlantı yok' };
-  }
-}
 
 const B = (id, label, icon, o = {}) => ({ id, label, icon, ...o });
 const tintOf = (it, RED, fallback) => (it.danger || it.color === '@red' ? RED : it.color || fallback);
@@ -196,6 +297,8 @@ const PAGES = [
       B('win_settings', 'Ayarlar', 'settings-outline'),
       B('run_dialog', 'Çalıştır', 'terminal-outline'),
       B('clipboard_hist', 'Pano Geçmişi', 'clipboard-outline'),
+      B('clipboard_sync', 'Pano Senkron', 'clipboard-outline'),
+      B('macro_studio', 'Makrolar', 'git-network-outline'),
       B('emoji', 'Emoji', 'happy-outline'),
       B('tool_shot', 'Ekran Al', 'camera-outline'),
       B('screen_record', 'Ekran Kaydı', 'videocam-outline', { color: '@red' }),
@@ -388,40 +491,52 @@ const PAGES = [
 const ALL_ITEMS = {};
 PAGES.forEach((p) => (p.items || []).forEach((it) => { if (!ALL_ITEMS[it.id]) ALL_ITEMS[it.id] = it; }));
 const CATS = PAGES.filter((p) => p.items);
-const renderCatalogIcon = (item, size, color) => <Icon item={item} size={size} color={color} />;
 
-function Icon({ item, size = 24, color = '#fff' }) {
+const Icon = React.memo(function Icon({ item, size = 24, color = '#fff' }) {
+  if (item && item.customIcon) {
+    return (
+      <Image
+        source={{ uri: item.customIcon }}
+        style={{ width: size, height: size, borderRadius: Math.max(4, Math.round(size * 0.24)) }}
+        resizeMode="cover"
+      />
+    );
+  }
   if (item.lib === 'm') return <MaterialCommunityIcons name={item.icon} size={size} color={color} />;
   if (item.lib === 'f') return <Feather name={item.icon} size={size} color={color} />;
   if (item.lib === 'fa') return <FontAwesome5 name={item.icon} size={size} color={color} brand />;
   return <Ionicons name={item.icon} size={size} color={color} />;
-}
+});
 
-function usePress(item, onAction, bounce = 0) {
+const renderCatalogIcon = (item, size, color) => <Icon item={item} size={size} color={color} />;
+
+function usePress(item, onAction, bounce = 0, downScale = 0.94) {
   const scale = useRef(new Animated.Value(1)).current;
   const timerRef = useRef(null);
 
-  const stopRepeat = () => {
+  const stopRepeat = useCallback(() => {
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
-  };
-  useEffect(() => stopRepeat, []);
+  }, []);
 
-  const spring = (to) =>
-    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 50, bounciness: bounce }).start();
+  useEffect(() => stopRepeat, [stopRepeat]);
 
-  const startRepeat = () => {
+  const spring = useCallback(
+    (to) => Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 50, bounciness: bounce }).start(),
+    [scale, bounce]
+  );
+
+  const startRepeat = useCallback(() => {
     sendCommand(item.id);
     stopRepeat();
-    timerRef.current = setInterval(() => sendCommand(item.id), 100);
-  };
+    timerRef.current = setInterval(() => sendCommand(item.id), 120);
+  }, [item.id, stopRepeat]);
 
-  return {
-    scale,
-    handlers: {
-      onPressIn: () => spring(0.94),
+  const handlers = useMemo(
+    () => ({
+      onPressIn: () => spring(downScale),
       onPressOut: () => {
         stopRepeat();
         spring(1);
@@ -429,39 +544,56 @@ function usePress(item, onAction, bounce = 0) {
       onPress: () => (item.run ? item.run() : onAction(item)),
       onLongPress: item.repeat ? startRepeat : undefined,
       delayLongPress: 280,
-    },
-  };
+    }),
+    [spring, downScale, stopRepeat, item, onAction, startRepeat]
+  );
+
+  return { scale, handlers };
 }
 
-function Tile({ item, onAction, width }) {
-  const { C, RED, s, shape } = useTheme();
-  const { scale, handlers } = usePress(item, onAction, shape.skin === 'spider' ? 12 : 0);
-  const tint = tintOf(item, RED, C.text);
-  const hasTint = item.danger || item.color;
+const Tile = React.memo(function Tile({ item, onAction, width }) {
+  const { C, RED, s, shape, classicUi } = useTheme();
+  const { scale, handlers } = usePress(item, onAction, shape.skin === 'spider' ? 12 : 0, classicUi ? 0.96 : 0.94);
+  const tint = tintOf(item, RED, classicUi ? C.title : C.text);
+  const hasTint = Boolean(item.danger || item.color);
+  const kitStyle = isKit(shape.skin) ? kitTile(shape.skin) : null;
+  const pressAnim = shape.pixel
+    ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0], extrapolate: 'clamp' }) }] }
+    : shape.skin === 'spider'
+      ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0] }) }, { scale: scale.interpolate({ inputRange: [0.94, 1], outputRange: [0.88, 1] }) }] }
+      : isKit(shape.skin)
+        ? skinPress(shape.skin, scale)
+        : { transform: [{ scale }] };
+
   return (
     <Animated.View
       style={[
         s.tile,
         { width },
-        shape.pixel
-          ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0], extrapolate: 'clamp' }) }] }
-          : shape.skin === 'spider'
-          ? { transform: [{ translateY: scale.interpolate({ inputRange: [0.94, 1], outputRange: [3, 0] }) }, { scale: scale.interpolate({ inputRange: [0.94, 1], outputRange: [0.88, 1] }) }] }
-          : { transform: [{ scale }] },
-        item.accent && s.tileAccent,
-        item.danger && s.tileDanger,
+        pressAnim,
+        item.accent && (kitStyle ? kitStyle.accent : s.tileAccent),
+        item.danger && (kitStyle ? kitStyle.danger : s.tileDanger),
       ]}
     >
       {shape.skin === 'spider' ? <SpiderTexture kind={item.danger ? 'danger' : item.accent ? 'accent' : 'tile'} seed={item.id} w={width} h={100} /> : null}
+      {isKit(shape.skin) ? <SkinTexture kind={item.danger ? 'danger' : item.accent ? 'accent' : 'tile'} w={width} h={100} press={scale} /> : null}
       {shape.pixel ? <PixelTexture kind={item.danger ? 'redstone' : item.accent ? 'grass' : 'stone'} seed={item.id} w={width} h={100} /> : null}
       <Pressable style={s.tileFill} {...handlers}>
         <View
           style={[
             s.tileIcon,
-            shape.iconFill && { backgroundColor: item.accent ? 'rgba(255,255,255,0.22)' : hasTint ? tint + '22' : NEUTRAL_ICON_BG },
+            shape.iconFill && {
+              backgroundColor: item.accent
+                ? 'rgba(255,255,255,0.22)'
+                : hasTint
+                  ? tint + '20'
+                  : classicUi
+                    ? C.accentSoft
+                    : C.subtle,
+            },
           ]}
         >
-          <Icon item={item} size={shape.tileLayout === 'row' ? 24 : 28} color={item.accent ? C.onAccent : tint} />
+          <Icon item={item} size={shape.tileLayout === 'row' ? 23 : classicUi ? 24 : 26} color={item.accent ? C.onAccent : tint} />
         </View>
         <Text style={[s.tileLabel, item.accent && { color: C.onAccent }]} numberOfLines={2}>
           {item.label}
@@ -470,14 +602,12 @@ function Tile({ item, onAction, width }) {
       </Pressable>
     </Animated.View>
   );
-}
+});
 
-const MC_PLAY = require('./img/mc_play.png');
-
-function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
-  const { C, RED, s, shape } = useTheme();
-  const { scale, handlers } = usePress(item, onAction);
-  const tint = tintOf(item, RED, C.text);
+const RoundBtn = React.memo(function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
+  const { C, RED, s, shape, classicUi } = useTheme();
+  const { scale, handlers } = usePress(item, onAction, 0, classicUi ? 0.95 : 0.94);
+  const tint = tintOf(item, RED, classicUi ? C.title : C.text);
   const img = primary && shape.pixel;
   return (
     <Animated.View
@@ -489,6 +619,7 @@ function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
         style,
       ]}
     >
+      {isKit(shape.skin) ? <SkinTexture kind="button" w={size} h={size} press={scale} /> : null}
       <Pressable style={s.fill} {...handlers} hitSlop={6}>
         {img ? (
           <>
@@ -500,27 +631,12 @@ function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
       </Pressable>
     </Animated.View>
   );
-}
+});
 
 const resolveItems = (p, ids) =>
   Array.isArray(ids) ? ids.map((id) => p.items.find((i) => i.id === id) || ALL_ITEMS[id]).filter(Boolean) : p.items;
 
-const ICON_SETS = [
-  { title: 'Genel', icons: ['star-outline', 'heart-outline', 'home-outline', 'flag-outline', 'bookmark-outline', 'bulb-outline', 'rocket-outline', 'flame-outline', 'flash-outline', 'diamond-outline', 'trophy-outline', 'gift-outline', 'key-outline', 'lock-closed-outline', 'notifications-outline', 'pin-outline', 'location-outline', 'time-outline', 'calendar-outline', 'search-outline', 'settings-outline', 'options-outline', 'sparkles-outline', 'color-palette-outline', 'ribbon-outline', 'planet-outline', 'infinite-outline', 'eye-outline'] },
-  { title: 'Medya', icons: ['musical-notes-outline', 'musical-note-outline', 'headset-outline', 'mic-outline', 'videocam-outline', 'film-outline', 'camera-outline', 'image-outline', 'images-outline', 'play-circle-outline', 'radio-outline', 'tv-outline', 'volume-high-outline', 'disc-outline', 'albums-outline', 'aperture-outline', 'easel-outline', 'logo-youtube', 'logo-twitch', 'logo-vimeo'] },
-  { title: 'Oyun', icons: ['game-controller-outline', 'dice-outline', 'extension-puzzle-outline', 'shield-outline', 'skull-outline', 'trophy-outline', 'rocket-outline', 'flash-outline', 'logo-steam', 'logo-playstation', 'logo-xbox', 'logo-discord', 'logo-twitch', 'sparkles-outline', 'flame-outline', 'diamond-outline'] },
-  { title: 'İş & Ofis', icons: ['briefcase-outline', 'document-text-outline', 'folder-outline', 'folder-open-outline', 'clipboard-outline', 'calculator-outline', 'mail-outline', 'print-outline', 'attach-outline', 'create-outline', 'newspaper-outline', 'book-outline', 'library-outline', 'school-outline', 'pencil-outline', 'copy-outline', 'save-outline', 'archive-outline', 'layers-outline', 'stats-chart-outline', 'bar-chart-outline', 'pie-chart-outline', 'trending-up-outline', 'analytics-outline'] },
-  { title: 'Teknoloji', icons: ['desktop-outline', 'laptop-outline', 'phone-portrait-outline', 'tablet-portrait-outline', 'hardware-chip-outline', 'terminal-outline', 'code-slash-outline', 'bug-outline', 'wifi-outline', 'bluetooth-outline', 'battery-full-outline', 'power-outline', 'globe-outline', 'link-outline', 'qr-code-outline', 'finger-print-outline', 'shield-checkmark-outline', 'speedometer-outline', 'cube-outline', 'server-outline', 'cloud-outline', 'cloud-upload-outline', 'cloud-download-outline', 'git-branch-outline', 'git-merge-outline', 'git-pull-request-outline', 'git-commit-outline', 'sync-outline', 'construct-outline', 'build-outline', 'hammer-outline', 'flask-outline', 'magnet-outline'] },
-  { title: 'Uygulama', icons: ['logo-chrome', 'logo-firefox', 'logo-edge', 'logo-windows', 'logo-apple', 'logo-android', 'logo-google', 'logo-github', 'logo-whatsapp', 'logo-instagram', 'logo-facebook', 'logo-twitter', 'logo-linkedin', 'logo-reddit', 'logo-slack', 'logo-skype', 'logo-tiktok', 'logo-pinterest', 'logo-snapchat', 'logo-amazon', 'logo-dropbox', 'logo-paypal', 'logo-bitcoin', 'logo-wordpress', 'logo-python', 'logo-javascript', 'logo-react', 'logo-nodejs', 'logo-html5', 'logo-css3', 'logo-docker', 'logo-vue', 'logo-angular', 'logo-npm'] },
-  { title: 'İletişim', icons: ['chatbubble-outline', 'chatbubbles-outline', 'call-outline', 'send-outline', 'megaphone-outline', 'people-outline', 'person-outline', 'person-circle-outline', 'share-social-outline', 'at-outline', 'happy-outline', 'thumbs-up-outline', 'thumbs-down-outline', 'hand-left-outline', 'hand-right-outline'] },
-  { title: 'Ulaşım & Doğa', icons: ['airplane-outline', 'car-outline', 'bicycle-outline', 'bus-outline', 'boat-outline', 'train-outline', 'walk-outline', 'navigate-outline', 'compass-outline', 'map-outline', 'earth-outline', 'sunny-outline', 'moon-outline', 'rainy-outline', 'snow-outline', 'thunderstorm-outline', 'umbrella-outline', 'water-outline', 'leaf-outline', 'flower-outline', 'paw-outline', 'fish-outline', 'rose-outline', 'flame-outline'] },
-  { title: 'Yemek', icons: ['restaurant-outline', 'cafe-outline', 'pizza-outline', 'fast-food-outline', 'beer-outline', 'wine-outline', 'ice-cream-outline', 'nutrition-outline', 'fish-outline', 'leaf-outline', 'flame-outline', 'water-outline'] },
-  { title: 'Spor & Sağlık', icons: ['fitness-outline', 'barbell-outline', 'football-outline', 'basketball-outline', 'tennisball-outline', 'baseball-outline', 'american-football-outline', 'golf-outline', 'bicycle-outline', 'walk-outline', 'stopwatch-outline', 'timer-outline', 'medal-outline', 'medkit-outline', 'medical-outline', 'pulse-outline', 'bandage-outline', 'body-outline', 'heart-outline', 'happy-outline'] },
-  { title: 'Alışveriş', icons: ['cart-outline', 'bag-outline', 'basket-outline', 'card-outline', 'cash-outline', 'wallet-outline', 'pricetag-outline', 'receipt-outline', 'storefront-outline', 'shirt-outline', 'glasses-outline', 'watch-outline', 'gift-outline', 'diamond-outline'] },
-  { title: 'Semboller', icons: ['add-circle-outline', 'checkmark-circle-outline', 'close-circle-outline', 'alert-circle-outline', 'help-circle-outline', 'information-circle-outline', 'remove-circle-outline', 'ellipse-outline', 'square-outline', 'triangle-outline', 'shapes-outline', 'apps-outline', 'grid-outline', 'list-outline', 'menu-outline', 'hourglass-outline', 'refresh-outline', 'swap-horizontal-outline', 'arrow-up-circle-outline', 'arrow-down-circle-outline'] },
-];
-
-function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemStyle }) {
+const Reorderable = React.memo(function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemStyle }) {
   const rects = useRef({});
   const dragRef = useRef(null);
   const orderRef = useRef(keys);
@@ -537,7 +653,7 @@ function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemSty
     setLocal(null);
     tr.setValue({ x: 0, y: 0 });
     const { keys: k, onReorder: fn, onDragChange: dc } = cb.current;
-    dc && dc(false);
+    if (dc) dc(false);
     const next = orderRef.current;
     if (next.length === k.length && next.some((x, i) => x !== k[i])) fn(next);
   }, [tr]);
@@ -553,7 +669,7 @@ function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemSty
       tr.setValue({ x: 0, y: 0 });
       setLocal(cb.current.keys);
       setDragKey(key);
-      cb.current.onDragChange && cb.current.onDragChange(true);
+      if (cb.current.onDragChange) cb.current.onDragChange(true);
       Haptics.selectionAsync().catch(() => {});
     },
     [tr]
@@ -618,11 +734,11 @@ function Reorderable({ keys, onReorder, onDragChange, renderItem, style, itemSty
       })}
     </View>
   );
-}
+});
 
-function EditTile({ item, width, begin, onRemove }) {
+const EditTile = React.memo(function EditTile({ item, width, begin, onRemove }) {
   const { RED } = useTheme();
-  const noop = useRef(() => { }).current;
+  const noop = useRef(() => {}).current;
   const dummy = useMemo(() => ({ ...item, run: noop, repeat: false, confirm: false }), [item, noop]);
   return (
     <View>
@@ -650,907 +766,151 @@ function EditTile({ item, width, begin, onRemove }) {
       </Pressable>
     </View>
   );
-}
+});
 
-function Grid({ items, onAction, tileW, footer, emptyText, onReorder, onRemove, onReset, resettable }) {
-  const { s, C, ACCENT } = useTheme();
+const Grid = React.memo(function Grid({
+  items, onAction, tileW, cols, footer, emptyText, onReorder, onRemove, onReset, resettable, sectionTitle,
+}) {
+  const { s, C, ACCENT, classicUi } = useTheme();
   const [edit, setEdit] = useState(false);
   const [lock, setLock] = useState(false);
-  const editable = !!(onReorder && onRemove);
-  const list = items.filter((it, i, a) => a.findIndex((x) => x.id === it.id) === i);
+  const editable = Boolean(onReorder && onRemove);
+  const list = useMemo(() => items.filter((it, i, a) => a.findIndex((x) => x.id === it.id) === i), [items]);
+  const data = useMemo(() => (footer ? [...list, footer] : list), [list, footer]);
+
+  const keyExtractor = useCallback((it) => it.id, []);
+  const renderGridItem = useCallback(
+    ({ item }) => <Tile item={item} onAction={item.id === '__edit' ? item.run : onAction} width={tileW} />,
+    [onAction, tileW]
+  );
+
   const chip = {
     flexDirection: 'row',
     alignItems: 'center',
     height: 32,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+    paddingHorizontal: 11,
+    borderRadius: classicUi ? 9 : 16,
     marginLeft: 6,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: classicUi ? C.card : C.subtle,
+    borderWidth: classicUi ? 1 : 0,
+    borderColor: C.hairline,
   };
+
   return (
     <View style={{ flex: 1 }}>
       {editable && (
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 12, paddingTop: 2, paddingBottom: 2 }}>
-          {edit && <Text style={{ color: C.sub, fontSize: 12, flex: 1 }}>Basılı tutup sürükle · ✕ ile kaldır</Text>}
-          {edit && resettable && onReset ? (
-            <Pressable onPress={onReset} style={chip}>
-              <Ionicons name="refresh-outline" size={15} color={C.sub} />
-              <Text style={{ color: C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>Varsayılan</Text>
-            </Pressable>
-          ) : null}
-          <Pressable onPress={() => setEdit((e) => !e)} style={[chip, edit && { backgroundColor: ACCENT }]}>
-            <Ionicons name={edit ? 'checkmark' : 'create-outline'} size={15} color={edit ? C.onAccent : C.sub} />
-            <Text style={{ color: edit ? C.onAccent : C.sub, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>
-              {edit ? 'Bitti' : 'Düzenle'}
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingHorizontal: 12,
+            paddingTop: classicUi ? 8 : 2,
+            paddingBottom: classicUi ? 6 : 4,
+          }}
+        >
+          {edit ? (
+            <Text style={{ color: C.sub, fontSize: 12, flex: 1 }} numberOfLines={1}>
+              Basılı tutup sürükle · ✕ ile kaldır
             </Text>
-          </Pressable>
+          ) : classicUi ? (
+            <Text style={{ color: C.artist, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.6, flex: 1 }} numberOfLines={1}>
+              {(sectionTitle || 'KOMUTLAR').toLocaleUpperCase('tr')} · {list.length} ÖĞE
+            </Text>
+          ) : (
+            <View style={{ flex: 1 }} />
+          )}
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {edit && resettable && onReset ? (
+              <Pressable onPress={onReset} style={chip}>
+                <Ionicons name="refresh-outline" size={14} color={C.sub} />
+                <Text style={{ color: C.text, fontSize: 12, fontWeight: '700', marginLeft: 5 }}>Varsayılan</Text>
+              </Pressable>
+            ) : null}
+            <Pressable onPress={() => setEdit((e) => !e)} style={[chip, edit && { backgroundColor: ACCENT, borderColor: ACCENT }]}>
+              <Ionicons name={edit ? 'checkmark' : 'create-outline'} size={14} color={edit ? C.onAccent : C.sub} />
+              <Text style={{ color: edit ? C.onAccent : C.text, fontSize: 12, fontWeight: '700', marginLeft: 5 }}>
+                {edit ? 'Bitti' : 'Düzenle'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       )}
-      <ScrollView
-        contentContainerStyle={edit ? undefined : s.grid}
-        scrollEnabled={!lock}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        {edit ? (
-          <>
-            <Reorderable
-              style={s.grid}
-              keys={list.map((it) => it.id)}
-              onReorder={onReorder}
-              onDragChange={setLock}
-              renderItem={(id, begin) => {
-                const it = list.find((x) => x.id === id);
-                return it ? <EditTile item={it} width={tileW} begin={begin} onRemove={() => onRemove(id)} /> : null;
-              }}
-            />
-            {list.length === 0 ? <Text style={s.emptyText}>Hiç tuş kalmadı. “Varsayılan” ile geri getirebilirsin.</Text> : null}
-          </>
-        ) : (
-          <>
-            {list.map((it) => (
-              <Tile key={it.id} item={it} onAction={onAction} width={tileW} />
-            ))}
-            {footer ? <Tile item={footer} onAction={() => { }} width={tileW} /> : null}
-            {list.length === 0 && emptyText ? <Text style={s.emptyText}>{emptyText}</Text> : null}
-          </>
-        )}
-      </ScrollView>
-    </View>
-  );
-}
-
-function IconPicker({ icon, onPick }) {
-  const { C, ACCENT, ed } = useTheme();
-  const [ci, setCi] = useState(0);
-  const set = ICON_SETS[ci];
-  return (
-    <>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
-        {ICON_SETS.map((c, i) => (
-          <Pressable key={c.title} onPress={() => setCi(i)} style={[ed.cat, ci === i && ed.catActive]}>
-            <Text style={[ed.catText, { marginLeft: 0 }, ci === i && { color: C.onAccent }]}>{c.title}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-      <ScrollView contentContainerStyle={ed.grid}>
-        {set.icons.map((n) => (
-          <Pressable
-            key={n}
-            onPress={() => onPick(n)}
-            style={{
-              width: 62,
-              height: 62,
-              margin: 4,
-              borderRadius: 16,
-              backgroundColor: C.key,
-              borderWidth: 1.5,
-              borderColor: icon === n ? ACCENT : 'transparent',
-              justifyContent: 'center',
-              alignItems: 'center',
-            }}
-          >
-            <Ionicons name={n} size={26} color={icon === n ? ACCENT : '#fff'} />
-          </Pressable>
-        ))}
-      </ScrollView>
-    </>
-  );
-}
-
-const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false }) {
-  const { C, ACCENT, s } = useTheme();
-  const [height, setHeight] = useState(180);
-  const [vol, setVol] = useState(50);
-  const p = useRef(new Animated.Value(0.5)).current;
-  const heightRef = useRef(180);
-  heightRef.current = height;
-  const horizRef = useRef(false);
-  horizRef.current = !!horizontal;
-  const lastSent = useRef(0);
-  const lastV = useRef(-1);
-  const dragging = useRef(false);
-  const holdUntil = useRef(0);
-
-  const send = (v) => {
-    fetch(api(`/control?action=vol_set&val=${v}`)).catch(() => { });
-    lastSent.current = Date.now();
-    holdUntil.current = Date.now() + 1500;
-  };
-  const sendVol = (v) => {
-    lastV.current = v;
-    if (Date.now() - lastSent.current > 80) send(v);
-  };
-
-  useEffect(() => {
-    let alive = true;
-    let t;
-    const poll = async () => {
-      try {
-        if (!dragging.current && Date.now() > holdUntil.current) {
-          const r = await fetch(api('/volume'));
-          const d = await r.json();
-          if (alive && typeof d.volume === 'number' && !dragging.current && Date.now() > holdUntil.current) {
-            lastV.current = d.volume;
-            setVol(d.volume);
-            p.setValue(d.volume / 100);
-          }
-        }
-      } catch (e) { }
-      if (alive) t = setTimeout(poll, 400);
-    };
-    poll();
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, []);
-
-  const finish = () => {
-    dragging.current = false;
-    holdUntil.current = Date.now() + 1000;
-    if (lastV.current >= 0) send(lastV.current);
-  };
-
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (evt) => {
-        dragging.current = true;
-        const hz = horizRef.current;
-        const startY = hz ? evt.nativeEvent.locationX : evt.nativeEvent.locationY;
-        const h = heightRef.current || 180;
-        const t = Math.max(0, Math.min(1, hz ? startY / h : 1 - startY / h));
-        p.setValue(t);
-        const v = Math.round(t * 100);
-        setVol(v);
-        sendVol(v);
-        pan.startY = startY;
-      },
-      onPanResponderMove: (evt, g) => {
-        dragging.current = true;
-        const h = heightRef.current || 180;
-        const hz = horizRef.current;
-        const currentY = pan.startY + (hz ? g.dx : g.dy);
-        const t = Math.max(0, Math.min(1, hz ? currentY / h : 1 - currentY / h));
-        p.setValue(t);
-        const v = Math.round(t * 100);
-        if (v !== lastV.current) {
-          setVol(v);
-          sendVol(v);
-        }
-      },
-      onPanResponderRelease: () => finish(),
-      onPanResponderTerminate: () => finish(),
-    })
-  ).current;
-
-  const THUMB_SIZE = 20;
-  const fillHeight = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [0, height] }), [p, height]);
-  const thumbY = useMemo(
-    () => p.interpolate({ inputRange: [0, 1], outputRange: [height - THUMB_SIZE, 0] }),
-    [p, height]
-  );
-
-  const thumbX = useMemo(
-    () => p.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, height - THUMB_SIZE)] }),
-    [p, height]
-  );
-
-  if (horizontal) {
-    return (
-      <View style={s.volRow}>
-        <Ionicons name="volume-low" size={20} color={C.sub} style={{ marginRight: 10 }} />
-        <View
-          style={s.volTrackTouchHor}
-          onLayout={(e) => {
-            const w = e.nativeEvent.layout.width;
-            if (w > 0) setHeight(w);
-          }}
-          {...pan.panHandlers}
-        >
-          <View style={s.volTrackBgHor} pointerEvents="none">
-            <Animated.View style={[s.volTrackFillHor, { width: fillHeight }]} />
-          </View>
-          <Animated.View style={[s.volThumbHor, { transform: [{ translateX: thumbX }] }]} pointerEvents="none" />
-        </View>
-        <Ionicons name="volume-high" size={20} color={C.sub} style={{ marginLeft: 10 }} />
-      </View>
-    );
-  }
-
-  return (
-    <View style={s.volCol}>
-      <Ionicons name="volume-high" size={20} color={C.sub} style={{ marginBottom: 8 }} />
-      <View
-        style={s.volTrackTouchVert}
-        onLayout={(e) => {
-          const h = e.nativeEvent.layout.height;
-          if (h > 0) setHeight(h);
-        }}
-        {...pan.panHandlers}
-      >
-        <View style={s.volTrackBgVert} pointerEvents="none">
-          <Animated.View style={[s.volTrackFillVert, { height: fillHeight }]} />
-        </View>
-        <Animated.View style={[s.volThumbVert, { transform: [{ translateY: thumbY }] }]} pointerEvents="none" />
-      </View>
-      <Ionicons name="volume-low" size={20} color={C.sub} style={{ marginTop: 8 }} />
-    </View>
-  );
-});
-
-function TabEditor({ initial, onSave, onDelete, onClose }) {
-  const { C, ACCENT, RED, s, ed } = useTheme();
-  const [title, setTitle] = useState(initial.title);
-  const [ids, setIds] = useState(initial.items.filter((id) => ALL_ITEMS[id]));
-  const [cat, setCat] = useState(initial.items.length ? 'sel' : CATS[0].key);
-  const [icon, setIcon] = useState(initial.icon || 'star-outline');
-  const [picking, setPicking] = useState(false);
-  const isNew = !initial.id;
-
-  const toggle = (id) => setIds((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]));
-  const move = (id, d) =>
-    setIds((a) => {
-      const i = a.indexOf(id);
-      const j = i + d;
-      if (i < 0 || j < 0 || j >= a.length) return a;
-      const b = [...a];
-      [b[i], b[j]] = [b[j], b[i]];
-      return b;
-    });
-
-  const list =
-    cat === 'sel'
-      ? ids.map((id) => ALL_ITEMS[id]).filter(Boolean)
-      : (CATS.find((c) => c.key === cat) || CATS[0]).items;
-
-  const confirmDelete = () =>
-    Alert.alert('Sekmeyi sil', `"${title || 'Sekme'}" silinsin mi?`, [
-      { text: 'Vazgeç', style: 'cancel' },
-      { text: 'Sil', style: 'destructive', onPress: onDelete },
-    ]);
-
-  return (
-    <Modal
-      visible
-      animationType="fade"
-      statusBarTranslucent
-      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-      onRequestClose={onClose}
-    >
-      <SafeAreaView style={ed.screen} edges={['top', 'bottom', 'left', 'right']}>
-        <View style={ed.head}>
-          <View style={ed.inputWrap}>
-            <Pressable onPress={() => setPicking((p) => !p)} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Ionicons name={icon} size={22} color={ACCENT} />
-              <Ionicons name={picking ? 'chevron-up' : 'chevron-down'} size={12} color={C.sub} style={{ marginLeft: 3 }} />
-            </Pressable>
-            <TextInput
-              style={ed.input}
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Sekme adı"
-              placeholderTextColor={C.dim}
-              maxLength={20}
-            />
-          </View>
-          {!isNew && (
-            <Pressable style={[ed.hBtn, ed.hBtnDanger]} onPress={confirmDelete}>
-              <Ionicons name="trash-outline" size={16} color={RED} />
-            </Pressable>
-          )}
-          <Pressable style={ed.hBtn} onPress={onClose}>
-            <Text style={ed.hText}>İptal</Text>
-          </Pressable>
-          <Pressable style={[ed.hBtn, ed.hBtnPrimary]} onPress={() => onSave(title.trim() || 'Yeni Sekme', ids, icon)}>
-            <Text style={[ed.hText, { color: C.onAccent }]}>Kaydet</Text>
-          </Pressable>
-        </View>
-
-        {picking ? (
-          <IconPicker
-            icon={icon}
-            onPick={(n) => {
-              setIcon(n);
-              setPicking(false);
+      {edit ? (
+        <ScrollView scrollEnabled={!lock} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <Reorderable
+            style={s.grid}
+            keys={list.map((it) => it.id)}
+            onReorder={onReorder}
+            onDragChange={setLock}
+            renderItem={(id, begin) => {
+              const it = list.find((x) => x.id === id);
+              return it ? <EditTile item={it} width={tileW} begin={begin} onRemove={() => onRemove(id)} /> : null;
             }}
           />
-        ) : (
-          <>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ed.catRow}>
-              <Pressable onPress={() => setCat('sel')} style={[ed.cat, cat === 'sel' && ed.catActive]}>
-                <Ionicons name="checkmark-circle-outline" size={15} color={cat === 'sel' ? C.onAccent : C.sub} />
-                <Text style={[ed.catText, cat === 'sel' && { color: C.onAccent }]}>Seçilenler ({ids.length})</Text>
-              </Pressable>
-              {CATS.map((c) => (
-                <Pressable key={c.key} onPress={() => setCat(c.key)} style={[ed.cat, cat === c.key && ed.catActive]}>
-                  <Ionicons name={c.icon} size={15} color={cat === c.key ? C.onAccent : C.sub} />
-                  <Text style={[ed.catText, cat === c.key && { color: C.onAccent }]}>{c.title}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-
-            <ScrollView contentContainerStyle={ed.grid}>
-              {list.length === 0 && <Text style={s.emptyText}>Henüz eleman seçmedin. Bir kategoriye geçip dokunarak ekle.</Text>}
-              {list.map((it) => {
-                const idx = ids.indexOf(it.id);
-                const on = idx >= 0;
-                return (
-                  <Pressable key={it.id} onPress={() => toggle(it.id)} style={[ed.tile, on && ed.tileOn]}>
-                    <Icon item={it} size={22} color={tintOf(it, RED, '#fff')} />
-                    <Text style={ed.tileLabel} numberOfLines={1}>
-                      {it.label}
-                    </Text>
-                    {on && (
-                      <View style={ed.badge}>
-                        <Text style={ed.badgeText}>{idx + 1}</Text>
-                      </View>
-                    )}
-                    {cat === 'sel' && (
-                      <View style={ed.arrows}>
-                        <Pressable style={ed.arrow} onPress={() => move(it.id, -1)} hitSlop={4}>
-                          <Ionicons name="chevron-back" size={16} color="#fff" />
-                        </Pressable>
-                        <Pressable style={ed.arrow} onPress={() => move(it.id, 1)} hitSlop={4}>
-                          <Ionicons name="chevron-forward" size={16} color="#fff" />
-                        </Pressable>
-                      </View>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </>
-        )}
-      </SafeAreaView>
-    </Modal>
-  );
-}
-
-const MediaProgress = React.memo(function MediaProgress({ position, duration, isPlaying, trackKey, fetchedAt, onSeek }) {
-  const { s } = useTheme();
-  const [width, setWidth] = useState(0);
-  const [shown, setShown] = useState(0);
-  const p = useRef(new Animated.Value(0)).current;
-  const thumb = useRef(new Animated.Value(0)).current;
-  const clock = useRef({ pos: 0, at: Date.now(), playing: false, dur: 0, key: '' });
-  const drag = useRef({ active: false, startX: 0, t: 0, hold: 0 });
-  const widthRef = useRef(0);
-  widthRef.current = width;
-  const onSeekRef = useRef(onSeek);
-  onSeekRef.current = onSeek;
-
-  const nowPos = () => {
-    const c = clock.current;
-    return Math.max(0, Math.min(c.dur, c.pos + (c.playing ? (Date.now() - c.at) / 1000 : 0)));
-  };
-
-  const run = useCallback(() => {
-    const c = clock.current;
-    p.stopAnimation();
-    const cur = c.dur > 0 ? nowPos() / c.dur : 0;
-    p.setValue(cur);
-    if (c.playing && c.dur > 0 && cur < 1) {
-      Animated.timing(p, {
-        toValue: 1,
-        duration: Math.max(50, (c.dur - nowPos()) * 1000),
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [p]);
-
-  useEffect(() => {
-    const c = clock.current;
-    if (drag.current.active) return;
-    const incoming = position || 0;
-    const trackChanged = c.key !== trackKey;
-    const expected = nowPos();
-    const diff = incoming - expected;
-
-    if (!trackChanged && Date.now() < drag.current.hold) {
-      if (c.playing !== isPlaying) {
-        c.pos = expected;
-        c.at = Date.now();
-        c.playing = isPlaying;
-        run();
-      }
-      return;
-    }
-
-    const changed = trackChanged || c.dur !== duration || c.playing !== isPlaying;
-    if (changed || Math.abs(diff) > 1.2) {
-      const pausing = c.playing && !isPlaying && !trackChanged && Math.abs(diff) <= 1.5;
-      c.pos = pausing ? expected : incoming;
-      c.at = pausing ? Date.now() : fetchedAt || Date.now();
-      c.dur = duration || 0;
-      c.playing = isPlaying;
-      c.key = trackKey;
-      run();
-      setShown(Math.floor(nowPos()));
-    } else if (Math.abs(diff) > 0.3) {
-      c.pos = expected + diff * 0.5;
-      c.at = Date.now();
-      run();
-    }
-  }, [fetchedAt, position, duration, isPlaying, trackKey, run]);
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      if (drag.current.active) return;
-      const sec = Math.floor(nowPos());
-      setShown((v) => (v === sec ? v : sec));
-    }, 250);
-    return () => {
-      clearInterval(id);
-      p.stopAnimation();
-    };
-  }, [p]);
-
-  const posFromX = (x) => {
-    const d = clock.current.dur;
-    const w = widthRef.current;
-    if (!d || !w) return null;
-    return Math.max(0, Math.min(d, (x / w) * d));
-  };
-
-  const showThumb = (v) =>
-    Animated.timing(thumb, { toValue: v, duration: 120, useNativeDriver: true }).start();
-
-  const finish = (seek) => {
-    const d = drag.current;
-    if (!d.active) return;
-    d.active = false;
-    showThumb(0);
-    const c = clock.current;
-    c.pos = d.t;
-    c.at = Date.now();
-    d.hold = Date.now() + 2500;
-    run();
-    if (seek) onSeekRef.current(d.t);
-  };
-
-  const pan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (evt) => {
-        const d = drag.current;
-        d.startX = evt.nativeEvent.locationX;
-        const t = posFromX(d.startX);
-        if (t == null) return;
-        d.active = true;
-        d.t = t;
-        p.stopAnimation();
-        p.setValue(t / clock.current.dur);
-        setShown(Math.floor(t));
-        showThumb(1);
-      },
-      onPanResponderMove: (evt, g) => {
-        const d = drag.current;
-        if (!d.active) return;
-        const t = posFromX(d.startX + g.dx);
-        if (t == null) return;
-        d.t = t;
-        p.setValue(t / clock.current.dur);
-        setShown(Math.floor(t));
-      },
-      onPanResponderRelease: () => finish(true),
-      onPanResponderTerminate: () => finish(true),
-    })
-  ).current;
-
-  const fillX = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }), [p, width]);
-  const thumbX = useMemo(
-    () => p.interpolate({ inputRange: [0, 1], outputRange: [-THUMB / 2, width - THUMB / 2] }),
-    [p, width]
-  );
-  const thumbScale = thumb.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
-
-  return (
-    <View style={s.progressRow}>
-      <Text style={s.timeSmall}>{fmt(shown)}</Text>
-      <View style={s.progressTouch} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} {...pan.panHandlers}>
-        <View style={s.progressBg} pointerEvents="none">
-          <Animated.View style={[s.progressFill, { width: '100%', transform: [{ translateX: fillX }] }]} />
-        </View>
-        <Animated.View
-          pointerEvents="none"
-          style={[s.thumb, { opacity: thumb, transform: [{ translateX: thumbX }, { scale: thumbScale }] }]}
-        />
-      </View>
-      <Text style={s.timeSmall}>{fmt(duration || 0)}</Text>
-    </View>
-  );
-});
-
-const MarqueeText = React.memo(function MarqueeText({ text, style, speed = 42, gap = 36, pauseMs = 100, align = 'left' }) {
-  const [boxW, setBoxW] = useState(0);
-  const [textW, setTextW] = useState(0);
-  const x = useRef(new Animated.Value(0)).current;
-  const value = text || ' ';
-  const shouldScroll = boxW > 0 && textW > boxW + 2;
-
-  useEffect(() => {
-    x.stopAnimation();
-    x.setValue(0);
-    if (!shouldScroll) return;
-    let alive = true;
-    let pauseTimer;
-    const dist = textW + gap;
-    const dur = Math.max(1000, (dist / speed) * 1000);
-
-    const runCycle = () => {
-      if (!alive) return;
-      x.setValue(0);
-      Animated.timing(x, {
-        toValue: -dist,
-        duration: dur,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (!alive || !finished) return;
-        x.setValue(0);
-        pauseTimer = setTimeout(runCycle, pauseMs);
-      });
-    };
-
-    runCycle();
-    return () => {
-      alive = false;
-      clearTimeout(pauseTimer);
-      x.stopAnimation();
-    };
-  }, [value, boxW, textW, shouldScroll, speed, gap, pauseMs, x]);
-
-  return (
-    <View
-      style={{ width: '100%', overflow: 'hidden' }}
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0 && Math.abs(w - boxW) > 1) setBoxW(w);
-      }}
-    >
-      <View
-        pointerEvents="none"
-        style={{ position: 'absolute', left: 0, top: 0, width: 9999, opacity: 0, flexDirection: 'row' }}
-      >
-        <Text
-          style={[style, { flexShrink: 0 }]}
-          numberOfLines={1}
-          onLayout={(e) => {
-            const w = e.nativeEvent.layout.width;
-            if (w > 0 && Math.abs(w - textW) > 1) setTextW(w);
-          }}
-        >
-          {value}
-        </Text>
-      </View>
-
-      {shouldScroll ? (
-        <Animated.View style={{ flexDirection: 'row', alignItems: 'center', width: textW * 2 + gap + 20, transform: [{ translateX: x }] }}>
-          <Text style={[style, { flexShrink: 0 }]} numberOfLines={1}>
-            {value}
-          </Text>
-          <Text style={[style, { flexShrink: 0, marginLeft: gap }]} numberOfLines={1}>
-            {value}
-          </Text>
-        </Animated.View>
+          {list.length === 0 ? <Text style={s.emptyText}>Hiç tuş kalmadı. “Varsayılan” ile geri getirebilirsiniz.</Text> : null}
+        </ScrollView>
       ) : (
-        <View style={{ alignItems: align === 'center' ? 'center' : 'flex-start' }}>
-          <Text style={style} numberOfLines={1}>
-            {value}
-          </Text>
-        </View>
+        <FlatList
+          key={`grid-${cols}`}
+          data={data}
+          numColumns={cols}
+          keyExtractor={keyExtractor}
+          renderItem={renderGridItem}
+          contentContainerStyle={s.gridFlat}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={12}
+          windowSize={7}
+          ListEmptyComponent={emptyText ? <Text style={s.emptyText}>{emptyText}</Text> : null}
+        />
       )}
     </View>
   );
 });
 
-const LyricsBox = React.memo(function LyricsBox({ lyrics, pos, isPlaying = false, trackKey, fullscreen = false, bottomPadding = 110, isLandscape = false, onClose }) {
-  const { C, ACCENT, s } = useTheme();
-  const [, setLocalTick] = useState(0);
-  const [showLyricsSync, setShowLyricsSync] = useState(false);
-  const clockKey = trackKey || (lyrics && lyrics.key);
-  const positionClock = useRef({ pos, inputPos: pos, at: Date.now(), key: clockKey, isPlaying });
-  const lyricsScrollRef = useRef(null);
-  const lyricsLineOffsets = useRef([]);
-  const lyricsViewportHeight = useRef(0);
-  const pendingLyricsScroll = useRef(null);
-  const userLyricsScroll = useRef(false);
-  const lyricsTouchStart = useRef(null);
-  const lyricsTouchMoved = useRef(false);
-  const clockNow = Date.now();
-  const clock = positionClock.current;
-  if (clock.key !== clockKey || clock.isPlaying !== isPlaying) {
-    positionClock.current = { pos, inputPos: pos, at: clockNow, key: clockKey, isPlaying };
-  } else if (clock.inputPos !== pos) {
-    const expectedPos = clock.pos + (clock.isPlaying ? (clockNow - clock.at) / 1000 : 0);
-    const difference = pos - expectedPos;
-    const correctedPos = !isPlaying || Math.abs(difference) > 2.5 ? pos : expectedPos + difference * 0.2;
-    positionClock.current = { pos: correctedPos, inputPos: pos, at: clockNow, key: clockKey, isPlaying };
-  }
-  useEffect(() => {
-    if (!isPlaying) return undefined;
-    const timer = setInterval(() => setLocalTick((tick) => tick + 1), 100);
-    return () => clearInterval(timer);
-  }, [isPlaying]);
-  const displayPos = isPlaying
-    ? positionClock.current.pos + Math.max(0, clockNow - positionClock.current.at) / 1000
-    : positionClock.current.pos;
-  const lines = lyrics && lyrics.status === 'ok' && Array.isArray(lyrics.lines) ? lyrics.lines : [];
-  let idx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].t <= displayPos + 0.25) idx = i;
-    else break;
-  }
-  const show = (i) => (i >= 0 && i < lines.length ? lines[i].text || '♪' : ' ');
-  const lineAnim = useRef(new Animated.Value(1)).current;
-  const wordAnim = useRef(new Animated.Value(1)).current;
-  const lineStart = idx >= 0 ? lines[idx].t : lines.length ? lines[0].t : 0;
-  const lineEnd = idx >= 0 && lines[idx + 1] ? lines[idx + 1].t : lineStart + 4;
-  const lineDuration = Math.max(0.5, lineEnd - lineStart);
-  const lineProgress = idx >= 0 ? Math.max(0, Math.min(0.999, (displayPos - lineStart) / lineDuration)) : 0;
-  const currentText = idx >= 0 ? show(idx) : fullscreen && lines.length ? show(0) : '♪';
-  const currentWords = currentText.match(/\s+|[^\s]+/g) || ['♪'];
-  const wordCount = currentWords.filter((word) => !/^\s+$/.test(word)).length;
-  const activeWordIndex = wordCount ? Math.min(wordCount - 1, Math.floor(lineProgress * wordCount)) : -1;
-  useEffect(() => {
-    lineAnim.setValue(0);
-    const animation = Animated.timing(lineAnim, {
-      toValue: 1,
-      duration: 280,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [idx, lyrics && lyrics.key, lineAnim]);
-  const wordTransitionDuration = Math.max(75, Math.min(170, (lineDuration / Math.max(1, wordCount)) * 650));
-  useEffect(() => {
-    wordAnim.setValue(0);
-    const animation = Animated.timing(wordAnim, {
-      toValue: 1,
-      duration: wordTransitionDuration,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [idx, activeWordIndex, lineDuration, lyrics && lyrics.key, wordAnim, wordTransitionDuration]);
-  const wordOpacity = useMemo(() => wordAnim.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }), [wordAnim]);
-  const renderCurrentWords = () => {
-    let wordIndex = 0;
-    return currentWords.map((word, i) => {
-      if (/^\s+$/.test(word)) return word;
-      const currentIndex = wordIndex;
-      wordIndex += 1;
-      const active = currentIndex === activeWordIndex;
-      const passed = currentIndex < activeWordIndex;
-      return (
-        <Animated.Text
-          key={`word-${i}`}
-          style={{
-            color: active ? ACCENT : passed ? C.text : C.sub,
-            opacity: active ? wordOpacity : passed ? 0.84 : 0.58,
-            fontWeight: active ? '900' : undefined,
-          }}
-        >
-          {word}
-        </Animated.Text>
-      );
-    });
-  };
-  const lineOpacity = useMemo(() => lineAnim.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }), [lineAnim]);
-  const lineTranslateY = useMemo(() => lineAnim.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }), [lineAnim]);
-  const lineTransitionStyle = useMemo(
-    () => ({ opacity: lineOpacity, transform: [{ translateY: lineTranslateY }] }),
-    [lineOpacity, lineTranslateY]
-  );
-  const scrollToLyricsLine = useCallback((lineIndex, animated = true) => {
-    const targetIndex = Math.max(0, Math.min(lines.length - 1, lineIndex));
-    const lineY = lyricsLineOffsets.current[targetIndex];
-    if (!Number.isFinite(lineY)) {
-      pendingLyricsScroll.current = targetIndex;
-      return;
-    }
-    pendingLyricsScroll.current = null;
-    const targetY = Math.max(0, lineY - Math.max(0, (lyricsViewportHeight.current - 60) / 2));
-    lyricsScrollRef.current?.scrollTo({ y: targetY, animated });
-  }, [lines.length]);
-  const syncLyricsToPlayback = useCallback(() => {
-    userLyricsScroll.current = false;
-    setShowLyricsSync(false);
-    requestAnimationFrame(() => scrollToLyricsLine(Math.max(0, idx)));
-  }, [idx, scrollToLyricsLine]);
-  useEffect(() => {
-    if (!fullscreen || userLyricsScroll.current || idx < 0) return;
-    requestAnimationFrame(() => scrollToLyricsLine(idx));
-  }, [fullscreen, idx, scrollToLyricsLine]);
-  if (!lines.length) return null;
-  if (fullscreen) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          width: '100%',
-          paddingLeft: isLandscape ? 100 : 16,
-          paddingTop: 10,
-          paddingRight: isLandscape ? 50 : 16,
-          paddingBottom: 100,
-        }}
-      >
-        <Pressable
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Tam ekran şarkı sözlerini kapat"
-          style={StyleSheet.absoluteFill}
-        />
-        <ScrollView
-          ref={lyricsScrollRef}
-          style={{ flex: 1, width: '100%' }}
-          contentContainerStyle={{ paddingTop: 12, paddingBottom: 24 }}
-          showsVerticalScrollIndicator
-          scrollEventThrottle={16}
-          onLayout={(event) => {
-            lyricsViewportHeight.current = event.nativeEvent.layout.height;
-            if (pendingLyricsScroll.current !== null) {
-              const targetIndex = pendingLyricsScroll.current;
-              requestAnimationFrame(() => scrollToLyricsLine(targetIndex, false));
-            }
-          }}
-          onScrollBeginDrag={() => {
-            userLyricsScroll.current = true;
-            setShowLyricsSync(true);
-            lyricsTouchMoved.current = true;
-          }}
-          onTouchStart={(event) => {
-            const { pageX, pageY } = event.nativeEvent;
-            lyricsTouchStart.current = { pageX, pageY };
-            lyricsTouchMoved.current = false;
-          }}
-          onTouchMove={(event) => {
-            if (!lyricsTouchStart.current) return;
-            const { pageX, pageY } = event.nativeEvent;
-            if (Math.abs(pageX - lyricsTouchStart.current.pageX) > 10 || Math.abs(pageY - lyricsTouchStart.current.pageY) > 10) {
-              lyricsTouchMoved.current = true;
-              userLyricsScroll.current = true;
-              setShowLyricsSync(true);
-            }
-          }}
-          onTouchEnd={() => {
-            if (!lyricsTouchMoved.current && onClose) onClose();
-            lyricsTouchStart.current = null;
-          }}
-        >
-          {lines.map((line, lineIdx) => {
-            const active = lineIdx === idx;
-            const distance = Math.abs(lineIdx - idx);
-            return (
-              <Animated.Text
-                key={`${line.t}-${lineIdx}`}
-                onLayout={(event) => {
-                  lyricsLineOffsets.current[lineIdx] = event.nativeEvent.layout.y;
-                  if (lineIdx === pendingLyricsScroll.current || (active && !userLyricsScroll.current)) {
-                    requestAnimationFrame(() => scrollToLyricsLine(lineIdx, false));
-                  }
-                }}
-                style={[
-                  active ? s.lyricCur : s.lyricSide,
-                  active ? [
-                    {
-                      fontSize: isLandscape ? 30 : 25,
-                      lineHeight: isLandscape ? 50 : 50,
-                      opacity: 1,
-                      fontWeight: '900',
-                      marginVertical: 10,
-                      textAlign: 'left',
-                      width: '100%',
-                    },
-                    lineTransitionStyle,
-                  ] : {
-                    fontSize: isLandscape ? 25 : 22,
-                    lineHeight: isLandscape ? 25 : 50,
-                    opacity: distance === 1 ? 0.72 : 0.45,
-                    fontWeight: '500',
-                    marginVertical: 10,
-                    textAlign: 'left',
-                    width: '100%',
-                  },
-                ]}
-              >
-                {active ? renderCurrentWords() : line.text || '♪'}
-              </Animated.Text>
-            );
-          })}
-        </ScrollView>
-        {showLyricsSync && (
-          <Pressable
-            onPress={syncLyricsToPlayback}
-            accessibilityRole="button"
-            accessibilityLabel="Çalan şarkı sözüne eşitle"
-            style={{
-              position: 'absolute',
-              top: 10,
-              right: 12,
-              zIndex: 2,
-              elevation: 2,
-              flexDirection: 'row',
-              alignItems: 'center',
-              paddingHorizontal: 14,
-              paddingVertical: 10,
-              borderRadius: 22,
-              borderWidth: 1,
-              borderColor: C.line,
-              backgroundColor: C.card,
-            }}
-          >
-            <Ionicons name="sync-outline" size={18} color={ACCENT} />
-            <Text style={{ color: C.text, fontSize: 13, fontWeight: '700', marginLeft: 6 }}>Eşitle</Text>
-          </Pressable>
-        )}
-      </View>
-    );
-  }
-  return (
-    <View style={s.lyricsBox}>
-      <Text style={s.lyricSide} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>{show(idx - 1)}</Text>
-      <Animated.Text style={[s.lyricCur, lineTransitionStyle]} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.6}>
-        {renderCurrentWords()}
-      </Animated.Text>
-      <Text style={s.lyricSide} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>{show(idx + 1)}</Text>
-    </View>
-  );
-});
-
-function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
-  const { C, ACCENT, RED, s, shape, railActive } = useTheme();
+function AppInner({
+  settings,
+  updateSettings,
+  resetSettings,
+  settingsLoaded,
+  serverUrl,
+  onOpenOnboarding,
+  connected,
+  onConnectedChange,
+  macros,
+  onSaveMacros,
+  customTabs,
+  tabsLoaded,
+  onSaveTabs,
+}) {
+  const { C, ACCENT, RED, s, shape, railActive, classicUi } = useTheme();
+  const r = useResponsive();
   const [pageKey, setPageKey] = useState('home');
   const [menuOpen, setMenuOpen] = useState(false);
-  const [serverUrl, setServerUrlState] = useState(() => getServerUrl());
+  const [clipboardOpen, setClipboardOpen] = useState(false);
+  const [macroOpen, setMacroOpen] = useState(false);
+  const macrosRef = useRef(macros);
 
   useEffect(() => {
-    return subscribeServerUrl((nextUrl) => {
-      setServerUrlState(nextUrl);
-    });
-  }, []);
-  const { width: winW, height: winH } = useWindowDimensions();
-  const portrait = winH > winW;
-  const narrow = winW < 500;
+    macrosRef.current = macros;
+  }, [macros]);
+
+  const portrait = r.isPortrait;
+  const narrow = r.width < 500;
   const navigated = useRef(false);
-  const lastTouch = useRef(Date.now());
+  const [dimmed, setDimmed] = useState(false);
+  const dimTimerRef = useRef(null);
   const [hist, setHist] = useState({});
   const [perfState, setPerfState] = useState({ data: null, missing: false });
   const hapticsRef = useRef(true);
   hapticsRef.current = settings.ui.haptics;
+
   useEffect(() => {
     setSoundEnabled(settings.ui.sounds !== false);
   }, [settings.ui.sounds]);
-  const [now, setNow] = useState(Date.now());
-  const [connected, setConnected] = useState(false);
+
   const [stats, setStats] = useState(null);
   const [toast, setToast] = useState(null);
   const [contentW, setContentW] = useState(0);
@@ -1577,131 +937,139 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     toastTimer.current = setTimeout(() => setToast(null), 2600);
   }, []);
 
-  const [customTabs, setCustomTabs] = useState([]);
-  const [tabsLoaded, setTabsLoaded] = useState(false);
+  const handleSaveMacros = useCallback(
+    async (nextMacros) => {
+      const ok = await onSaveMacros(nextMacros);
+      if (!ok) {
+        showToast('Makrolar önbelleğe kaydedildi (PC bağlantısı bekleniyor)');
+      }
+    },
+    [onSaveMacros, showToast]
+  );
   const [editor, setEditor] = useState(null);
   const [railDrag, setRailDrag] = useState(false);
   const [undo, setUndo] = useState(null);
   const undoTimer = useRef(null);
 
-  useEffect(() => {
-    return () => {
+  useEffect(
+    () => () => {
       clearTimeout(toastTimer.current);
       clearTimeout(undoTimer.current);
-    };
-  }, []);
+      clearTimeout(dimTimerRef.current);
+    },
+    []
+  );
+
+  const resetDimTimer = useCallback(() => {
+    clearTimeout(dimTimerRef.current);
+    setDimmed(false);
+    const mins = settings.dim && settings.dim.after ? settings.dim.after : 0;
+    if (pageKey === 'home' && mins > 0) {
+      dimTimerRef.current = setTimeout(() => setDimmed(true), mins * 60000);
+    }
+  }, [pageKey, settings.dim]);
 
   useEffect(() => {
-    let alive = true;
-    let t;
-    const load = async () => {
-      try {
-        const r = await fetch(api('/tabs'));
-        const d = await r.json();
-        if (!alive) return;
-        if (Array.isArray(d.tabs)) {
-          setCustomTabs(d.tabs);
-          setTabsLoaded(true);
-          return;
-        }
-      } catch (e) { }
-      if (alive) t = setTimeout(load, 2000);
-    };
-    load();
-    return () => {
-      alive = false;
-      clearTimeout(t);
-    };
-  }, [serverUrl]);
+    resetDimTimer();
+    return () => clearTimeout(dimTimerRef.current);
+  }, [resetDimTimer]);
 
   const saveTabs = useCallback(
     (tabs) => {
-      setCustomTabs(tabs);
-      fetch(api('/tabs'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tabs }),
-      })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.status !== 'success') showToast('Sekmeler kaydedilemedi');
-        })
-        .catch(() => showToast('Sekmeler kaydedilemedi: bağlantı yok'));
+      onSaveTabs(tabs).then((ok) => {
+        if (!ok) showToast('Sekmeler önbelleğe kaydedildi (PC bağlantısı bekleniyor)');
+      });
     },
-    [showToast]
+    [onSaveTabs, showToast]
   );
 
-  const openNewTab = () => {
-    if (!tabsLoaded) return showToast('Sunucuya bağlanınca sekme oluşturabilirsin');
-    setEditor({ id: null, title: '', items: [] });
-  };
-  const openEditTab = (tab) => setEditor({ id: tab.id, title: tab.title, items: tab.items, icon: tab.icon });
+  const goPage = useCallback((key) => {
+    navigated.current = true;
+    setPageKey(key);
+  }, []);
 
-  const onSaveTab = (title, items, icon) => {
-    if (editor.id) {
-      saveTabs(customTabs.map((t) => (t.id === editor.id ? { ...t, title, items, icon } : t)));
-    } else {
-      const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      saveTabs([...customTabs, { id, title, items, icon }]);
-      goPage(id);
+  const openNewTab = useCallback(() => {
+    if (!tabsLoaded) {
+      showToast('Sunucuya bağlanınca sekme oluşturabilirsiniz');
+      return;
     }
-    setEditor(null);
-  };
-  const onDeleteTab = () => {
+    setEditor({ id: null, title: '', items: [] });
+  }, [tabsLoaded, showToast]);
+
+  const openEditTab = useCallback((tab) => setEditor({ id: tab.id, title: tab.title, items: tab.items, icon: tab.icon }), []);
+
+  const onSaveTab = useCallback(
+    (title, items, icon) => {
+      if (editor && editor.id) {
+        saveTabs(customTabs.map((t) => (t.id === editor.id ? { ...t, title, items, icon } : t)));
+      } else {
+        const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        saveTabs([...customTabs, { id, title, items, icon }]);
+        goPage(id);
+      }
+      setEditor(null);
+    },
+    [editor, customTabs, saveTabs, goPage]
+  );
+
+  const onDeleteTab = useCallback(() => {
+    if (!editor) return;
     saveTabs(customTabs.filter((t) => t.id !== editor.id));
     setPageKey('home');
     setEditor(null);
-  };
+  }, [editor, customTabs, saveTabs]);
 
   const orientPref = (settings.ui && settings.ui.orientation) || 'auto';
   useEffect(() => {
-    if (orientPref === 'landscape') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => { });
-    else if (orientPref === 'portrait') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => { });
-    else ScreenOrientation.unlockAsync().catch(() => { });
+    if (orientPref === 'landscape') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    else if (orientPref === 'portrait') ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    else ScreenOrientation.unlockAsync().catch(() => {});
   }, [orientPref]);
 
   useEffect(() => {
-    const tick = setInterval(() => setNow(Date.now()), 500);
-
     let alive = true;
     let tMedia;
-
-    const getJson = async (path, ms) => {
-      const ctrl = new AbortController();
-      const to = setTimeout(() => ctrl.abort(), ms);
-      try {
-        const r = await fetch(api(path), { signal: ctrl.signal });
-        return await r.json();
-      } finally {
-        clearTimeout(to);
-      }
-    };
+    let activeCtrl = null;
+    let failCount = 0;
 
     const pollMedia = async () => {
+      if (!alive) return;
+      activeCtrl = new AbortController();
       try {
-        const d = await getJson('/media-info', 1500);
-        if (alive) {
-          setMedia((prev) => ({
-            ...d,
-            isPlaying: Date.now() < playHoldUntil.current ? prev.isPlaying : d.isPlaying,
-            fetchedAt: Date.now(),
-          }));
-          setConnected(true);
+        const { ok, data } = await fetchJson('/media-info', { timeout: 1800, signal: activeCtrl.signal });
+        if (!alive) return;
+        if (ok && data) {
+          failCount = 0;
+          onConnectedChange(true);
+          setMedia((prev) => {
+            const nextPlaying = Date.now() < playHoldUntil.current ? prev.isPlaying : Boolean(data.isPlaying);
+            return { ...data, isPlaying: nextPlaying, fetchedAt: Date.now() };
+          });
+        } else {
+          failCount = Math.min(5, failCount + 1);
+          onConnectedChange(false);
         }
-      } catch (e) {
-        if (alive) setConnected(false);
+      } catch (_e) {
+        if (alive) {
+          failCount = Math.min(5, failCount + 1);
+          onConnectedChange(false);
+        }
+      } finally {
+        activeCtrl = null;
       }
-      if (alive) tMedia = setTimeout(pollMedia, 1000);
+      if (alive) {
+        const delay = failCount >= 3 ? 2500 : 1000;
+        tMedia = setTimeout(pollMedia, delay);
+      }
     };
     pollMedia();
 
     return () => {
       alive = false;
       clearTimeout(tMedia);
-      clearTimeout(toastTimer.current);
-      clearInterval(tick);
+      if (activeCtrl) activeCtrl.abort();
     };
-  }, [serverUrl]);
+  }, [serverUrl, onConnectedChange]);
 
   const needPerfRef = useRef(false);
   const needPerf = pageKey === 'home' && PERF_WIDGETS.some((id) => !settings.widgets.hidden.includes(id));
@@ -1710,23 +1078,28 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   useEffect(() => {
     let alive = true;
     let t;
+    let activeCtrl = null;
     let lastStats = null;
-    const get = async (path) => {
-      const ctrl = new AbortController();
-      const to = setTimeout(() => ctrl.abort(), 2500);
+
+    const getSafe = async (path, signal) => {
       try {
-        const r = await fetch(api(path), { signal: ctrl.signal });
-        if (!r.ok) return { httpStatus: r.status };
-        return { data: await r.json() };
+        const { ok, status, data } = await fetchJson(path, { timeout: 2500, signal });
+        if (!ok) return { httpStatus: status };
+        return { data };
       } catch (e) {
         return {};
-      } finally {
-        clearTimeout(to);
       }
     };
+
     const poll = async () => {
+      if (!alive) return;
+      activeCtrl = new AbortController();
       const wantPerf = needPerfRef.current;
-      const [st, pf] = await Promise.all([get('/stats'), wantPerf ? get('/perf') : null]);
+      const [st, pf] = await Promise.all([
+        getSafe('/stats', activeCtrl.signal),
+        wantPerf ? getSafe('/perf', activeCtrl.signal) : Promise.resolve(null),
+      ]);
+      activeCtrl = null;
       if (!alive) return;
       if (st.data) {
         lastStats = st.data;
@@ -1742,45 +1115,73 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     return () => {
       alive = false;
       clearTimeout(t);
+      if (activeCtrl) activeCtrl.abort();
     };
-  }, [settings.statsMs, needPerf]);
+  }, [settings.statsMs, needPerf, serverUrl]);
 
   useEffect(() => {
     if (settingsLoaded && !navigated.current && settings.startPage && settings.startPage !== 'home') {
       setPageKey(settings.startPage);
     }
-  }, [settingsLoaded]);
-
-  const goPage = useCallback((key) => {
-    navigated.current = true;
-    setPageKey(key);
-  }, []);
+  }, [settingsLoaded, settings.startPage]);
 
   const onAction = useCallback(
     (item) => {
       const go = async () => {
         if (Platform.OS === 'android' && hapticsRef.current) Vibration.vibrate(8);
-        setRecents((r) => [item.id, ...r.filter((x) => x !== item.id)].slice(0, 12));
+        if (item.id === 'clipboard_sync') {
+          setClipboardOpen(true);
+          return;
+        }
+        if (item.id === 'macro_studio') {
+          setMacroOpen(true);
+          return;
+        }
+        if (item.action === 'run_macro' || item.id === 'run_macro') {
+          const macroStatus = getCachedMacroStatus();
+          if (macroStatus && macroStatus.running && macroStatus.activeMacroId === item.macroId) {
+            const stopRes = await stopMacro();
+            if (!stopRes || !stopRes.ok) {
+              showToast((stopRes && stopRes.message) || 'Makro durdurulamadı');
+            }
+            return;
+          }
+          const found = macrosRef.current.find((m) => m.id === item.macroId);
+          let res = await runMacro({ macroId: item.macroId });
+          if ((!res || !res.ok) && found) {
+            res = await runMacro({ graph: found });
+          }
+          if (!res || !res.ok) {
+            showToast((res && res.message) || 'Makro çalıştırılamadı');
+          }
+          return;
+        }
+        if (item.action === 'open_target' || item.id === 'open_target') {
+          const res = await sendCommand('open_target', { target: item.target });
+          if (res.status === 'unknown') showToast('Bu komut sunucuda yok — sunucuyu güncelleyin');
+          else if (res.message) showToast(res.message);
+          return;
+        }
+        setRecents((rList) => [item.id, ...rList.filter((x) => x !== item.id)].slice(0, 12));
         if ((item.id === 'next' || item.id === 'prev') && spotifyPlaybackContext.current) {
           try {
-            const r = await fetch(api('/spotify/skip'), {
+            const { data } = await fetchJson('/spotify/skip', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ direction: item.id === 'next' ? 'next' : 'previous' }),
+              body: { direction: item.id === 'next' ? 'next' : 'previous' },
+              timeout: 4000,
             });
-            const d = await r.json();
-            if (d.status !== 'success') showToast((d && d.message) || 'Şarkı değiştirilemedi');
+            if (!data || data.status !== 'success') showToast((data && data.message) || 'Şarkı değiştirilemedi');
           } catch (e) {
             showToast('Bağlantı yok');
           }
           return;
         }
         const res = await sendCommand(item.id);
-        if (res.status === 'unknown') showToast('Bu komut sunucuda yok — server.js/actions.js güncel mi?');
+        if (res.status === 'unknown') showToast('Bu komut sunucuda yok — sunucuyu güncelleyin');
         else if (res.message) showToast(res.message);
       };
       if (item.confirm) {
-        Alert.alert(item.label, 'Bu işlemi onaylıyor musun?', [
+        Alert.alert(item.label, 'Bu işlemi onaylıyor musunuz?', [
           { text: 'Vazgeç', style: 'cancel' },
           { text: 'Evet', style: 'destructive', onPress: go },
         ]);
@@ -1791,24 +1192,25 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     [showToast]
   );
 
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     sendCommand('play_pause');
     playHoldUntil.current = Date.now() + 1500;
     setMedia((m) => ({ ...m, isPlaying: !m.isPlaying, fetchedAt: Date.now() }));
-  };
+  }, []);
 
   const seekTo = useCallback((t) => {
-    fetch(api(`/seek?pos=${t.toFixed(1)}`)).catch(() => { });
+    fetchJson(`/seek?pos=${t.toFixed(1)}`, { timeout: 2500 }).catch(() => {});
   }, []);
 
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   const [listData, setListData] = useState({ contextName: '', contextUri: null, currentUri: null, tracks: [], error: '' });
+  const [listOpen, setListOpen] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
 
   const fetchSpotifyList = useCallback(async () => {
     setListLoading(true);
     try {
-      const r = await fetch(api('/spotify/playlist'));
-      const d = await r.json();
+      const { data: d } = await fetchJson('/spotify/playlist', { timeout: 7000 });
       if (d && d.status === 'ok') {
         const contextUri = d.contextUri || null;
         setListData({
@@ -1825,10 +1227,9 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
           error: '',
         });
         return d;
-      } else {
-        setListData((prev) => ({ ...prev, error: (d && d.message) || 'Liste alınamadı' }));
-        return null;
       }
+      setListData((prev) => ({ ...prev, error: (d && d.message) || 'Liste alınamadı' }));
+      return null;
     } catch (e) {
       setListData((prev) => ({ ...prev, error: 'Bağlantı yok' }));
       return null;
@@ -1841,8 +1242,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     if (!playlist || !playlist.id) return;
     setListLoading(true);
     try {
-      const r = await fetch(api(`/spotify/playlist/${encodeURIComponent(playlist.id)}/tracks`));
-      const d = await r.json();
+      const { data: d } = await fetchJson(`/spotify/playlist/${encodeURIComponent(playlist.id)}/tracks`, { timeout: 9000 });
       if (d && d.forbidden) {
         setListData((prev) => ({
           ...prev,
@@ -1850,7 +1250,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
           contextUri: d.contextUri || playlist.uri || prev.contextUri,
           currentUri: d.currentUri || null,
           tracks: [],
-          error: 'Spotify bu listenin öğelerini API üzerinden göstermiyor. Yalnızca sahibi olduğunuz veya ortak olduğunuz listeler okunabilir.',
+          error: d.message || 'Spotify bu listenin öğelerini API üzerinden göstermiyor.',
         }));
       } else if (d && d.status === 'ok') {
         setListData((prev) => {
@@ -1913,17 +1313,11 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         const contextUri =
           track.contextUri || (selectedPlaylist && selectedPlaylist.uri) || (listData && listData.contextUri) || null;
         const offsetIndex = Number.isInteger(track.contextPosition) ? track.contextPosition : trackIndex;
-        const r = await fetch(api('/spotify/play'), {
+        const { data: d } = await fetchJson('/spotify/play', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uri: track.uri,
-            contextUri,
-            uris: listUris,
-            offsetIndex,
-          }),
+          body: { uri: track.uri, contextUri, uris: listUris, offsetIndex },
+          timeout: 6000,
         });
-        const d = await r.json();
         if (d && d.status === 'success') {
           spotifyPlaybackContext.current = contextUri || (listUris.length > 1 ? 'queue' : null);
           const playlistId = spotifyPlaylistId(contextUri);
@@ -1931,23 +1325,15 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             setSelectedPlaylist((current) =>
               current && current.uri === contextUri
                 ? current
-                : {
-                    id: playlistId,
-                    uri: contextUri,
-                    name: listData.contextName || 'Liste',
-                  }
+                : { id: playlistId, uri: contextUri, name: listData.contextName || 'Liste' }
             );
           }
           playHoldUntil.current = Date.now() + 1500;
-          setListData((prev) => {
-            const tracks = prev.tracks.length > 0 ? prev.tracks : listData.tracks;
-            return {
-              ...prev,
-              currentUri: track.uri,
-              contextUri: prev.contextUri || contextUri,
-              tracks,
-            };
-          });
+          setListData((prev) => ({
+            ...prev,
+            currentUri: track.uri,
+            contextUri: prev.contextUri || contextUri,
+          }));
           setMedia((m) => ({
             ...m,
             title: track.title || m.title,
@@ -1975,72 +1361,96 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const [lyrics, setLyrics] = useState(null);
   const [npH, setNpH] = useState(0);
   const [ytFullscreen, setYtFullscreen] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
-  const [listLoading, setListLoading] = useState(false);
+
   spotifyPlaybackContext.current =
     (selectedPlaylist && selectedPlaylist.uri) ||
     (listData && listData.contextUri) ||
     (listData && listData.tracks.length ? 'queue' : null);
+
+  const ytVideoId = media.youtube && media.youtube.videoId ? media.youtube.videoId : null;
   useEffect(() => {
-    if (pageKey !== 'media' || (media.youtube && media.youtube.videoId)) {
-      setListOpen(false);
-    }
-  }, [pageKey, media.youtube && media.youtube.videoId]);
+    if (pageKey !== 'media' || ytVideoId) setListOpen(false);
+  }, [pageKey, ytVideoId]);
   useEffect(() => {
-    if (pageKey !== 'media' || !(media.youtube && media.youtube.videoId)) {
-      setYtFullscreen(false);
-    }
-  }, [pageKey, media.youtube && media.youtube.videoId]);
+    if (pageKey !== 'media' || !ytVideoId) setYtFullscreen(false);
+  }, [pageKey, ytVideoId]);
+
   const lyrAnim = useRef(new Animated.Value(0)).current;
   const lyricKey = hasTrack ? `${media.title}|${media.artist}|${Math.round((media.duration || 0) / 5)}` : '';
+
   useEffect(() => {
-    if (pageKey !== 'media' || !lyricKey) return;
-    if (lyrics && lyrics.key === lyricKey && (lyrics.status === 'ok' || lyrics.status === 'none')) return;
+    if (pageKey !== 'media' || !lyricKey) return undefined;
+    if (lyrics && lyrics.key === lyricKey && (lyrics.status === 'ok' || lyrics.status === 'none')) return undefined;
     let alive = true;
     let retry;
+    let ctrl = null;
     setLyrics({ key: lyricKey, status: 'loading', lines: [] });
+
     const load = async (n) => {
+      ctrl = new AbortController();
       try {
-        const r = await fetch(
-          api(`/lyrics?title=${encodeURIComponent(media.title)}&artist=${encodeURIComponent(media.artist)}&duration=${Math.round(media.duration || 0)}`)
+        const { ok, data: d } = await fetchJson(
+          `/lyrics?title=${encodeURIComponent(media.title)}&artist=${encodeURIComponent(media.artist)}&duration=${Math.round(media.duration || 0)}`,
+          { timeout: 8000, signal: ctrl.signal }
         );
-        const d = await r.json();
         if (!alive) return;
-        if (d.status === 'error' && n < 2) {
+        if ((!ok || !d || d.status === 'error') && n < 2) {
           retry = setTimeout(() => load(n + 1), 3000);
           return;
         }
-        setLyrics({ key: lyricKey, status: d.status, lines: d.lines || [] });
+        setLyrics({ key: lyricKey, status: d ? d.status : 'error', lines: (d && d.lines) || [] });
       } catch (e) {
-        if (alive) setLyrics({ key: lyricKey, status: 'error', lines: [] });
+        if (alive && (!e || e.name !== 'AbortError')) {
+          setLyrics({ key: lyricKey, status: 'error', lines: [] });
+        }
       }
     };
     load(0);
     return () => {
       alive = false;
       clearTimeout(retry);
+      if (ctrl) ctrl.abort();
     };
-  }, [lyricKey, pageKey]);
-  const hasLyrics = !!(hasTrack && lyrics && lyrics.key === lyricKey && lyrics.status === 'ok' && lyrics.lines.length);
+  }, [lyricKey, pageKey, serverUrl]);
+
+  const hasLyrics = Boolean(hasTrack && lyrics && lyrics.key === lyricKey && lyrics.status === 'ok' && lyrics.lines.length);
   useEffect(() => {
     Animated.timing(lyrAnim, {
       toValue: hasLyrics ? 1 : 0,
-      duration: 800,
+      duration: 500,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
-  }, [hasLyrics]);
-  const lyricPos = (media.position || 0) + (media.isPlaying ? (now - media.fetchedAt) / 1000 : 0);
+  }, [hasLyrics, lyrAnim]);
+
   const [lyricsFullscreenVisible, setLyricsFullscreenVisible] = useState(false);
   const lyricsFullscreenActive = useRef(false);
   const lyricsFullscreenAnim = useRef(new Animated.Value(0)).current;
   const lyricsFullscreenAnimation = useRef(null);
   const lyricsFullscreenTimer = useRef(null);
+
+  const [fsArtCentered, setFsArtCentered] = useState(false);
+  const fsArtCenteredRef = useRef(false);
+  const fsArtAnim = useRef(new Animated.Value(0)).current;
+  const fsSlotAnim = useRef(new Animated.Value(0)).current;
+  const fsLyricsAnim = useRef(new Animated.Value(1)).current;
+  const fsArtAnimation = useRef(null);
+  const fsArtLoadingTimer = useRef(null);
+  const [fsOverlaySize, setFsOverlaySize] = useState({ width: 0, height: 0 });
+
   const openLyricsFullscreen = useCallback(() => {
     if (!hasLyrics || pageKey !== 'media') return;
     clearTimeout(lyricsFullscreenTimer.current);
     lyricsFullscreenTimer.current = null;
+    clearTimeout(fsArtLoadingTimer.current);
+    fsArtLoadingTimer.current = null;
     if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
+    if (fsArtAnimation.current) fsArtAnimation.current.stop();
+    fsArtCenteredRef.current = false;
+    setFsArtCentered(false);
+    fsArtAnim.setValue(0);
+    fsSlotAnim.setValue(0);
+    fsLyricsAnim.setValue(1);
     lyricsFullscreenActive.current = true;
     setLyricsFullscreenVisible(true);
     lyricsFullscreenAnim.setValue(0);
@@ -2048,22 +1458,25 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       lyricsFullscreenTimer.current = null;
       lyricsFullscreenAnimation.current = Animated.timing(lyricsFullscreenAnim, {
         toValue: 1,
-        duration: 260,
+        duration: 240,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       });
       lyricsFullscreenAnimation.current.start();
     }, 16);
-  }, [hasLyrics, pageKey, lyricsFullscreenAnim]);
+  }, [hasLyrics, pageKey, lyricsFullscreenAnim, fsArtAnim, fsSlotAnim, fsLyricsAnim]);
+
   const closeLyricsFullscreen = useCallback(() => {
     if (!lyricsFullscreenActive.current) return;
     lyricsFullscreenActive.current = false;
     clearTimeout(lyricsFullscreenTimer.current);
     lyricsFullscreenTimer.current = null;
+    clearTimeout(fsArtLoadingTimer.current);
+    fsArtLoadingTimer.current = null;
     if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
     lyricsFullscreenAnimation.current = Animated.timing(lyricsFullscreenAnim, {
       toValue: 0,
-      duration: 260,
+      duration: 240,
       easing: Easing.inOut(Easing.cubic),
       useNativeDriver: true,
     });
@@ -2071,50 +1484,327 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     lyricsFullscreenTimer.current = setTimeout(() => {
       lyricsFullscreenTimer.current = null;
       if (!lyricsFullscreenActive.current) setLyricsFullscreenVisible(false);
-    }, 260);
+    }, 240);
   }, [lyricsFullscreenAnim]);
+
+  const isLyricsLoading = Boolean(hasTrack && (!lyrics || lyrics.key !== lyricKey || lyrics.status === 'loading'));
+  const confirmedNoLyrics = Boolean(
+    !hasTrack || (lyrics && lyrics.key === lyricKey && lyrics.status !== 'loading' && !hasLyrics)
+  );
+
+  useEffect(() => {
+    clearTimeout(fsArtLoadingTimer.current);
+    fsArtLoadingTimer.current = null;
+
+    if (!lyricsFullscreenVisible) {
+      if (fsArtCenteredRef.current) {
+        fsArtCenteredRef.current = false;
+        setFsArtCentered(false);
+      }
+      fsArtAnim.setValue(0);
+      fsSlotAnim.setValue(0);
+      fsLyricsAnim.setValue(1);
+      return undefined;
+    }
+
+    if (!lyricsFullscreenActive.current) return undefined;
+
+    if (hasLyrics) {
+      if (fsArtCenteredRef.current) {
+        fsArtCenteredRef.current = false;
+        setFsArtCentered(false);
+      }
+      return undefined;
+    }
+
+    if (confirmedNoLyrics) {
+      if (!fsArtCenteredRef.current) {
+        fsArtCenteredRef.current = true;
+        setFsArtCentered(true);
+      }
+      return undefined;
+    }
+
+    if (isLyricsLoading && !fsArtCenteredRef.current) {
+      fsArtLoadingTimer.current = setTimeout(() => {
+        fsArtLoadingTimer.current = null;
+        if (lyricsFullscreenActive.current && !fsArtCenteredRef.current) {
+          fsArtCenteredRef.current = true;
+          setFsArtCentered(true);
+        }
+      }, 420);
+    }
+
+    return () => {
+      clearTimeout(fsArtLoadingTimer.current);
+      fsArtLoadingTimer.current = null;
+    };
+  }, [lyricsFullscreenVisible, hasLyrics, confirmedNoLyrics, isLyricsLoading, fsArtAnim, fsSlotAnim, fsLyricsAnim]);
+
+  useEffect(() => {
+    if (!lyricsFullscreenVisible) return undefined;
+    if (fsArtAnimation.current) fsArtAnimation.current.stop();
+    const toCenter = fsArtCentered ? 1 : 0;
+    const curve = Easing.bezier(0.22, 1, 0.36, 1);
+    const anim = Animated.parallel([
+      Animated.timing(fsArtAnim, {
+        toValue: toCenter,
+        duration: 460,
+        easing: curve,
+        useNativeDriver: true,
+      }),
+      Animated.timing(fsSlotAnim, {
+        toValue: toCenter,
+        duration: 460,
+        easing: curve,
+        useNativeDriver: false,
+      }),
+    ]);
+    fsArtAnimation.current = anim;
+    anim.start();
+    return () => anim.stop();
+  }, [fsArtCentered, lyricsFullscreenVisible, fsArtAnim, fsSlotAnim]);
+
+  useEffect(() => {
+    if (!lyricsFullscreenVisible) return undefined;
+    const showLyricsStage = hasLyrics && !fsArtCentered;
+    const anim = Animated.timing(fsLyricsAnim, {
+      toValue: showLyricsStage ? 1 : 0,
+      duration: showLyricsStage ? 320 : 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [hasLyrics, fsArtCentered, lyricsFullscreenVisible, fsLyricsAnim]);
+
+  useEffect(() => {
+    if (!lyricsFullscreenVisible || Platform.OS !== 'android') return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (lyricsFullscreenActive.current) {
+        closeLyricsFullscreen();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [lyricsFullscreenVisible, closeLyricsFullscreen]);
+
   useEffect(() => {
     if (pageKey !== 'media') closeLyricsFullscreen();
   }, [pageKey, closeLyricsFullscreen]);
+
   useEffect(
     () => () => {
       clearTimeout(lyricsFullscreenTimer.current);
-      lyricsFullscreenTimer.current = null;
+      clearTimeout(fsArtLoadingTimer.current);
       if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
+      if (fsArtAnimation.current) fsArtAnimation.current.stop();
     },
     []
   );
 
-  const elapsedT = timer.base + (timer.startedAt ? (now - timer.startedAt) / 1000 : 0);
-  const timerShown = timer.mode === 'stopwatch' ? elapsedT : Math.max(0, timer.target - elapsedT);
-  const timerRunning = timer.startedAt !== null;
-  const timerFinished = timer.mode !== 'stopwatch' && timerRunning && timerShown <= 0;
+  const isHome = pageKey === 'home';
+  const autoHideEnabled = settings.autoHideHomeChrome !== false;
+  const [homeEditing, setHomeEditing] = useState(false);
+  const [homeDragging, setHomeDragging] = useState(false);
+  const homeDraggingRef = useRef(false);
+  const homeTouchRef = useRef({ x: 0, y: 0, active: false, revealed: false });
+
+  const handleHomeEditModeChange = useCallback((v) => setHomeEditing(Boolean(v)), []);
+  const handleHomeDragChange = useCallback((v) => {
+    const next = Boolean(v);
+    homeDraggingRef.current = next;
+    setHomeDragging(next);
+  }, []);
+
+  const homeChromePaused =
+    !autoHideEnabled ||
+    !isHome ||
+    homeEditing ||
+    homeDragging ||
+    menuOpen ||
+    clipboardOpen ||
+    macroOpen ||
+    Boolean(editor) ||
+    listOpen ||
+    lyricsFullscreenVisible ||
+    railDrag ||
+    dimmed;
+
+  const chromeAnim = useRef(new Animated.Value(1)).current;
+  const [homeChromeHidden, setHomeChromeHidden] = useState(false);
+  const homeChromeHiddenRef = useRef(false);
+  const chromeTimerRef = useRef(null);
+
+  const clearChromeTimer = useCallback(() => {
+    if (chromeTimerRef.current) {
+      clearTimeout(chromeTimerRef.current);
+      chromeTimerRef.current = null;
+    }
+  }, []);
+
+  const animateHomeChrome = useCallback(
+    (toVisible) => {
+      const nextHidden = !toVisible;
+      if (homeChromeHiddenRef.current !== nextHidden) {
+        homeChromeHiddenRef.current = nextHidden;
+        setHomeChromeHidden(nextHidden);
+      }
+      Animated.timing(chromeAnim, {
+        toValue: toVisible ? 1 : 0,
+        duration: 280,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    },
+    [chromeAnim]
+  );
+
+  const scheduleHideHomeChrome = useCallback(
+    (delayMs) => {
+      clearChromeTimer();
+      chromeTimerRef.current = setTimeout(() => {
+        chromeTimerRef.current = null;
+        animateHomeChrome(false);
+      }, delayMs);
+    },
+    [clearChromeTimer, animateHomeChrome]
+  );
+
+  const revealHomeChrome = useCallback(() => {
+    if (!isHome || !autoHideEnabled) return;
+    if (homeChromeHiddenRef.current) {
+      animateHomeChrome(true);
+    }
+    if (homeChromePaused) {
+      clearChromeTimer();
+      return;
+    }
+    scheduleHideHomeChrome(3000);
+  }, [isHome, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
+
+  const keepHomeChromeAlive = useCallback(() => {
+    if (!isHome || !autoHideEnabled || homeChromeHiddenRef.current) return;
+    if (homeChromePaused) {
+      clearChromeTimer();
+      return;
+    }
+    scheduleHideHomeChrome(3000);
+  }, [isHome, autoHideEnabled, homeChromePaused, clearChromeTimer, scheduleHideHomeChrome]);
+
+  const onHomeTouchStart = useCallback((e) => {
+    const t = e.nativeEvent;
+    homeTouchRef.current = {
+      x: t.pageX,
+      y: t.pageY,
+      active: true,
+      revealed: false,
+    };
+  }, []);
+
+  const onHomeTouchMove = useCallback(
+    (e) => {
+      const cur = homeTouchRef.current;
+      if (!cur.active || cur.revealed || homeDraggingRef.current) return;
+      const t = e.nativeEvent;
+      const dx = t.pageX - cur.x;
+      const dy = t.pageY - cur.y;
+      if (Math.hypot(dx, dy) >= 22) {
+        cur.revealed = true;
+        revealHomeChrome();
+      }
+    },
+    [revealHomeChrome]
+  );
+
+  const onHomeTouchEnd = useCallback(() => {
+    homeTouchRef.current.active = false;
+  }, []);
 
   useEffect(() => {
-    if (timerFinished) {
-      Vibration.vibrate([0, 500, 250, 500]);
-      setTimer((t) => ({ ...t, base: t.target, startedAt: null }));
-      showToast('Süre doldu ⏰');
+    clearChromeTimer();
+    if (!isHome || !autoHideEnabled || homeChromePaused) {
+      animateHomeChrome(true);
+      return;
     }
-  }, [timerFinished, showToast]);
+    scheduleHideHomeChrome(1000);
+    return clearChromeTimer;
+  }, [isHome, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
 
-  const setMode = (mode, minutes) =>
-    setTimer({ mode, target: minutes * 60, base: 0, startedAt: null });
-  const toggleTimer = () =>
-    setTimer((t) => {
-      if (t.startedAt) return { ...t, base: t.base + (Date.now() - t.startedAt) / 1000, startedAt: null };
-      const done = t.mode !== 'stopwatch' && t.base >= t.target;
-      return { ...t, base: done ? 0 : t.base, startedAt: Date.now() };
-    });
-  const resetTimer = () => setTimer((t) => ({ ...t, base: 0, startedAt: null }));
+  useEffect(() => clearChromeTimer, [clearChromeTimer]);
 
-  const TIMER_MODES = [
-    { id: 'tm_sw', label: 'Kronometre', mode: 'stopwatch', min: 0, icon: 'stopwatch-outline' },
-    { id: 'tm_5', label: '5 dk', mode: 'down', min: 5, icon: 'timer-outline' },
-    { id: 'tm_10', label: '10 dk', mode: 'down', min: 10, icon: 'timer-outline' },
-    { id: 'tm_25', label: 'Pomodoro', mode: 'down', min: 25, icon: 'nutrition-outline' },
-    { id: 'tm_45', label: '45 dk', mode: 'down', min: 45, icon: 'timer-outline' },
-  ];
+  const overlayHomeChrome = isHome && autoHideEnabled;
+  const chromePE = overlayHomeChrome && homeChromeHidden ? 'none' : 'auto';
+  const chromeOpacity = chromeAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+  const chromeScale = chromeAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.8, 1],
+    extrapolate: 'clamp',
+  });
+  const chromeTopStyle = {
+    opacity: chromeOpacity,
+    transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, 0] }) }],
+  };
+  const chromeBottomStyle = {
+    opacity: chromeOpacity,
+    transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [80, 0] }) }],
+  };
+  const chromeLeftStyle = {
+    opacity: chromeOpacity,
+    transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [-120, 0] }) }],
+  };
+  const chromeRightStyle = {
+    opacity: chromeOpacity,
+    transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [120, 0] }) }],
+  };
+  const chromeVisible = !overlayHomeChrome || !homeChromeHidden;
+  const chromeFloatStyle = {
+    opacity: chromeOpacity,
+    transform: [{ scale: chromeScale }],
+  };
+
+  useEffect(() => {
+    if (timer.mode === 'stopwatch' || timer.startedAt === null) return undefined;
+    const elapsed = timer.base + Math.max(0, (Date.now() - timer.startedAt) / 1000);
+    const remainMs = Math.max(0, (timer.target - elapsed) * 1000);
+    const id = setTimeout(() => {
+      if (hapticsRef.current) Vibration.vibrate([0, 450, 220, 450]);
+      setTimer((t) => ({ ...t, base: t.target, startedAt: null }));
+      showToast('Süre doldu');
+    }, remainMs);
+    return () => clearTimeout(id);
+  }, [timer.mode, timer.target, timer.base, timer.startedAt, showToast]);
+
+  const setMode = useCallback((mode, minutes) => setTimer({ mode, target: minutes * 60, base: 0, startedAt: null }), []);
+  const toggleTimer = useCallback(
+    () =>
+      setTimer((t) => {
+        if (t.startedAt) return { ...t, base: t.base + (Date.now() - t.startedAt) / 1000, startedAt: null };
+        const done = t.mode !== 'stopwatch' && t.base >= t.target;
+        return { ...t, base: done ? 0 : t.base, startedAt: Date.now() };
+      }),
+    []
+  );
+  const resetTimer = useCallback(() => setTimer((t) => ({ ...t, base: 0, startedAt: null })), []);
+
+  const timerInfo = useMemo(
+    () => ({
+      mode: timer.mode,
+      target: timer.target,
+      base: timer.base,
+      startedAt: timer.startedAt,
+      running: timer.startedAt !== null,
+      label: timer.mode === 'stopwatch' ? 'Kronometre' : `${Math.round(timer.target / 60)} dk geri sayım`,
+      toggle: toggleTimer,
+      reset: resetTimer,
+    }),
+    [timer, toggleTimer, resetTimer]
+  );
 
   const baseRest = useMemo(
     () => [
@@ -2125,17 +1815,32 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         icon: t.icon || 'star-outline',
         custom: true,
         tab: t,
-        items: t.items.map((id) => ALL_ITEMS[id]).filter(Boolean),
+        items: (t.items || [])
+          .map((entry) => {
+            if (entry && typeof entry === 'object' && entry.action === 'open_target') return entry;
+            if (entry && typeof entry === 'object' && entry.action === 'run_macro') {
+              const found = macros.find((m) => m.id === entry.macroId);
+              return {
+                ...entry,
+                label: entry.label || (found && found.name) || 'Makro',
+                icon: entry.icon || (found && found.icon) || 'git-network-outline',
+                color: entry.color || (found && found.color) || undefined,
+              };
+            }
+            return ALL_ITEMS[entry];
+          })
+          .filter(Boolean),
       })),
       { key: 'prefs', title: 'Ayarlar', icon: 'settings-outline' },
     ],
-    [customTabs, settings.pageItems]
+    [customTabs, settings.pageItems, macros]
   );
+
   const allPages = useMemo(() => [{ key: 'home', title: 'Ana Sayfa', icon: 'home' }, ...baseRest], [baseRest]);
   const page = allPages.find((p) => p.key === pageKey) || allPages[0];
   const railPages = useMemo(() => {
     const left = {};
-    baseRest.forEach((p) => (left[p.key] = p));
+    baseRest.forEach((p) => { left[p.key] = p; });
     const out = [];
     (settings.railOrder || []).forEach((k) => {
       if (left[k]) {
@@ -2150,9 +1855,18 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     return out.filter((p) => p.custom || p.key === 'prefs' || !hid.includes(p.key));
   }, [baseRest, settings.railOrder, settings.railHidden]);
 
+  const controlCategories = useMemo(
+    () => railPages.filter((p) => !['media', 'search', 'time', 'prefs'].includes(p.key)),
+    [railPages]
+  );
+
   useEffect(() => {
+    if (pageKey === 'controls_hub') {
+      if (!classicUi) setPageKey('home');
+      return;
+    }
     if (pageKey !== 'home' && !railPages.some((p) => p.key === pageKey)) setPageKey('home');
-  }, [railPages, pageKey]);
+  }, [railPages, pageKey, classicUi]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -2171,13 +1885,13 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   const scrubBadge = useRef(new Animated.Value(0)).current;
   const scrubRef = useRef({ h: 1, items: [], go: null, idx: null, y0: 0 });
   const scrubUpdate = (y) => {
-    const r = scrubRef.current;
-    const n = r.items.length || 1;
-    const yy = Math.min(Math.max(y, 0), Math.max(1, r.h - 1));
-    const idx = Math.min(n - 1, Math.floor((yy / Math.max(1, r.h)) * n));
+    const sr = scrubRef.current;
+    const n = sr.items.length || 1;
+    const yy = Math.min(Math.max(y, 0), Math.max(1, sr.h - 1));
+    const idx = Math.min(n - 1, Math.floor((yy / Math.max(1, sr.h)) * n));
     scrubY.setValue(yy - 22);
-    if (idx !== r.idx) {
-      r.idx = idx;
+    if (idx !== sr.idx) {
+      sr.idx = idx;
       setScrubIdx(idx);
       if (Platform.OS === 'android' && hapticsRef.current) Vibration.vibrate(5);
       scrubBadge.setValue(0.82);
@@ -2193,13 +1907,13 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         scrubRef.current.y0 = e.nativeEvent.locationY;
         scrubUpdate(scrubRef.current.y0);
       },
-      onPanResponderMove: (e, g) => scrubUpdate(scrubRef.current.y0 + g.dy),
+      onPanResponderMove: (_, g) => scrubUpdate(scrubRef.current.y0 + g.dy),
       onPanResponderRelease: () => {
-        const r = scrubRef.current;
-        const target = r.items[r.idx];
-        r.idx = null;
+        const sr = scrubRef.current;
+        const target = sr.items[sr.idx];
+        sr.idx = null;
         setScrubIdx(null);
-        if (target && r.go) r.go(target.key);
+        if (target && sr.go) sr.go(target.key);
       },
       onPanResponderTerminate: () => {
         scrubRef.current.idx = null;
@@ -2220,49 +1934,49 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
         const d = arcDrag.current;
-        const r = arcRef.current;
+        const ar = arcRef.current;
         clearTimeout(d.timer);
-        d.sx = r.x;
-        d.sy = r.y;
-        d.tx = r.x;
-        d.ty = r.y;
+        d.sx = ar.x;
+        d.sy = ar.y;
+        d.tx = ar.x;
+        d.ty = ar.y;
         d.hold = false;
         d.moved = false;
         d.timer = setTimeout(() => {
           if (!d.moved) {
             d.hold = true;
-            r.open();
+            ar.open();
           }
         }, 280);
       },
       onPanResponderMove: (e, g) => {
         const d = arcDrag.current;
-        const r = arcRef.current;
+        const ar = arcRef.current;
         if (d.hold) {
-          r.pickAt(e.nativeEvent.locationX + d.sx, e.nativeEvent.locationY + d.sy);
+          ar.pickAt(e.nativeEvent.locationX + d.sx, e.nativeEvent.locationY + d.sy);
           return;
         }
         if (!d.moved && Math.abs(g.dx) + Math.abs(g.dy) > 8) {
           d.moved = true;
           clearTimeout(d.timer);
-          r.close();
+          ar.close();
         }
         if (!d.moved) return;
-        d.tx = Math.min(Math.max(d.sx + g.dx, 8), r.W - 8 - 56);
-        d.ty = Math.min(Math.max(d.sy + g.dy, 8), r.H - 8 - 56);
+        d.tx = Math.min(Math.max(d.sx + g.dx, 8), ar.W - 8 - 56);
+        d.ty = Math.min(Math.max(d.sy + g.dy, 8), ar.H - 8 - 56);
         arcXY.setValue({ x: d.tx, y: d.ty });
       },
-      onPanResponderRelease: (e, g) => {
+      onPanResponderRelease: (e) => {
         const d = arcDrag.current;
-        const r = arcRef.current;
+        const ar = arcRef.current;
         clearTimeout(d.timer);
         if (d.hold) {
-          r.commitPick(e.nativeEvent.locationX + d.sx, e.nativeEvent.locationY + d.sy);
+          ar.commitPick(e.nativeEvent.locationX + d.sx, e.nativeEvent.locationY + d.sy);
         } else if (d.moved) {
-          r.snapCorner(d.tx + 28, d.ty + 28);
-          r.close();
+          ar.snapCorner(d.tx + 28, d.ty + 28);
+          ar.close();
         } else {
-          r.toggle();
+          ar.toggle();
         }
         d.hold = false;
         d.moved = false;
@@ -2276,25 +1990,49 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       },
     })
   ).current;
+
+  useEffect(() => () => clearTimeout(arcDrag.current.timer), []);
+
   const stackRef = useRef(null);
 
-  const setUi = (sub) => updateSettings((p) => ({ ...p, ui: { ...p.ui, ...sub } }));
-  const onRailReorder = (keys) => updateSettings((p) => ({ ...p, railOrder: keys }));
+  const setUi = useCallback((sub) => updateSettings((p) => ({ ...p, ui: { ...p.ui, ...sub } })), [updateSettings]);
+  const onRailReorder = useCallback((keys) => updateSettings((p) => ({ ...p, railOrder: keys })), [updateSettings]);
 
-  const applyPageItems = (pg, ids) => {
-    if (pg.custom) saveTabs(customTabs.map((t) => (t.id === pg.key ? { ...t, items: ids } : t)));
-    else updateSettings((p) => ({ ...p, pageItems: { ...p.pageItems, [pg.key]: ids } }));
-  };
-  const removeItem = (pg, id) => {
-    const ids = pg.items.map((i) => i.id);
-    const index = ids.indexOf(id);
-    if (index < 0) return;
-    applyPageItems(pg, ids.filter((x) => x !== id));
-    setUndo({ pageKey: pg.key, id, index, label: pg.items[index].label });
-    clearTimeout(undoTimer.current);
-    undoTimer.current = setTimeout(() => setUndo(null), 5000);
-  };
-  const undoRemove = () => {
+  const applyPageItems = useCallback(
+    (pg, ids) => {
+      if (pg.custom) {
+        saveTabs(
+          customTabs.map((t) => {
+            if (t.id !== pg.key) return t;
+            const prevItems = Array.isArray(t.items) ? t.items : [];
+            const nextItems = ids.map(
+              (id) =>
+                prevItems.find((entry) => (entry && typeof entry === 'object' ? entry.id === id : entry === id)) || id
+            );
+            return { ...t, items: nextItems };
+          })
+        );
+      } else {
+        updateSettings((p) => ({ ...p, pageItems: { ...p.pageItems, [pg.key]: ids } }));
+      }
+    },
+    [customTabs, saveTabs, updateSettings]
+  );
+
+  const removeItem = useCallback(
+    (pg, id) => {
+      const ids = pg.items.map((i) => i.id);
+      const index = ids.indexOf(id);
+      if (index < 0) return;
+      applyPageItems(pg, ids.filter((x) => x !== id));
+      setUndo({ pageKey: pg.key, id, index, label: pg.items[index].label });
+      clearTimeout(undoTimer.current);
+      undoTimer.current = setTimeout(() => setUndo(null), 5000);
+    },
+    [applyPageItems]
+  );
+
+  const undoRemove = useCallback(() => {
     if (!undo) return;
     const pg = allPages.find((p) => p.key === undo.pageKey);
     clearTimeout(undoTimer.current);
@@ -2303,20 +2041,24 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     const ids = pg.items.map((i) => i.id);
     if (!ids.includes(undo.id)) ids.splice(Math.min(undo.index, ids.length), 0, undo.id);
     applyPageItems(pg, ids);
-  };
-  const gridEdit = (pg) => ({
-    onReorder: (ids) => applyPageItems(pg, ids),
-    onRemove: (id) => removeItem(pg, id),
-    onReset: pg.custom
-      ? undefined
-      : () =>
-        updateSettings((p) => {
-          const pi = { ...p.pageItems };
-          delete pi[pg.key];
-          return { ...p, pageItems: pi };
-        }),
-    resettable: !pg.custom && !!(settings.pageItems && Array.isArray(settings.pageItems[pg.key])),
-  });
+  }, [undo, allPages, applyPageItems]);
+
+  const gridEdit = useCallback(
+    (pg) => ({
+      onReorder: (ids) => applyPageItems(pg, ids),
+      onRemove: (id) => removeItem(pg, id),
+      onReset: pg.custom
+        ? undefined
+        : () =>
+            updateSettings((p) => {
+              const pi = { ...p.pageItems };
+              delete pi[pg.key];
+              return { ...p, pageItems: pi };
+            }),
+      resettable: !pg.custom && Boolean(settings.pageItems && Array.isArray(settings.pageItems[pg.key])),
+    }),
+    [applyPageItems, removeItem, updateSettings, settings.pageItems]
+  );
 
   const onCmd = useCallback((id, label, extra) => onAction({ id, label, ...extra }), [onAction]);
   const onOrderChange = useCallback(
@@ -2329,35 +2071,43 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       }),
     [updateSettings]
   );
-  const timerInfo = {
-    shown: timerShown,
-    running: timerRunning,
-    finished: timerFinished,
-    label: timer.mode === 'stopwatch' ? 'Kronometre' : `${Math.round(timer.target / 60)} dk geri sayım`,
-    toggle: toggleTimer,
-    reset: resetTimer,
-  };
+
   const widgetsHidden = settings.widgets.hidden;
-  const lp = settings.ui.layoutProfile || 'classic';
+  const lp = settings.ui.layoutProfile || 'klasik';
   const overlayMenu = lp === 'focus';
   const popMenu = POP_PROFILES.includes(lp);
   const barMenu = lp === 'touchbar' || lp === 'top_bar';
   const dualMenu = lp === 'dual_rail';
   const scrubMenu = lp === 'edge_scrub';
-  const railMode = !popMenu && !barMenu && !dualMenu && !scrubMenu;
+  const railMode = !classicUi && !popMenu && !barMenu && !dualMenu && !scrubMenu;
   const leftSide = lp === 'left_rail';
   const anyOverlay = overlayMenu || popMenu;
-  const railLabels = !!settings.ui.railLabels && !narrow;
+  const railLabels = Boolean(settings.ui.railLabels) && !narrow;
   const railOpen = overlayMenu ? menuOpen : settings.ui.railOpen !== false;
   const closeRail = () => (overlayMenu ? setMenuOpen(false) : setUi({ railOpen: false }));
-  const navTo = (key) => {
-    goPage(key);
-    if (anyOverlay) setMenuOpen(false);
-  };
-  const newTabNav = () => {
+  const navTo = useCallback(
+    (key) => {
+      goPage(key);
+      if (anyOverlay) setMenuOpen(false);
+    },
+    [goPage, anyOverlay]
+  );
+  const newTabNav = useCallback(() => {
     openNewTab();
     if (anyOverlay) setMenuOpen(false);
-  };
+  }, [openNewTab, anyOverlay]);
+
+  const handleClassicBottomSelect = useCallback(
+    (tabKey) => {
+      if (tabKey === 'controls') {
+        goPage('controls_hub');
+      } else {
+        goPage(tabKey);
+      }
+    },
+    [goPage]
+  );
+
   const railExtra =
     lp === 'focus'
       ? { position: 'absolute', right: 0, top: 8, bottom: 8, height: undefined, borderRadius: 22, borderWidth: 1, borderColor: C.line, zIndex: 60, elevation: 60 }
@@ -2366,17 +2116,23 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         : null;
   const barItemW = railLabels ? 78 : 58;
   const itemH = railLabels ? 66 : 54;
-  const railW = railLabels ? RAIL_W : narrow ? 64 : 72;
-  const navPages = [{ key: 'home', title: 'Ana Sayfa', icon: pageKey === 'home' ? 'home' : 'home-outline' }, ...railPages];
-  const popList = [...navPages, { key: '__new', title: 'Yeni', icon: 'add-circle-outline' }];
-  const popGo = (k) => (k === '__new' ? newTabNav() : navTo(k));
+  const railW = railLabels ? RAIL_W : narrow ? 62 : 70;
+  const navPages = useMemo(
+    () => [{ key: 'home', title: 'Ana Sayfa', icon: pageKey === 'home' ? 'home' : 'home-outline' }, ...railPages],
+    [pageKey, railPages]
+  );
+  const popList = useMemo(() => [...navPages, { key: '__new', title: 'Yeni', icon: 'add-circle-outline' }], [navPages]);
+  const popGo = useCallback((k) => (k === '__new' ? newTabNav() : navTo(k)), [newTabNav, navTo]);
   const curPage = navPages.find((x) => x.key === pageKey) || navPages[0];
-  const barStyle = lp === 'top_bar'
-    ? { width: '100%', borderLeftWidth: 0, borderBottomWidth: Math.max(1, shape.bw), borderBottomColor: C.line }
-    : { width: '100%', borderLeftWidth: 0, borderTopWidth: Math.max(1, shape.bw), borderTopColor: C.line };
-  const barItemSt = lp === 'top_bar'
-    ? { marginBottom: 0, marginRight: 6, height: 40, width: undefined, paddingHorizontal: 14, flexDirection: 'row', borderRadius: 20 }
-    : { marginBottom: 0, marginRight: 6, height: itemH, width: barItemW };
+  const barStyle =
+    lp === 'top_bar'
+      ? { width: '100%', borderLeftWidth: 0, borderBottomWidth: Math.max(1, shape.bw), borderBottomColor: C.line }
+      : { width: '100%', borderLeftWidth: 0, borderTopWidth: Math.max(1, shape.bw), borderTopColor: C.line };
+  const barItemSt =
+    lp === 'top_bar'
+      ? { marginBottom: 0, marginRight: 6, height: 40, width: undefined, paddingHorizontal: 14, flexDirection: 'row', borderRadius: 20 }
+      : { marginBottom: 0, marginRight: 6, height: itemH, width: barItemW };
+
   const fade = menuAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' });
   const fx = (ty, sc) => ({
     opacity: fade,
@@ -2387,40 +2143,93 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   });
   const slideX = (from) => ({ opacity: fade, transform: [{ translateX: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) }] });
   const slideY = (from) => ({ opacity: fade, transform: [{ translateY: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) }] });
+
   const popCell = (p, w, h) => {
     const active = p.key === pageKey;
     return (
-      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: w, height: h, margin: 4, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: active ? ACCENT : C.key, borderWidth: 1, borderColor: C.line }}>
-        <Ionicons name={p.icon} size={26} color={active ? C.onAccent : C.sub} />
-        <Text style={{ color: active ? C.onAccent : C.sub, fontSize: 11, fontWeight: '600', marginTop: 4, paddingHorizontal: 3 }} numberOfLines={1}>{p.title}</Text>
+      <Pressable
+        key={p.key}
+        onPress={() => popGo(p.key)}
+        style={{
+          width: w,
+          height: h,
+          margin: 4,
+          borderRadius: 16,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: active ? ACCENT : C.key,
+          borderWidth: 1,
+          borderColor: active ? ACCENT : C.line,
+        }}
+      >
+        <Ionicons name={p.icon} size={24} color={active ? C.onAccent : C.sub} />
+        <Text style={{ color: active ? C.onAccent : C.text, fontSize: 11, fontWeight: '600', marginTop: 4, paddingHorizontal: 4 }} numberOfLines={1}>
+          {p.title}
+        </Text>
       </Pressable>
     );
   };
-  const trigBase = { position: 'absolute', width: 46, height: 46, borderRadius: 23, backgroundColor: C.rail, borderWidth: 1, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 };
+
+  const trigBase = {
+    position: 'absolute',
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: C.rail,
+    borderWidth: 1,
+    borderColor: C.line,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 30,
+  };
   const dualHalf = Math.ceil(popList.length / 2);
-  const renderDual = (list, side) => (
-    <Animated.View style={[s.rail, { width: 64, borderLeftWidth: 0, borderRightWidth: 0 }, side === 'right' && { position: 'absolute', right: 0, top: 18, bottom: 8, height: undefined, zIndex: 30 }, slideX(side === 'right' ? 70 : -70)]}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 6 }}>
-        {list.map((p) => {
-          const active = p.key === pageKey;
-          return (
-            <Pressable key={p.key} onPress={() => popGo(p.key)} style={[s.railItem, active && s.railItemActive, { marginBottom: 6, height: 54 }]}>
-              <Ionicons name={p.icon} size={26} color={railFg(active)} />
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </Animated.View>
-  );
-  const railBtn = { width: 24, height: 24, borderRadius: 12, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.07)' };
   const railFg = (active) => (!active ? C.sub : shape.indicator === 'fill' ? C.onAccent : ACCENT);
   const showIndicator = shape.indicator === 'side' || shape.indicator === 'bottom';
   const showMini = pageKey !== 'media' && hasTrack && !(pageKey === 'home' && !widgetsHidden.includes('media'));
-  const idleMs = now - lastTouch.current;
-  const dimmed = pageKey === 'home' && settings.dim.after > 0 && idleMs > settings.dim.after * 60000;
 
-  const MW = contentW || winW;
-  const MH = contentH || winH;
+  const renderDual = (list, side) => {
+    const dualContent = (
+      <Animated.View
+        style={[
+          s.rail,
+          { width: 62, borderLeftWidth: 0, borderRightWidth: 0 },
+          side === 'right' && { position: 'absolute', right: 0, top: 8, bottom: 8, height: undefined, zIndex: 30 },
+          overlayHomeChrome && side === 'left' && { height: '100%' },
+          slideX(side === 'right' ? 70 : -70),
+        ]}
+      >
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 6 }}>
+          {list.map((p) => {
+            const active = p.key === pageKey;
+            return (
+              <Pressable key={p.key} onPress={() => popGo(p.key)} style={[s.railItem, active && s.railItemActive, { marginBottom: 6, height: 52 }]}>
+                <Ionicons name={p.icon} size={24} color={railFg(active)} />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </Animated.View>
+    );
+    if (!overlayHomeChrome) return dualContent;
+    return (
+      <Animated.View
+        pointerEvents={chromePE}
+        onTouchStart={keepHomeChromeAlive}
+        style={[
+          { position: 'absolute', top: 0, bottom: 0, width: 62, zIndex: 45 },
+          side === 'left' ? { left: 0 } : { right: 0 },
+          side === 'left' ? chromeLeftStyle : chromeRightStyle,
+        ]}
+      >
+        {dualContent}
+      </Animated.View>
+    );
+  };
+
+  const railBtn = { width: 26, height: 26, borderRadius: 13, justifyContent: 'center', alignItems: 'center', backgroundColor: C.subtle };
+
+  const MW = contentW || r.width;
+  const MH = contentH || r.height;
   const TRIG = 56;
   const BUBBLE_SZ = 48;
   const miniShift = lp === 'corner_arc' && arcCorner.endsWith('b') && showMini ? 75 : 0;
@@ -2441,10 +2250,12 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
   });
   const arcItemsRef = useRef(arcItems);
   arcItemsRef.current = arcItems;
+
   useEffect(() => {
     if (lp !== 'corner_arc') return;
     Animated.spring(arcXY, { toValue: { x: trigCx - TRIG / 2, y: trigCy - TRIG / 2 }, friction: 7, tension: 90, useNativeDriver: true }).start();
   }, [lp, trigCx, trigCy, arcXY]);
+
   const pickArcAt = (px, py) => {
     let best = null;
     let bestD = 80;
@@ -2458,6 +2269,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
     setArcHover((prev) => (prev === best ? prev : best));
     return best;
   };
+
   arcRef.current = {
     x: trigCx - TRIG / 2,
     y: trigCy - TRIG / 2,
@@ -2489,8 +2301,78 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       arcXY.setValue({ x: ncx - TRIG / 2, y: ncy - TRIG / 2 });
     },
   };
+
   scrubRef.current.items = popList;
   scrubRef.current.go = popGo;
+
+  const bubblePos = settings.ui.bubble || { x: 0.9, y: 0.66 };
+  const fbX = clamp(Math.round(bubblePos.x * MW), 34, Math.max(34, MW - 34));
+  const fbY = clamp(Math.round(bubblePos.y * MH), 34, Math.max(34, MH - 34));
+  const fbXY = useRef(new Animated.ValueXY({ x: fbX - TRIG / 2, y: fbY - TRIG / 2 })).current;
+  const fbDrag = useRef({ sx: 0, sy: 0, tx: 0, ty: 0, moved: false });
+  const fbMeta = useRef({ x: fbX - TRIG / 2, y: fbY - TRIG / 2, MW, MH, setUi, toggle: () => setMenuOpen((o) => !o), close: () => setMenuOpen(false) });
+  fbMeta.current = { x: fbX - TRIG / 2, y: fbY - TRIG / 2, MW, MH, setUi, toggle: () => setMenuOpen((o) => !o), close: () => setMenuOpen(false) };
+
+  useEffect(() => {
+    if (lp !== 'free_bubble') return;
+    fbXY.setValue({ x: fbX - TRIG / 2, y: fbY - TRIG / 2 });
+  }, [lp, fbX, fbY, fbXY]);
+
+  const fbPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        const m = fbMeta.current;
+        fbDrag.current = { sx: m.x, sy: m.y, tx: m.x, ty: m.y, moved: false };
+      },
+      onPanResponderMove: (_, g) => {
+        const d = fbDrag.current;
+        const m = fbMeta.current;
+        if (!d.moved && Math.abs(g.dx) + Math.abs(g.dy) > 7) {
+          d.moved = true;
+          m.close();
+        }
+        if (!d.moved) return;
+        d.tx = clamp(d.sx + g.dx, 8, Math.max(8, m.MW - 8 - TRIG));
+        d.ty = clamp(d.sy + g.dy, 8, Math.max(8, m.MH - 8 - TRIG));
+        fbXY.setValue({ x: d.tx, y: d.ty });
+      },
+      onPanResponderRelease: () => {
+        const d = fbDrag.current;
+        const m = fbMeta.current;
+        if (d.moved) {
+          const nx = clamp((d.tx + TRIG / 2) / Math.max(1, m.MW), 0.05, 0.95);
+          const ny = clamp((d.ty + TRIG / 2) / Math.max(1, m.MH), 0.08, 0.92);
+          m.setUi({ bubble: { x: nx, y: ny } });
+        } else {
+          m.toggle();
+        }
+        d.moved = false;
+      },
+      onPanResponderTerminate: () => {
+        fbDrag.current.moved = false;
+      },
+    })
+  ).current;
+
+  const fbCols = MW < 380 ? 2 : 3;
+  const fbCellW = MW < 380 ? 86 : 80;
+  const fbPw = Math.min(MW - 24, fbCols * (fbCellW + 8) + 16);
+  const fbPh = Math.min(Math.ceil(popList.length / fbCols) * 74 + 18, Math.max(180, MH - 28));
+  const fbRight = fbX > MW / 2;
+  const fbDown = fbY <= MH / 2;
+  const fbHoriz = (fbRight ? fbX - 36 : MW - fbX - 36) >= fbPw + 8;
+  const fbLeft = fbHoriz
+    ? (fbRight ? fbX - 36 - fbPw : fbX + 36)
+    : clamp(fbX - fbPw / 2, 10, Math.max(10, MW - fbPw - 10));
+  const fbTop = fbHoriz
+    ? clamp(fbDown ? fbY - 26 : fbY + 26 - fbPh, 10, Math.max(10, MH - fbPh - 10))
+    : fbDown
+      ? (fbY + 36 + fbPh <= MH - 10 ? fbY + 36 : Math.max(10, fbY - 36 - fbPh))
+      : (fbY - 36 - fbPh >= 10 ? fbY - 36 - fbPh : Math.min(Math.max(10, MH - fbPh - 10), fbY + 36));
+
   const bubble = (it, idx) => {
     const q = it.p;
     const active = q.key === pageKey;
@@ -2527,11 +2409,6 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             borderColor: hovered || active ? ACCENT : C.line,
             justifyContent: 'center',
             alignItems: 'center',
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.3,
-            shadowRadius: 6,
-            elevation: 6,
           }}
         >
           <Ionicons name={q.icon} size={22} color={hovered || active ? C.onAccent : C.sub} />
@@ -2539,179 +2416,358 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
       </Animated.View>
     );
   };
+
   const trigIcon = (
     <Animated.View pointerEvents="none" style={{ transform: [{ rotate: menuAnim.interpolate({ inputRange: [0, 1], outputRange: ['-90deg', '0deg'] }) }] }}>
-      <Ionicons name={menuOpen ? 'close' : lp === 'corner_stack' ? 'layers' : 'radio-button-on'} size={24} color={ACCENT} />
+      <Ionicons name={menuOpen ? 'close' : lp === 'corner_stack' ? 'layers' : lp === 'free_bubble' ? 'menu' : 'radio-button-on'} size={24} color={ACCENT} />
     </Animated.View>
   );
   const cornerTrigStyle = [trigBase, { left: trigCx - TRIG / 2, top: trigCy - TRIG / 2, width: TRIG, height: TRIG, borderRadius: TRIG / 2, zIndex: 62 }];
-  const fbCols = 3;
-  const fbPw = fbCols * 78 + 12;
-  const fbPh = Math.min(Math.ceil(popList.length / fbCols) * 74 + 16, MH - 24);
-  const fbX = Math.min(Math.max(MW - 34, 34), MW - 34);
-  const fbY = Math.min(Math.max(MH * 0.66, 34), MH - 34);
-  const fbRight = fbX > MW / 2;
-  const fbDown = fbY <= MH / 2;
-  const fbHoriz = (fbRight ? fbX - 34 : MW - fbX - 34) >= fbPw + 8;
-  const fbLeft = fbHoriz ? (fbRight ? fbX - 34 - fbPw : fbX + 34) : Math.min(Math.max(fbX - fbPw / 2, 8), MW - fbPw - 8);
-  const fbTop = fbHoriz
-    ? Math.min(Math.max(fbDown ? fbY - 26 : fbY + 26 - fbPh, 8), MH - fbPh - 8)
-    : fbDown
-      ? (fbY + 34 + fbPh <= MH - 8 ? fbY + 34 : Math.max(8, fbY - 34 - fbPh))
-      : (fbY - 34 - fbPh >= 8 ? fbY - 34 - fbPh : Math.min(MH - fbPh - 8, fbY + 34));
+
   const avail = Math.max(contentW, 240) - GRID_PAD * 2;
   const rowTiles = shape.tileLayout === 'row';
-  const minTile = ({ compact: 116, normal: 132, large: 156 }[settings.ui.tileSize] || 132) + (rowTiles ? 36 : 0);
+  const minTile = ({ compact: 112, normal: 128, large: 150 }[settings.ui.tileSize] || 128) + (rowTiles ? 36 : 0);
   const cols = Math.max(narrow ? 2 : 3, Math.floor(avail / minTile));
   const tileW = Math.floor((avail - cols * shape.gap) / cols);
 
-  const compactMedia = contentW > 0 && contentW < 620;
-  const hVol = portrait && compactMedia;
+  const compactMedia = contentW > 0 && contentW < 580;
+  const hVol = portrait || compactMedia;
+  const safeNpH = npH > 0 ? npH : Math.max(240, r.height - (classicUi ? 120 : 60));
+  const landPadV = r.isShortLandscape ? 6 : 10;
+  const landLyricsH = r.isShortLandscape ? 88 : 96;
+  const landGap = r.isShortLandscape ? 10 : 14;
+  const landInnerH = Math.max(200, safeNpH - landPadV * 2);
   const artFull = hVol
-    ? Math.max(150, Math.min(340, contentW - 48, (npH || 600) - 400))
-    : compactMedia ? Math.max(110, Math.min(240, contentW - 190)) : Math.max(120, Math.min(280, (npH || 330) - 40));
-  const artSmall = compactMedia ? artFull : Math.max(100, Math.min(artFull, (npH || 330) - 40 - LYRICS_H - 10));
+    ? clamp(Math.min(contentW - 56, safeNpH - 310), 110, 260)
+    : clamp(Math.min(landInnerH - 12, contentW * 0.34), 108, 250);
+  const artSmall = hVol
+    ? clamp(Math.min(artFull, safeNpH - 310 - LYRICS_H), 82, artFull)
+    : clamp(Math.min(artFull, landInnerH - landLyricsH - landGap - 4), 108, artFull);
   const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
-  const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, LYRICS_H + 10] });
-  const spotifyListOverlay = (
-    <Modal
-      visible={listOpen}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-      onRequestClose={() => setListOpen(false)}
-    >
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', padding: 10 }}>
-        <Pressable onPress={() => setListOpen(false)} style={StyleSheet.absoluteFillObject} />
+  const lyricsGap = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, hVol ? 8 : landGap] });
+  const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, hVol ? LYRICS_H : landLyricsH] });
+
+  const mediaPrimaryBtn = hVol ? 68 : r.isShortLandscape ? 62 : 76;
+  const mediaSideBtn = hVol ? 52 : r.isShortLandscape ? 48 : 58;
+  const miniCompact = MW < 370;
+
+  const isControlSubPage = classicUi && !['home', 'media', 'time', 'prefs', 'search', 'controls_hub'].includes(pageKey);
+  const classicHeaderInfo = useMemo(() => {
+    if (pageKey === 'controls_hub') return { title: 'Kontroller', icon: 'grid-outline', showBack: false };
+    if (pageKey === 'search') return { title: 'Komut Ara', icon: 'search-outline', showBack: portrait };
+    const found = allPages.find((p) => p.key === pageKey);
+    return {
+      title: (found && found.title) || 'Ana Sayfa',
+      icon: (found && found.icon) || 'home-outline',
+      showBack: portrait && isControlSubPage,
+    };
+  }, [pageKey, portrait, isControlSubPage, allPages]);
+
+  const renderClassicMedia = () => {
+    const isYtActive = Boolean(ytVideoId);
+    if (isYtActive) {
+      const maxYtH = clamp(safeNpH - (hVol ? 225 : 150), 96, hVol ? 210 : 190);
+      const maxYtWByH = Math.round(maxYtH * (16 / 9));
+      const baseYtW = clamp(Math.min(contentW - 36, maxYtWByH), 170, 440);
+      const baseYtH = Math.round(baseYtW * (9 / 16));
+      const ytW = ytFullscreen ? Math.max(200, contentW - 24) : baseYtW;
+      const ytH = ytFullscreen ? Math.max(130, safeNpH - 20) : baseYtH;
+
+      return (
+        <View
+          style={{ flex: 1, padding: 12 }}
+          onLayout={(e) => {
+            const nh = Math.round(e.nativeEvent.layout.height);
+            if (nh > 0 && nh !== npH) setNpH(nh);
+          }}
+        >
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: C.card,
+              borderRadius: 13,
+              borderWidth: 1,
+              borderColor: C.hairline,
+              padding: 14,
+              alignItems: 'center',
+              justifyContent: ytFullscreen ? 'center' : 'space-between',
+            }}
+          >
+            <View style={{ width: ytW, height: ytH, borderRadius: 11, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
+              <YoutubeLiveArtSlot
+                mediaInfo={media}
+                width={ytW}
+                height={ytH}
+                fullscreen={ytFullscreen}
+                onToggleFullscreen={() => setYtFullscreen((v) => !v)}
+                style={{ width: ytW, height: ytH }}
+              />
+            </View>
+            {!ytFullscreen && (
+              <View style={{ width: '100%', maxWidth: 520, alignItems: 'center' }}>
+                <Text style={[s.trackTitle, { fontSize: r.fs(18, 15, 21), textAlign: 'center', marginBottom: 2 }]} numberOfLines={1}>
+                  {media.title}
+                </Text>
+                <Text style={[s.trackArtist, { fontSize: r.fs(13, 12, 15), textAlign: 'center' }]} numberOfLines={1}>
+                  {media.artist}
+                </Text>
+                <View style={{ width: '100%', marginTop: 4 }}>
+                  <MediaProgress
+                    position={media.position}
+                    duration={media.duration}
+                    isPlaying={media.isPlaying}
+                    trackKey={`${media.title}|${media.artist}`}
+                    fetchedAt={media.fetchedAt}
+                    onSeek={seekTo}
+                  />
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 4 }}>
+                  <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={44} style={s.npBtn} />
+                  <RoundBtn
+                    item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                    onAction={onAction}
+                    size={58}
+                    primary
+                    style={{ marginHorizontal: 18 }}
+                  />
+                  <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={44} style={s.npBtn} />
+                </View>
+                <View style={{ width: '100%', marginTop: 10 }}>
+                  <VolumeSlider horizontal serverUrl={serverUrl} />
+                </View>
+              </View>
+            )}
+          </View>
+        </View>
+      );
+    }
+
+    const landSplit = !hVol;
+    return (
+      <View
+        style={{ flex: 1, padding: 12 }}
+        onLayout={(e) => {
+          const nh = Math.round(e.nativeEvent.layout.height);
+          if (nh > 0 && nh !== npH) setNpH(nh);
+        }}
+      >
         <View
           style={{
             flex: 1,
             backgroundColor: C.card,
-            borderRadius: Math.min(shape.card, 30),
-            overflow: 'hidden',
-            zIndex: 1,
+            borderRadius: 13,
+            borderWidth: 1,
+            borderColor: C.hairline,
+            paddingHorizontal: r.isShortLandscape ? 12 : 16,
+            paddingVertical: landSplit ? landPadV : r.isShortLandscape ? 12 : 16,
+            flexDirection: landSplit ? 'row' : 'column',
+            alignItems: 'center',
+            justifyContent: landSplit ? 'center' : 'space-between',
           }}
         >
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
-                  borderBottomWidth: 1,
-                  borderBottomColor: C.line,
-                }}
-              >
-                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 8 }}>
-                  <Ionicons name="musical-notes" size={18} color={ACCENT} />
-                  <Text style={{ color: C.title, fontSize: 15, fontWeight: '700', marginLeft: 8 }} numberOfLines={1}>
-                    {(selectedPlaylist && selectedPlaylist.name) || listData.contextName || 'Liste'}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    refreshSpotifyList();
-                  }}
-                  hitSlop={8}
-                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', marginRight: 8 }}
-                >
-                  <Ionicons name="refresh" size={16} color={C.sub} />
-                </Pressable>
-                <Pressable
-                  onPress={() => setListOpen(false)}
-                  hitSlop={8}
-                  style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}
-                >
-                  <Ionicons name="close" size={18} color={C.sub} />
-                </Pressable>
-              </View>
+          <View
+            style={{
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: landSplit ? Math.max(180, artFull + 12) : '100%',
+              alignSelf: landSplit ? 'stretch' : undefined,
+            }}
+          >
+            <Animated.View style={{ width: artSize, height: artSize, borderRadius: 13, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
+              {media.artwork ? (
+                <Animated.Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
+              ) : (
+                <Animated.View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                  <Ionicons name={placeholderIcon(media, true)} size={Math.round(artFull * 0.42)} color={ACCENT} />
+                </Animated.View>
+              )}
+            </Animated.View>
 
-              <ScrollView contentContainerStyle={{ padding: 10 }}>
-                {listLoading ? (
-                  <Text style={{ color: C.sub, fontSize: 13, padding: 20, textAlign: 'center' }}>Yükleniyor...</Text>
-                ) : listData.error ? (
-                  <Text style={{ color: C.sub, fontSize: 13, padding: 20, textAlign: 'center' }}>{listData.error}</Text>
-                ) : !listData.tracks.length ? (
-                  <Text style={{ color: C.sub, fontSize: 13, padding: 20, textAlign: 'center' }}>
-                    Liste boş veya aktif parça bulunamadı.
-                  </Text>
-                ) : (
-                  listData.tracks.map((tr, i) => {
-                    const isCur = listData.currentUri && tr.uri === listData.currentUri;
-                    return (
-                      <Pressable
-                        key={`${tr.uri}_${i}`}
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          playSpotifyTrack(tr, i);
-                        }}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          padding: 9,
-                          marginBottom: 6,
-                          borderRadius: 12,
-                          backgroundColor: isCur ? 'rgba(255,255,255,0.12)' : C.key,
-                          borderWidth: isCur ? 1.5 : 1,
-                          borderColor: isCur ? ACCENT : C.line,
-                        }}
-                      >
-                        {tr.artwork ? (
-                          <Image source={{ uri: tr.artwork }} style={{ width: 40, height: 40, borderRadius: 7, backgroundColor: '#1c1c1e' }} />
-                        ) : (
-                          <View style={{ width: 40, height: 40, borderRadius: 7, backgroundColor: '#1c1c1e', justifyContent: 'center', alignItems: 'center' }}>
-                            <Ionicons name="musical-note" size={18} color={isCur ? ACCENT : C.sub} />
-                          </View>
-                        )}
-                        <View style={{ flex: 1, marginLeft: 10, marginRight: 8 }}>
-                          <Text style={{ color: isCur ? ACCENT : C.title, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
-                            {tr.title}
-                          </Text>
-                          <Text style={{ color: C.sub, fontSize: 11.5, marginTop: 2 }} numberOfLines={1}>
-                            {tr.artist}
-                          </Text>
-                        </View>
-                        <Text style={{ color: C.sub, fontSize: 11.5, marginRight: 8, fontVariant: ['tabular-nums'] }}>
-                          {fmt(tr.duration || 0)}
-                        </Text>
-                        <Ionicons name={isCur ? 'volume-high' : 'play'} size={17} color={isCur ? ACCENT : C.sub} />
-                      </Pressable>
-                    );
-                  })
-                )}
-              </ScrollView>
+            <Animated.View style={{ height: lyricsGap }} />
+            <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
+              {hasLyrics && !lyricsFullscreenVisible ? (
+                <LyricsBox
+                  lyrics={lyrics}
+                  position={media.position}
+                  fetchedAt={media.fetchedAt}
+                  isPlaying={media.isPlaying}
+                  trackKey={lyricKey}
+                  onPress={openLyricsFullscreen}
+                />
+              ) : null}
+            </Animated.View>
+          </View>
+
+          <View
+            style={
+              landSplit
+                ? { flex: 1, marginLeft: 20, justifyContent: 'center', alignSelf: 'stretch' }
+                : { width: '100%', maxWidth: 460 }
+            }
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <MarqueeText
+                  text={media.title}
+                  style={[s.trackTitle, { fontSize: r.fs(landSplit ? 22 : 21, 17, 26), marginBottom: 2 }]}
+                  speed={38}
+                  gap={40}
+                  align={landSplit || isSpotifyPlaying ? 'left' : 'center'}
+                />
+                <MarqueeText
+                  text={media.artist}
+                  style={[s.trackArtist, { fontSize: r.fs(landSplit ? 14.5 : 14.5, 13, 17) }]}
+                  speed={34}
+                  gap={36}
+                  align={landSplit || isSpotifyPlaying ? 'left' : 'center'}
+                />
+              </View>
+              {isSpotifyPlaying ? (
+                <Pressable
+                  onPress={openSpotifyList}
+                  hitSlop={6}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    height: 36,
+                    paddingHorizontal: 11,
+                    borderRadius: 10,
+                    backgroundColor: C.subtle,
+                    borderWidth: 1,
+                    borderColor: C.hairline,
+                    marginLeft: 10,
+                  }}
+                >
+                  <Ionicons name="list" size={16} color={ACCENT} />
+                  <Text style={{ color: C.title, fontSize: 12, fontWeight: '600', marginLeft: 5 }}>Liste</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={{ marginTop: r.isShortLandscape ? 6 : 12, marginBottom: r.isShortLandscape ? 4 : 8 }}>
+              <MediaProgress
+                position={media.position}
+                duration={media.duration}
+                isPlaying={media.isPlaying}
+                trackKey={`${media.title}|${media.artist}`}
+                fetchedAt={media.fetchedAt}
+                onSeek={seekTo}
+              />
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 2 : 6 }}>
+              <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={landSplit ? 46 : 50} style={s.npBtn} />
+              <RoundBtn
+                item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                onAction={onAction}
+                size={landSplit ? 60 : 66}
+                primary
+                style={{ marginHorizontal: 20 }}
+              />
+              <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={landSplit ? 46 : 50} style={s.npBtn} />
+            </View>
+
+            <View style={{ marginTop: r.isShortLandscape ? 6 : 10 }}>
+              <VolumeSlider horizontal serverUrl={serverUrl} />
+            </View>
+          </View>
         </View>
+        <SpotifyListModal
+          visible={listOpen}
+          onClose={() => setListOpen(false)}
+          onRefresh={refreshSpotifyList}
+          loading={listLoading}
+          selectedPlaylist={selectedPlaylist}
+          listData={listData}
+          onPlayTrack={playSpotifyTrack}
+        />
       </View>
-    </Modal>
-  );
+    );
+  };
+
+  const homeEditBarOffset = useMemo(() => {
+    let right = 12;
+    let bottom = 12;
+    if (overlayHomeChrome) {
+      if (!classicUi && railMode && railOpen && !leftSide) right = railW + 12;
+      else if (!classicUi && dualMenu) right = 74;
+      else if (!classicUi && scrubMenu) right = 42;
+      else if (!classicUi && ((lp === 'corner_arc' && arcCorner === 'br') || lp === 'corner_stack')) right = 16 + TRIG + 10;
+
+      if (classicUi && portrait) bottom += 60;
+      else if (!classicUi && lp === 'touchbar') bottom += itemH + 14;
+      if (showMini) bottom += classicUi ? 66 : miniCompact ? 68 : 74;
+    } else {
+      if (!classicUi && scrubMenu) right = 42;
+      else if (!classicUi && ((lp === 'corner_arc' && arcCorner === 'br') || lp === 'corner_stack')) right = 16 + TRIG + 10;
+    }
+    return { right, bottom };
+  }, [
+    overlayHomeChrome,
+    classicUi,
+    railMode,
+    railOpen,
+    leftSide,
+    railW,
+    dualMenu,
+    scrubMenu,
+    lp,
+    arcCorner,
+    TRIG,
+    portrait,
+    itemH,
+    showMini,
+    miniCompact,
+  ]);
 
   const renderContent = () => {
+    if (pageKey === 'controls_hub') {
+      return (
+        <ClassicControlsHub
+          categories={controlCategories}
+          onSelect={goPage}
+          onSearch={() => goPage('search')}
+          onNewTab={openNewTab}
+        />
+      );
+    }
+
     if (pageKey === 'home') {
       return (
-        <Home
-          now={now}
-          stats={stats}
-          perf={perfState.data}
-          perfMissing={perfState.missing}
-          hist={hist}
-          update={updateSettings}
-          apiUrl={api}
-          catalog={CATS}
-          itemMap={ALL_ITEMS}
-          renderIcon={renderCatalogIcon}
-          recents={recents}
-          media={media}
-          hasTrack={hasTrack}
-          togglePlay={togglePlay}
-          onCmd={onCmd}
-          timer={timerInfo}
-          connected={connected}
-          settings={settings}
-          onOrderChange={onOrderChange}
-        />
+        <View
+          style={{ flex: 1 }}
+          onTouchStart={onHomeTouchStart}
+          onTouchMove={onHomeTouchMove}
+          onTouchEnd={onHomeTouchEnd}
+          onTouchCancel={onHomeTouchEnd}
+        >
+          <Home
+            stats={stats}
+            perf={perfState.data}
+            perfMissing={perfState.missing}
+            hist={hist}
+            update={updateSettings}
+            serverUrl={serverUrl}
+            catalog={CATS}
+            itemMap={ALL_ITEMS}
+            renderIcon={renderCatalogIcon}
+            recents={recents}
+            media={media}
+            hasTrack={hasTrack}
+            togglePlay={togglePlay}
+            onCmd={onCmd}
+            timer={timerInfo}
+            connected={connected}
+            settings={settings}
+            onOrderChange={onOrderChange}
+            chromeAnim={overlayHomeChrome ? chromeAnim : null}
+            chromeHidden={overlayHomeChrome && homeChromeHidden}
+            editBarOffset={homeEditBarOffset}
+            onEditModeChange={handleHomeEditModeChange}
+            onWidgetDragChange={handleHomeDragChange}
+            onScrollReveal={revealHomeChrome}
+          />
+        </View>
       );
     }
 
@@ -2723,25 +2779,32 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
           connected={connected}
           stats={stats}
           serverUrl={serverUrl}
-          apiUrl={api}
           onResetAll={resetSettings}
           showToast={showToast}
+          onOpenOnboarding={onOpenOnboarding}
+          macrosCount={macros.length}
+          onOpenMacroStudio={() => setMacroOpen(true)}
+          onStopMacro={async () => {
+            await stopMacro();
+            showToast('Makro durduruldu');
+          }}
         />
       );
     }
 
     if (pageKey === 'media') {
-      const isYtActive = Boolean(media.youtube && media.youtube.videoId);
-      if (isYtActive) {
-        const availH = npH > 0 ? npH : winH - 36;
-        const maxYtH = Math.max(95, Math.min(185, availH - 145));
-        const maxYtWByH = Math.round(maxYtH * (16 / 9));
-        const rightAreaW = Math.max(200, contentW - (hVol ? 32 : 110));
-        const baseYtW = Math.max(170, Math.min(400, rightAreaW - 24, maxYtWByH));
-        const baseYtH = Math.round(baseYtW * (9 / 16));
+      if (classicUi) return renderClassicMedia();
 
-        const fsW = Math.max(220, contentW - 28);
-        const fsH = Math.max(140, availH - 20);
+      const isYtActive = Boolean(ytVideoId);
+      if (isYtActive) {
+        const availH = safeNpH;
+        const maxYtH = clamp(availH - (hVol ? 220 : 145), 96, hVol ? 220 : 195);
+        const maxYtWByH = Math.round(maxYtH * (16 / 9));
+        const rightAreaW = Math.max(190, contentW - (hVol ? 32 : 104));
+        const baseYtW = clamp(Math.min(rightAreaW - 20, maxYtWByH), 164, 420);
+        const baseYtH = Math.round(baseYtW * (9 / 16));
+        const fsW = Math.max(200, contentW - 24);
+        const fsH = Math.max(130, availH - 20);
         const ytW = ytFullscreen ? fsW : baseYtW;
         const ytH = ytFullscreen ? fsH : baseYtH;
 
@@ -2758,11 +2821,14 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   paddingVertical: 10,
                 },
               ]}
-              onLayout={(e) => setNpH(e.nativeEvent.layout.height)}
+              onLayout={(e) => {
+                const nh = Math.round(e.nativeEvent.layout.height);
+                if (nh > 0 && nh !== npH) setNpH(nh);
+              }}
             >
               {!ytFullscreen && !hVol && (
                 <View style={{ justifyContent: 'center', alignSelf: 'stretch' }}>
-                  <VolumeSlider />
+                  <VolumeSlider serverUrl={serverUrl} />
                 </View>
               )}
 
@@ -2778,14 +2844,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   />
                 </View>
               ) : (
-                <View
-                  style={{
-                    flex: 1,
-                    alignSelf: 'stretch',
-                    alignItems: 'center',
-                    justifyContent: 'space-evenly',
-                  }}
-                >
+                <View style={{ flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'space-evenly' }}>
                   <View style={[s.artworkContainer, { width: ytW, height: ytH }]}>
                     <YoutubeLiveArtSlot
                       mediaInfo={media}
@@ -2798,13 +2857,13 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   </View>
 
                   <View style={{ width: '100%', maxWidth: 480, alignItems: 'center' }}>
-                    <Text style={[s.trackTitle, { textAlign: 'center', fontSize: 19, marginBottom: 1 }]} numberOfLines={1}>
+                    <Text style={[s.trackTitle, { textAlign: 'center', fontSize: r.fs(18, 15, 22), marginBottom: 1 }]} numberOfLines={1}>
                       {media.title}
                     </Text>
-                    <Text style={[s.trackArtist, { textAlign: 'center', fontSize: 13 }]} numberOfLines={1}>
+                    <Text style={[s.trackArtist, { textAlign: 'center', fontSize: r.fs(13, 12, 15) }]} numberOfLines={1}>
                       {media.artist}
                     </Text>
-                    <View style={{ width: '100%', marginTop: 2, marginBottom: 0 }}>
+                    <View style={{ width: '100%', marginTop: 2 }}>
                       <MediaProgress
                         position={media.position}
                         duration={media.duration}
@@ -2814,7 +2873,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                         onSeek={seekTo}
                       />
                     </View>
-                    <View style={[s.npControls, { justifyContent: 'center', marginTop: 0, marginBottom: 0 }]}>
+                    <View style={[s.npControls, { justifyContent: 'center', marginTop: 2, marginBottom: 0 }]}>
                       <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={42} style={s.npBtn} />
                       <RoundBtn
                         item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
@@ -2831,7 +2890,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
 
               {!ytFullscreen && hVol && (
                 <View style={{ alignSelf: 'stretch', marginTop: 6 }}>
-                  <VolumeSlider horizontal />
+                  <VolumeSlider horizontal serverUrl={serverUrl} />
                 </View>
               )}
             </View>
@@ -2841,54 +2900,60 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
 
       return (
         <View style={s.mediaPage}>
-          <View style={[s.nowPlaying, compactMedia && s.nowPlayingCol]} onLayout={(e) => setNpH(e.nativeEvent.layout.height)}>
-            {hVol && <View style={{ flex: 1 }} />}
-            <View style={hVol ? { alignItems: 'center' } : { flexDirection: 'row', alignItems: 'center' }}>
-              {!hVol && <VolumeSlider />}
+          {isKit(shape.skin) ? <SkinTexture kind="card" w={MW} h={MH} /> : null}
+          <View
+            style={[s.nowPlaying, hVol && s.nowPlayingCol, !hVol && { paddingVertical: landPadV, paddingHorizontal: r.isShortLandscape ? 14 : 20 }]}
+            onLayout={(e) => {
+              const nh = Math.round(e.nativeEvent.layout.height);
+              if (nh > 0 && nh !== npH) setNpH(nh);
+            }}
+          >
+            {hVol && <View style={{ flex: 0.4 }} />}
+            <View style={hVol ? { alignItems: 'center', width: '100%' } : { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch' }}>
+              {!hVol && <VolumeSlider serverUrl={serverUrl} />}
 
-              <View style={[s.artCol, { width: compactMedia ? artFull : Math.max(250, artFull) }]}>
+              <View style={[s.artCol, { width: hVol ? Math.min(contentW - 28, Math.max(artFull, 240)) : Math.max(200, artFull) }, !hVol && { alignSelf: 'stretch', justifyContent: 'center' }]}>
                 <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
                   {media.artwork ? (
                     <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
                   ) : (
                     <Animated.View style={[s.artwork, s.artworkEmpty, { width: artSize, height: artSize }]}>
-                      <Ionicons name={placeholderIcon(media, true)} size={hVol ? Math.round(artFull * 0.5) : 110} color={ACCENT} />
+                      <Ionicons name={placeholderIcon(media, true)} size={Math.round(artFull * 0.45)} color={ACCENT} />
                     </Animated.View>
                   )}
                 </Animated.View>
-                <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center', position: 'relative' }}>
+                <Animated.View style={{ height: lyricsGap }} />
+                <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
                   {hasLyrics && !lyricsFullscreenVisible ? (
-                    <LyricsBox lyrics={lyrics} pos={lyricPos} isPlaying={media.isPlaying} trackKey={lyricKey} />
-                  ) : null}
-                  {hasLyrics && (
-                    <Pressable
+                    <LyricsBox
+                      lyrics={lyrics}
+                      position={media.position}
+                      fetchedAt={media.fetchedAt}
+                      isPlaying={media.isPlaying}
+                      trackKey={lyricKey}
                       onPress={openLyricsFullscreen}
-                      accessibilityRole="button"
-                      accessibilityLabel="Şarkı sözlerini tam ekran aç"
-                      hitSlop={6}
-                      style={{
-                        position: 'absolute',
-                        right: 2,
-                        bottom: 2,
-                        width: 32,
-                        height: 32,
-                        borderRadius: 16,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: 'rgba(0,0,0,0.28)',
-                      }}
-                    >
-                      <Ionicons name="expand-outline" size={18} color={C.sub} />
-                    </Pressable>
-                  )}
+                    />
+                  ) : null}
                 </Animated.View>
               </View>
             </View>
 
-            <View style={[s.npInfo, compactMedia && s.npInfoCol, hVol && { marginTop: 16 }]}>
-              <MarqueeText text={media.title} style={s.trackTitle} speed={38} gap={42} align={compactMedia ? 'center' : 'left'} />
-              <MarqueeText text={media.artist} style={s.trackArtist} speed={34} gap={36} align={compactMedia ? 'center' : 'left'} />
-              <View style={{ marginTop: 24, marginBottom: 12 }}>
+            <View style={[s.npInfo, hVol ? s.npInfoCol : { marginLeft: r.width < 720 ? 18 : 34 }, hVol && { marginTop: 12 }]}>
+              <MarqueeText
+                text={media.title}
+                style={[s.trackTitle, { fontSize: r.fs(hVol ? 23 : r.isShortLandscape ? 24 : 30, 18, 34) }]}
+                speed={38}
+                gap={42}
+                align={hVol ? 'center' : 'left'}
+              />
+              <MarqueeText
+                text={media.artist}
+                style={[s.trackArtist, { fontSize: r.fs(hVol ? 15.5 : r.isShortLandscape ? 16 : 20, 13.5, 22) }]}
+                speed={34}
+                gap={36}
+                align={hVol ? 'center' : 'left'}
+              />
+              <View style={{ marginTop: r.isShortLandscape ? 10 : 18, marginBottom: r.isShortLandscape ? 6 : 10 }}>
                 <MediaProgress
                   position={media.position}
                   duration={media.duration}
@@ -2898,80 +2963,58 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   onSeek={seekTo}
                 />
               </View>
-              <View style={[s.npControls, hVol && { marginBottom: 8 }]}>
-                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={64} style={s.npBtn} />
+              <View style={[s.npControls, { marginTop: 4, marginBottom: hVol ? 6 : r.isShortLandscape ? 4 : 16 }]}>
+                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={mediaSideBtn} style={s.npBtn} />
                 <RoundBtn
                   item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
                   onAction={onAction}
-                  size={84}
+                  size={mediaPrimaryBtn}
                   primary
-                  style={s.npBtnPrimary}
+                  style={[s.npBtnPrimary, { marginHorizontal: r.isCompact ? 14 : 20 }]}
                 />
-                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={64} style={s.npBtn} />
+                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={mediaSideBtn} style={s.npBtn} />
                 {isSpotifyPlaying && (
                   <RoundBtn
                     item={{ id: 'spotify_list', label: 'Liste', icon: 'list', run: openSpotifyList }}
                     onAction={onAction}
-                    size={52}
-                    style={[s.npBtn, { marginLeft: 8 }]}
+                    size={46}
+                    style={[s.npBtn, { marginLeft: 6 }]}
                   />
                 )}
               </View>
             </View>
             {hVol && (
               <>
-                <View style={{ flex: 1 }} />
-                <View style={{ alignSelf: 'stretch', marginTop: 8 }}>
-                  <VolumeSlider horizontal />
+                <View style={{ flex: 0.6 }} />
+                <View style={{ alignSelf: 'stretch', marginTop: 6 }}>
+                  <VolumeSlider horizontal serverUrl={serverUrl} />
                 </View>
               </>
             )}
           </View>
-          {spotifyListOverlay}
+          <SpotifyListModal
+            visible={listOpen}
+            onClose={() => setListOpen(false)}
+            onRefresh={refreshSpotifyList}
+            loading={listLoading}
+            selectedPlaylist={selectedPlaylist}
+            listData={listData}
+            onPlayTrack={playSpotifyTrack}
+          />
         </View>
       );
     }
 
     if (pageKey === 'time') {
       return (
-        <View style={s.timer}>
-          <View style={s.timerLeft}>
-            <Text style={s.timerText}>{fmtHMS(timerShown)}</Text>
-            <Text style={s.timerSub}>
-              {timer.mode === 'stopwatch' ? 'Kronometre' : `${Math.round(timer.target / 60)} dk geri sayım`}
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginTop: 14 }}>
-              {TIMER_MODES.map((m) => {
-                const active =
-                  timer.mode === m.mode && (m.mode === 'stopwatch' || Math.round(timer.target / 60) === m.min);
-                return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => setMode(m.mode, m.min)}
-                    style={[s.modeChip, active && s.modeChipActive]}
-                  >
-                    <Ionicons name={m.icon} size={17} color={active ? C.onAccent : C.sub} />
-                    <Text style={[s.modeChipText, active && { color: C.onAccent }]}>{m.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-          <View style={s.timerBtns}>
-            <RoundBtn
-              item={{ id: 'tm_toggle', label: '', icon: timerRunning ? 'pause' : 'play', run: toggleTimer }}
-              onAction={onAction}
-              size={92}
-              primary
-            />
-            <RoundBtn
-              item={{ id: 'tm_reset', label: '', icon: 'refresh', run: resetTimer }}
-              onAction={onAction}
-              size={64}
-              style={{ marginTop: 12 }}
-            />
-          </View>
-        </View>
+        <TimerView
+          timer={timer}
+          setMode={setMode}
+          toggleTimer={toggleTimer}
+          resetTimer={resetTimer}
+          onAction={onAction}
+          RoundBtn={RoundBtn}
+        />
       );
     }
 
@@ -2982,7 +3025,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
         : recents.map((id) => ALL_ITEMS[id]).filter(Boolean);
       return (
         <View style={{ flex: 1 }}>
-          <View style={s.searchBox}>
+          <View style={[s.searchBox, classicUi && { marginTop: 10 }]}>
             <Ionicons name="search" size={16} color={C.sub} />
             <TextInput
               style={s.searchInput}
@@ -3004,7 +3047,8 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
             items={results}
             onAction={onAction}
             tileW={tileW}
-            emptyText={q ? 'Sonuç yok.' : 'Henüz komut kullanmadın. Yukarıdan ara ya da bir kategori seç.'}
+            cols={cols}
+            emptyText={q ? 'Sonuç yok.' : 'Henüz komut kullanmadınız. Yukarıdan arayın ya da bir kategori seçin.'}
           />
         </View>
       );
@@ -3024,50 +3068,567 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
           items={page.items}
           onAction={onAction}
           tileW={tileW}
+          cols={cols}
           footer={editItem}
-          emptyText="Boş sekme — eleman eklemek için Düzenle'ye dokun."
+          sectionTitle={page.title}
+          emptyText="Boş sekme — eleman eklemek için Düzenle’ye dokunun."
           {...gridEdit(page)}
         />
       );
     }
 
-    return <Grid key={pageKey} items={page.items} onAction={onAction} tileW={tileW} {...gridEdit(page)} />;
+    return <Grid key={pageKey} items={page.items} onAction={onAction} tileW={tileW} cols={cols} sectionTitle={page.title} {...gridEdit(page)} />;
   };
 
-  return (
+  const fsPortraitBar = r.width < 680;
+  const fsBarH = fsPortraitBar ? 156 : 92;
+  const fsBottomSafe = Math.max(12, r.insets.bottom + 8);
+  const fsBarLeft = Math.max(12, r.insets.left + 10);
+  const fsBarRight = Math.max(12, r.insets.right + 10);
+  const fsSmallArtSize = fsPortraitBar ? 54 : 62;
+  const fsW = fsOverlaySize.width > 0 ? fsOverlaySize.width : r.width;
+  const fsH = fsOverlaySize.height > 0 ? fsOverlaySize.height : r.height;
+  const fsBarTop = Math.max(0, fsH - fsBottomSafe - fsBarH);
+  const fsSlotCenterX = fsBarLeft + 15 + fsSmallArtSize / 2;
+  const fsSlotCenterY = fsPortraitBar ? fsBarTop + 11 + fsSmallArtSize / 2 : fsBarTop + fsBarH / 2;
+  const fsStageTop = Math.max(16, r.insets.top + 12);
+  const fsStageBottom = Math.max(fsStageTop + 72, fsBarTop - 16);
+  const fsStageLeft = Math.max(16, r.insets.left + 16);
+  const fsStageRight = Math.max(16, r.insets.right + 16);
+  const fsStageW = Math.max(80, fsW - fsStageLeft - fsStageRight);
+  const fsStageH = Math.max(80, fsStageBottom - fsStageTop);
+  const fsCenterX = fsStageLeft + fsStageW / 2;
+  const fsCenterY = fsStageTop + fsStageH / 2;
+  const fsMaxFitArt = Math.max(fsSmallArtSize, Math.min(fsStageW, fsStageH));
+  const fsLargeArtSize = Math.round(
+    clamp(Math.min(fsStageW * 0.76, fsStageH * 0.78), Math.min(116, fsMaxFitArt), Math.min(328, fsMaxFitArt))
+  );
+  const fsArtSmallScale = fsLargeArtSize > 0 ? fsSmallArtSize / fsLargeArtSize : 1;
+  const fsArtRadius = Math.round(clamp(fsLargeArtSize * 0.13, 18, 32));
+  const fsArtTranslateX = fsArtAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fsSlotCenterX - fsCenterX, 0],
+  });
+  const fsArtTranslateY = fsArtAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fsSlotCenterY - fsCenterY, 0],
+  });
+  const fsArtScale = fsArtAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fsArtSmallScale, 1],
+  });
+  const fsSlotSpacerWidth = fsSlotAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fsSmallArtSize + 12, 0],
+  });
+  const fsLyricsScale = fsLyricsAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.97, 1],
+  });
+  const ccStacked = MW < 480;
+
+  const sharedModalsAndOverlays = (
     <>
-      <SafeAreaView style={[s.container, { flexDirection: lp === 'header_bar' || lp === 'top_bar' ? 'column' : lp === 'touchbar' ? 'column-reverse' : leftSide || dualMenu || popMenu || overlayMenu || scrubMenu ? 'row' : 'row-reverse' }]} edges={portrait || barMenu ? ['top', 'bottom', 'left', 'right'] : ['top', 'left', 'right']} onTouchStart={() => { lastTouch.current = Date.now(); }}>
-        <StatusBar hidden />
-        {shape.pixel ? <PixelBackground /> : null}
-        {shape.skin === 'spider' ? <SpiderBackground /> : null}
-        {shape.skin === 'spider' ? <SpiderOverlay /> : null}
+      <ClipboardModal
+        visible={clipboardOpen}
+        onClose={() => setClipboardOpen(false)}
+        theme={{
+          bg: C.bg,
+          card: C.card || C.bg,
+          cardAlt: C.key,
+          border: C.line,
+          text: C.title || C.text,
+          muted: C.artist || C.dim,
+          accent: ACCENT,
+          accentText: '#ffffff',
+          ok: C.green,
+          danger: RED,
+        }}
+      />
 
-        {overlayMenu && menuOpen && (
-          <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { zIndex: 55, backgroundColor: 'rgba(0,0,0,0.35)' }]} />
-        )}
+      <MacroBlueprintModal
+        visible={macroOpen}
+        onClose={() => setMacroOpen(false)}
+        macros={macros}
+        onSaveMacros={handleSaveMacros}
+        showToast={showToast}
+      />
 
-        {lp === 'header_bar' && (
-          <View style={[s.rail, { width: '100%', height: 50, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, borderLeftWidth: 0, borderBottomWidth: Math.max(1, shape.bw), borderBottomColor: C.line }]}>
-            <Pressable onPress={() => setMenuOpen((o) => !o)} style={{ flexDirection: 'row', alignItems: 'center', flex: 1, height: 44 }}>
-              <Ionicons name={curPage.icon} size={22} color={ACCENT} />
-              <Text style={{ color: C.title, fontSize: 17, fontWeight: '700', marginLeft: 10 }} numberOfLines={1}>{curPage.title}</Text>
-              <Ionicons name={menuOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.sub} style={{ marginLeft: 6 }} />
-            </Pressable>
+      {editor && (
+        <TabEditor
+          key={editor.id || 'new'}
+          initial={editor}
+          allItems={ALL_ITEMS}
+          cats={CATS}
+          macros={macros}
+          onOpenMacroStudio={() => {
+            setEditor(null);
+            setMacroOpen(true);
+          }}
+          renderIcon={renderCatalogIcon}
+          tintOf={tintOf}
+          onSave={onSaveTab}
+          onDelete={onDeleteTab}
+          onClose={() => setEditor(null)}
+        />
+      )}
+
+      {dimmed && (
+        <Pressable
+          onPress={resetDimTimer}
+          style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(0,0,0,${settings.dim.level})`, zIndex: 50 }]}
+        />
+      )}
+
+      {toast ? (
+        <View style={[s.toast, classicUi && { bottom: portrait ? 78 : 22 }]} pointerEvents="none">
+          <Text style={s.toastText}>{toast}</Text>
+        </View>
+      ) : null}
+
+      {lyricsFullscreenVisible && (
+        <Animated.View
+          pointerEvents="auto"
+          onLayout={(e) => {
+            const nw = Math.round(e.nativeEvent.layout.width);
+            const nh = Math.round(e.nativeEvent.layout.height);
+            if (nw > 0 && nh > 0 && (nw !== fsOverlaySize.width || nh !== fsOverlaySize.height)) {
+              setFsOverlaySize({ width: nw, height: nh });
+            }
+          }}
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              zIndex: 10000,
+              elevation: 10000,
+              backgroundColor: C.bg,
+              opacity: lyricsFullscreenAnim,
+              transform: [{ scale: lyricsFullscreenAnim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) }],
+            },
+          ]}
+        >
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {shape.pixel ? <PixelBackground /> : null}
+            {shape.skin === 'spider' ? <SpiderBackground /> : null}
+            {shape.skin === 'spider' ? <SpiderOverlay /> : null}
+            {isKit(shape.skin) ? <SkinBackground /> : null}
           </View>
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, opacity: 0.94 }]} pointerEvents="none" />
+          <Pressable
+            onPress={closeLyricsFullscreen}
+            accessibilityRole="button"
+            accessibilityLabel="Tam ekran şarkı sözlerini kapat"
+            style={[StyleSheet.absoluteFill, { zIndex: 1 }]}
+          />
+          <Animated.View
+            pointerEvents={hasLyrics && !fsArtCentered ? 'box-none' : 'none'}
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                zIndex: 1,
+                opacity: fsLyricsAnim,
+                transform: [{ scale: fsLyricsScale }],
+              },
+            ]}
+          >
+            {hasLyrics ? (
+              <LyricsBox
+                key={lyricKey}
+                lyrics={lyrics}
+                position={media.position}
+                fetchedAt={media.fetchedAt}
+                isPlaying={media.isPlaying}
+                trackKey={lyricKey}
+                fullscreen
+                bottomPadding={fsBarH + fsBottomSafe + 16}
+                isLandscape={r.isLandscape}
+                onClose={closeLyricsFullscreen}
+              />
+            ) : null}
+          </Animated.View>
+          <View
+            pointerEvents="auto"
+            onStartShouldSetResponder={() => true}
+            style={{
+              position: 'absolute',
+              left: fsBarLeft,
+              right: fsBarRight,
+              bottom: fsBottomSafe,
+              height: fsBarH,
+              borderRadius: classicUi ? 13 : 22,
+              borderWidth: 1,
+              borderColor: classicUi ? C.hairline : C.line,
+              backgroundColor: C.card,
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              flexDirection: fsPortraitBar ? 'column' : 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              zIndex: 2,
+              elevation: 2,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                height: fsSmallArtSize,
+                flex: fsPortraitBar ? 0 : 1,
+                width: fsPortraitBar ? '100%' : undefined,
+                marginRight: fsPortraitBar ? 0 : 14,
+              }}
+            >
+              <Animated.View style={{ width: fsSlotSpacerWidth, height: fsSmallArtSize }} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.title, fontSize: r.fs(17, 15, 20), fontWeight: '700' }} numberOfLines={1}>
+                  {media.title}
+                </Text>
+                <Text style={{ color: C.sub, fontSize: r.fs(13.5, 12, 15), marginTop: 2 }} numberOfLines={1}>
+                  {media.artist}
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}>
+              <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={46} style={{ marginHorizontal: 6 }} />
+              <RoundBtn
+                item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                onAction={onAction}
+                size={62}
+                primary
+                style={{ marginHorizontal: 8 }}
+              />
+              <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={46} style={{ marginHorizontal: 6 }} />
+            </View>
+          </View>
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: fsCenterX - fsLargeArtSize / 2,
+              top: fsCenterY - fsLargeArtSize / 2,
+              width: fsLargeArtSize,
+              height: fsLargeArtSize,
+              borderRadius: fsArtRadius,
+              zIndex: 3,
+              elevation: 6,
+              shadowColor: '#000',
+              shadowOpacity: 0.28,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 8 },
+              transform: [
+                { translateX: fsArtTranslateX },
+                { translateY: fsArtTranslateY },
+                { scale: fsArtScale },
+              ],
+            }}
+          >
+            <View
+              style={{
+                flex: 1,
+                borderRadius: fsArtRadius,
+                overflow: 'hidden',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: C.key,
+                borderWidth: 1,
+                borderColor: classicUi ? C.hairline : C.line,
+              }}
+            >
+              {media.artwork ? (
+                <Image source={{ uri: media.artwork }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+              ) : (
+                <Ionicons name={placeholderIcon(media, false)} size={Math.round(fsLargeArtSize * 0.4)} color={ACCENT} />
+              )}
+            </View>
+          </Animated.View>
+        </Animated.View>
+      )}
+    </>
+  );
+
+  const undoBanner = undo ? (
+    <View
+      style={{
+        position: 'absolute',
+        top: 8,
+        alignSelf: 'center',
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingLeft: 16,
+        paddingRight: 6,
+        height: 44,
+        borderRadius: classicUi ? 11 : 22,
+        backgroundColor: C.card,
+        borderWidth: 1,
+        borderColor: classicUi ? C.hairline : C.line,
+        zIndex: 40,
+        maxWidth: '88%',
+      }}
+    >
+      <Text style={{ color: C.title, fontSize: 13, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
+        “{undo.label}” kaldırıldı
+      </Text>
+      <Pressable
+        onPress={undoRemove}
+        hitSlop={8}
+        style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 12, height: 32, paddingHorizontal: 11, borderRadius: classicUi ? 8 : 16, backgroundColor: ACCENT }}
+      >
+        <Ionicons name="arrow-undo" size={14} color={C.onAccent} />
+        <Text style={{ color: C.onAccent, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>Geri al</Text>
+      </Pressable>
+    </View>
+  ) : null;
+
+  if (classicUi) {
+    const miniStrip = showMini ? (
+      <View
+        style={{
+          height: 58,
+          marginHorizontal: 12,
+          marginBottom: 8,
+          paddingHorizontal: 10,
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: C.card,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: C.hairline,
+        }}
+      >
+        <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
+          {media.artwork ? (
+            <Image source={{ uri: media.artwork }} style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: C.key }} />
+          ) : (
+            <View style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: C.key, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}>
+              <Ionicons name={placeholderIcon(media, false)} size={22} color={ACCENT} />
+            </View>
+          )}
+          <View style={{ flex: 1, marginLeft: 10, marginRight: 6 }}>
+            <Text style={{ color: C.title, fontSize: 14, fontWeight: '700' }} numberOfLines={1}>
+              {media.title}
+            </Text>
+            <Text style={{ color: C.sub, fontSize: 12, marginTop: 1 }} numberOfLines={1}>
+              {media.artist}
+            </Text>
+          </View>
+        </Pressable>
+        <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
+        <RoundBtn
+          item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+          onAction={onAction}
+          size={42}
+          primary
+          style={{ marginHorizontal: 4 }}
+        />
+        <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
+      </View>
+    ) : null;
+
+    return (
+      <SafeAreaView
+        style={{ flex: 1, flexDirection: portrait || overlayHomeChrome ? 'column' : 'row', backgroundColor: C.bg }}
+        edges={['top', 'bottom', 'left', 'right']}
+        onTouchStart={resetDimTimer}
+      >
+        <StatusBar hidden />
+
+        {!portrait && !overlayHomeChrome && (
+          <ClassicSidebar
+            pageKey={pageKey}
+            railPages={railPages}
+            railLabels={settings.ui.railLabels !== false}
+            onToggleLabels={() => setUi({ railLabels: settings.ui.railLabels === false })}
+            onSelect={goPage}
+            onNewTab={openNewTab}
+          />
         )}
 
-        {dualMenu && renderDual(popList.slice(0, dualHalf), 'left')}
-        {dualMenu && renderDual(popList.slice(dualHalf), 'right')}
+        <View style={{ flex: 1, flexDirection: 'column', minWidth: 0 }}>
+          {!overlayHomeChrome && (
+            <ClassicHeader
+              title={classicHeaderInfo.title}
+              icon={classicHeaderInfo.icon}
+              connected={connected}
+              stats={stats}
+              showStats={settings.ui.headerStats !== false}
+              showBack={classicHeaderInfo.showBack}
+              onBack={() => goPage('controls_hub')}
+              onSearch={() => goPage(pageKey === 'search' ? 'controls_hub' : 'search')}
+              searchActive={pageKey === 'search'}
+            />
+          )}
 
-        {barMenu && (
+          {portrait && isControlSubPage && (
+            <ClassicCategoryStrip
+              categories={controlCategories}
+              activeKey={pageKey}
+              onSelect={goPage}
+              onNewTab={openNewTab}
+            />
+          )}
+
+          <View
+            style={{ flex: 1 }}
+            onLayout={(e) => {
+              const nw = Math.round(e.nativeEvent.layout.width);
+              const nh = Math.round(e.nativeEvent.layout.height);
+              if (nw !== contentW) setContentW(nw);
+              if (nh !== contentH) setContentH(nh);
+            }}
+          >
+            <View style={{ flex: 1 }}>{renderContent()}</View>
+            {undoBanner}
+            {overlayHomeChrome ? (
+              miniStrip ? (
+                <Animated.View
+                  pointerEvents={chromePE}
+                  onTouchStart={keepHomeChromeAlive}
+                  style={[
+                    { position: 'absolute', left: 0, right: 0, bottom: portrait ? 62 : 0, zIndex: 42 },
+                    chromeBottomStyle,
+                  ]}
+                >
+                  {miniStrip}
+                </Animated.View>
+              ) : null
+            ) : (
+              miniStrip
+            )}
+          </View>
+
+          {portrait && !overlayHomeChrome && (
+            <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
+          )}
+
+          {overlayHomeChrome && (
+            <>
+              <Animated.View
+                pointerEvents={chromePE}
+                onTouchStart={keepHomeChromeAlive}
+                style={[
+                  { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 45 },
+                  chromeTopStyle,
+                ]}
+              >
+                <ClassicHeader
+                  title={classicHeaderInfo.title}
+                  icon={classicHeaderInfo.icon}
+                  connected={connected}
+                  stats={stats}
+                  showStats={settings.ui.headerStats !== false}
+                  showBack={classicHeaderInfo.showBack}
+                  onBack={() => goPage('controls_hub')}
+                  onSearch={() => goPage(pageKey === 'search' ? 'controls_hub' : 'search')}
+                  searchActive={pageKey === 'search'}
+                />
+              </Animated.View>
+
+              {portrait ? (
+                <Animated.View
+                  pointerEvents={chromePE}
+                  onTouchStart={keepHomeChromeAlive}
+                  style={[
+                    { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 45 },
+                    chromeBottomStyle,
+                  ]}
+                >
+                  <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
+                </Animated.View>
+              ) : (
+                <Animated.View
+                  pointerEvents={chromePE}
+                  onTouchStart={keepHomeChromeAlive}
+                  style={[
+                    { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48 },
+                    chromeLeftStyle,
+                  ]}
+                >
+                  <ClassicSidebar
+                    pageKey={pageKey}
+                    railPages={railPages}
+                    railLabels={settings.ui.railLabels !== false}
+                    onToggleLabels={() => setUi({ railLabels: settings.ui.railLabels === false })}
+                    onSelect={goPage}
+                    onNewTab={openNewTab}
+                  />
+                </Animated.View>
+              )}
+            </>
+          )}
+        </View>
+
+        {sharedModalsAndOverlays}
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView
+      style={[
+        s.container,
+        {
+          flexDirection:
+            lp === 'header_bar' || lp === 'top_bar'
+              ? 'column'
+              : lp === 'touchbar'
+                ? 'column-reverse'
+                : leftSide || dualMenu || popMenu || overlayMenu || scrubMenu
+                  ? 'row'
+                  : 'row-reverse',
+        },
+      ]}
+      edges={['top', 'bottom', 'left', 'right']}
+      onTouchStart={resetDimTimer}
+    >
+      <StatusBar hidden />
+      {shape.pixel ? <PixelBackground /> : null}
+      {shape.skin === 'spider' ? <SpiderBackground /> : null}
+      {shape.skin === 'spider' ? <SpiderOverlay /> : null}
+      {isKit(shape.skin) ? <SkinBackground /> : null}
+
+      {overlayMenu && menuOpen && (
+        <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { zIndex: 55, backgroundColor: 'rgba(0,0,0,0.35)' }]} />
+      )}
+
+      {lp === 'header_bar' && (
+        <Animated.View
+          pointerEvents={chromePE}
+          onTouchStart={keepHomeChromeAlive}
+          style={[
+            s.rail,
+            { width: '100%', height: 50, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, borderLeftWidth: 0, borderBottomWidth: Math.max(1, shape.bw), borderBottomColor: C.line },
+            overlayHomeChrome && [{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 45 }, chromeTopStyle],
+          ]}
+        >
+          <Pressable onPress={() => setMenuOpen((o) => !o)} style={{ flexDirection: 'row', alignItems: 'center', flex: 1, height: 44 }}>
+            <Ionicons name={curPage.icon} size={22} color={ACCENT} />
+            <Text style={{ color: C.title, fontSize: r.fs(16.5, 14.5, 19), fontWeight: '700', marginLeft: 10 }} numberOfLines={1}>{curPage.title}</Text>
+            <Ionicons name={menuOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.sub} style={{ marginLeft: 6 }} />
+          </Pressable>
+        </Animated.View>
+      )}
+
+      {dualMenu && renderDual(popList.slice(0, dualHalf), 'left')}
+      {dualMenu && renderDual(popList.slice(dualHalf), 'right')}
+
+      {barMenu && (
+        <Animated.View
+          pointerEvents={chromePE}
+          onTouchStart={keepHomeChromeAlive}
+          style={[
+            overlayHomeChrome
+              ? [{ position: 'absolute', left: 0, right: 0, zIndex: 45 }, lp === 'top_bar' ? { top: 0 } : { bottom: 0 }, lp === 'top_bar' ? chromeTopStyle : chromeBottomStyle]
+              : undefined,
+          ]}
+        >
           <Animated.View style={[s.rail, barStyle, slideY(lp === 'top_bar' ? -70 : 80)]}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 4, alignItems: 'center' }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center' }}>
               {popList.map((p) => {
                 const active = p.key === pageKey;
                 return (
                   <Pressable key={p.key} onPress={() => (p.key === '__new' ? openNewTab() : goPage(p.key))} style={[s.railItem, active && s.railItemActive, barItemSt]}>
                     {active && lp === 'touchbar' && showIndicator && <View style={[s.railIndicator, { left: 14, right: 14, top: undefined, bottom: 0, width: undefined, height: 3 }]} />}
-                    <Ionicons name={p.icon} size={26} color={railFg(active)} />
+                    <Ionicons name={p.icon} size={24} color={railFg(active)} />
                     {(lp === 'top_bar' || railLabels) && (
                       <Text style={[s.railLabel, active && s.railLabelActive, lp === 'top_bar' && { marginTop: 0, marginLeft: 6 }]} numberOfLines={1}>
                         {p.title}
@@ -3078,19 +3639,34 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
               })}
             </ScrollView>
           </Animated.View>
-        )}
+        </Animated.View>
+      )}
 
-        {railMode && railOpen && (
-          <Animated.View style={[s.rail, { width: railW }, railExtra, slideX(leftSide ? -70 : 80)]}>
+      {railMode && railOpen && (
+        <Animated.View
+          pointerEvents={chromePE}
+          onTouchStart={keepHomeChromeAlive}
+          style={
+            overlayHomeChrome
+              ? [
+                  { position: 'absolute', top: lp === 'focus' ? 8 : 0, bottom: lp === 'focus' ? 8 : 0, zIndex: lp === 'focus' ? 60 : 45 },
+                  leftSide ? { left: 0 } : { right: 0 },
+                  leftSide ? chromeLeftStyle : chromeRightStyle,
+                ]
+              : undefined
+          }
+        >
+          <Animated.View style={[s.rail, { width: railW }, overlayHomeChrome && { height: '100%' }, railExtra, overlayHomeChrome && lp === 'focus' && { position: 'relative', right: undefined, top: undefined, bottom: undefined, height: '100%' }, slideX(leftSide ? -70 : 80)]}>
             {shape.pixel ? <PixelTexture kind="wood" seed="rail" w={railW} h={380} /> : null}
             {shape.skin === 'spider' ? <SpiderTexture kind="rail" seed="rail" w={railW} h={380} /> : null}
+            {isKit(shape.skin) ? <SkinTexture kind="rail" w={railW} h={380} /> : null}
             <View style={s.railTop}>
               <Pressable
                 onPress={() => navTo('home')}
                 style={[s.railItem, pageKey === 'home' && s.railItemActive, { marginBottom: 0, height: itemH }]}
               >
                 {pageKey === 'home' && showIndicator && <View style={s.railIndicator} />}
-                <Ionicons name={pageKey === 'home' ? 'home' : 'home-outline'} size={27} color={railFg(pageKey === 'home')} />
+                <Ionicons name={pageKey === 'home' ? 'home' : 'home-outline'} size={26} color={railFg(pageKey === 'home')} />
                 {railLabels && (
                   <Text style={[s.railLabel, pageKey === 'home' && s.railLabelActive]} numberOfLines={1}>
                     Ana Sayfa
@@ -3102,7 +3678,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                   <Ionicons name={railLabels ? 'grid-outline' : 'text-outline'} size={14} color={C.sub} />
                 </Pressable>
                 <Pressable onPress={closeRail} hitSlop={6} style={railBtn}>
-                  <Ionicons name="chevron-forward" size={14} color={C.sub} />
+                  <Ionicons name={leftSide ? 'chevron-back' : 'chevron-forward'} size={14} color={C.sub} />
                 </Pressable>
               </View>
             </View>
@@ -3130,7 +3706,7 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                       ]}
                     >
                       {active && showIndicator && <View style={s.railIndicator} />}
-                      <Ionicons name={p.icon} size={26} color={railFg(active)} />
+                      <Ionicons name={p.icon} size={25} color={railFg(active)} />
                       {railLabels && (
                         <Text style={[s.railLabel, active && s.railLabelActive]} numberOfLines={1}>
                           {p.title}
@@ -3141,501 +3717,477 @@ function AppInner({ settings, updateSettings, resetSettings, settingsLoaded }) {
                 }}
               />
               <Pressable onPress={newTabNav} style={[s.railItem, { height: itemH }]}>
-                <Ionicons name="add-circle-outline" size={26} color={C.sub} />
+                <Ionicons name="add-circle-outline" size={25} color={C.sub} />
                 {railLabels && <Text style={s.railLabel}>Yeni</Text>}
               </Pressable>
             </ScrollView>
           </Animated.View>
-        )}
+        </Animated.View>
+      )}
 
-        <View style={[s.main, dualMenu && { paddingRight: 64 }]} onLayout={(e) => { setContentW(e.nativeEvent.layout.width); setContentH(e.nativeEvent.layout.height); }}>
-          <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
-
-          {railMode && !railOpen && (
-            <Pressable
-              onPress={() => (overlayMenu ? setMenuOpen(true) : setUi({ railOpen: true }))}
-              hitSlop={8}
-              style={
-                lp === 'focus'
-                  ? { position: 'absolute', right: 10, top: 10, width: 46, height: 46, borderRadius: 23, backgroundColor: C.rail, borderWidth: 1, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 }
-                  : {
-                      position: 'absolute',
-                      [leftSide ? 'left' : 'right']: 0,
-                      top: '50%',
-                      marginTop: -28,
-                      width: 28,
-                      height: 56,
-                      [leftSide ? 'borderTopRightRadius' : 'borderTopLeftRadius']: 14,
-                      [leftSide ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: 14,
-                      backgroundColor: C.rail,
-                      borderWidth: 1,
-                      [leftSide ? 'borderLeftWidth' : 'borderRightWidth']: 0,
-                      borderColor: C.line,
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                      zIndex: 30,
-                    }
-              }
-            >
-              <Ionicons name={lp === 'focus' ? 'menu' : leftSide ? 'chevron-forward' : 'chevron-back'} size={lp === 'focus' ? 24 : 20} color={ACCENT} />
-            </Pressable>
-          )}
-
-          {popMenu && (
-            <>
-              {menuOpen && (
-                <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 55, opacity: fade }]}>
-                  <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: lp === 'launcher' ? 'rgba(0,0,0,0.88)' : 'rgba(0,0,0,0.45)' }]} />
-                </Animated.View>
-              )}
-              {!menuOpen && lp === 'launcher' && <Pressable onPress={() => setMenuOpen(true)} style={[trigBase, { left: 10, top: 10 }]}><Ionicons name="apps" size={22} color={ACCENT} /></Pressable>}
-              {!menuOpen && lp === 'carousel_strip' && <Pressable onPress={() => setMenuOpen(true)} style={[trigBase, { right: 10, top: 10 }]}><Ionicons name="albums" size={22} color={ACCENT} /></Pressable>}
-              {!menuOpen && lp === 'control_center' && <Pressable onPress={() => setMenuOpen(true)} style={[trigBase, { left: 10, top: 10 }]}><Ionicons name="options" size={22} color={ACCENT} /></Pressable>}
-              {!menuOpen && lp === 'bottom_sheet' && (
-                <Pressable onPress={() => setMenuOpen(true)} style={{ position: 'absolute', alignSelf: 'center', bottom: 0, width: 96, height: 26, borderTopLeftRadius: 14, borderTopRightRadius: 14, backgroundColor: C.rail, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 }}>
-                  <Ionicons name="chevron-up" size={20} color={ACCENT} />
-                </Pressable>
-              )}
-              {lp === 'corner_arc' && (
-                <>
-                  {menuOpen && arcItems.map((it, i) => bubble(it, i))}
-                  <Animated.View
-                    {...arcPan.panHandlers}
-                    style={[trigBase, { left: 0, top: 0, width: TRIG, height: TRIG, borderRadius: TRIG / 2, zIndex: 62, elevation: 8, transform: arcXY.getTranslateTransform() }]}
-                  >
-                    {trigIcon}
-                  </Animated.View>
-                </>
-              )}
-              {lp === 'corner_stack' && (
-                <>
-                  {menuOpen && (
-                    <View pointerEvents="box-none" style={{ position: 'absolute', right: 16, bottom: 16 + TRIG + 10, top: 12, zIndex: 60, alignItems: 'flex-end' }}>
-                      <ScrollView
-                        ref={stackRef}
-                        showsVerticalScrollIndicator={false}
-                        onContentSizeChange={() => stackRef.current && stackRef.current.scrollToEnd({ animated: false })}
-                        contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'flex-end', paddingBottom: 2 }}
-                      >
-                        {[...popList].reverse().map((q, ri) => {
-                          const i = popList.length - 1 - ri;
-                          const active = q.key === pageKey;
-                          const a0 = Math.min(0.5, i * 0.03);
-                          const prog = menuAnim.interpolate({ inputRange: [a0, a0 + 0.45], outputRange: [0, 1], extrapolateLeft: 'clamp' });
-                          return (
-                            <Animated.View
-                              key={q.key}
-                              style={{
-                                marginBottom: 8,
-                                marginRight: (i % 6) * 10,
-                                opacity: prog.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
-                                transform: [
-                                  { translateY: prog.interpolate({ inputRange: [0, 1], outputRange: [40 + i * 6, 0] }) },
-                                  { scale: prog.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) },
-                                ],
-                              }}
-                            >
-                              <Pressable onPress={() => popGo(q.key)} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: MW - 80, minHeight: 46, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 23, backgroundColor: active ? ACCENT : C.rail, borderWidth: 1, borderColor: C.line }}>
-                                <Ionicons name={q.icon} size={22} color={active ? C.onAccent : C.sub} />
-                                <Text style={{ flexShrink: 1, marginLeft: 10, fontSize: 14, fontWeight: '700', color: active ? C.onAccent : C.text }}>{q.title}</Text>
-                              </Pressable>
-                            </Animated.View>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-                  )}
-                  <Pressable onPress={() => setMenuOpen((o) => !o)} style={cornerTrigStyle}>
-                    {trigIcon}
-                  </Pressable>
-                </>
-              )}
-
-              {menuOpen && lp === 'launcher' && (
-                <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 60, padding: 20, paddingTop: 64 }, fx(24, 0.94)]} pointerEvents="box-none">
-                  <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {popList.map((p) => popCell(p, 100, 92))}
-                  </ScrollView>
-                </Animated.View>
-              )}
-              {menuOpen && lp === 'bottom_sheet' && (
-                <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '70%', zIndex: 60, backgroundColor: C.rail, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, padding: 10 }, fx(320, 1)]}>
-                  <Pressable onPress={() => setMenuOpen(false)} style={{ alignItems: 'center', paddingBottom: 6 }}>
-                    <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: C.sub, opacity: 0.6 }} />
-                  </Pressable>
-                  <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {popList.map((p) => popCell(p, 92, 72))}
-                  </ScrollView>
-                </Animated.View>
-              )}
-              {menuOpen && lp === 'header_bar' && (
-                <Animated.View style={[{ position: 'absolute', left: 8, top: 4, width: 250, maxHeight: '92%', zIndex: 60, backgroundColor: C.rail, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 6 }, fx(-14, 0.96)]}>
-                  <ScrollView>
-                    {popList.map((p) => {
-                      const active = p.key === pageKey;
-                      return (
-                        <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: active ? ACCENT : 'transparent' }}>
-                          <Ionicons name={p.icon} size={22} color={active ? C.onAccent : C.sub} />
-                          <Text style={{ color: active ? C.onAccent : C.text, fontSize: 14, fontWeight: '600', marginLeft: 12 }} numberOfLines={1}>{p.title}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </Animated.View>
-              )}
-              {menuOpen && lp === 'carousel_strip' && (
-                <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 60, justifyContent: 'center' }, fx(28, 0.96)]} pointerEvents="box-none">
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, alignItems: 'center' }}>
-                    {popList.map((p) => {
-                      const active = p.key === pageKey;
-                      const cw = portrait ? 104 : Math.min(126, Math.max(96, Math.floor((MW - 48) / 5.5)));
-                      const ch = portrait ? 124 : Math.min(136, Math.max(104, MH - 120));
-                      return (
-                        <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: cw, height: ch, marginRight: 10, borderRadius: 20, backgroundColor: C.card, borderWidth: active ? 2 : 1, borderColor: active ? ACCENT : C.line, justifyContent: 'center', alignItems: 'center' }}>
-                          <Ionicons name={p.icon} size={portrait ? 34 : 38} color={active ? ACCENT : C.sub} />
-                          <Text style={{ color: C.title, fontSize: 12.5, fontWeight: '700', marginTop: 8, paddingHorizontal: 6 }} numberOfLines={1}>{p.title}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </Animated.View>
-              )}
-              {menuOpen && lp === 'control_center' && (
-                <Animated.View style={[{ position: 'absolute', left: 10, top: 10, maxWidth: '95%', maxHeight: '95%', zIndex: 60, flexDirection: 'row', backgroundColor: C.rail, borderRadius: 22, borderWidth: 1, borderColor: C.line, padding: 10 }, fx(-30, 0.88)]}>
-                  <ScrollView style={{ width: 276 }} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-                    {popList.map((p) => popCell(p, 82, 66))}
-                  </ScrollView>
-                  <View style={{ width: 170, marginLeft: 8, padding: 8, justifyContent: 'center', alignItems: 'center', borderLeftWidth: 1, borderLeftColor: C.line }}>
-                    <Text style={{ color: C.title, fontSize: 14, fontWeight: '700' }} numberOfLines={1}>{media.title}</Text>
-                    <Text style={{ color: C.artist, fontSize: 12, marginTop: 2, marginBottom: 10 }} numberOfLines={1}>{media.artist}</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={38} />
-                      <RoundBtn item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }} onAction={onAction} size={46} primary style={{ marginHorizontal: 6 }} />
-                      <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={38} />
-                    </View>
-                    <Pressable onPress={() => navTo('prefs')} style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: C.key, borderWidth: 1, borderColor: C.line }}>
-                      <Ionicons name="settings-outline" size={16} color={ACCENT} />
-                      <Text style={{ color: C.text, fontSize: 13, fontWeight: '600', marginLeft: 6 }}>Ayarlar</Text>
-                    </Pressable>
-                  </View>
-                </Animated.View>
-              )}
-            </>
-          )}
-
-          {scrubMenu && (
-            <>
-              <View
-                {...scrubPan.panHandlers}
-                onLayout={(e) => { scrubRef.current.h = e.nativeEvent.layout.height; }}
-                style={{ position: 'absolute', right: 0, top: 24, bottom: showMini ? 90 : 24, width: 34, zIndex: 40, justifyContent: 'center' }}
-              >
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    right: 6,
-                    top: 0,
-                    bottom: 0,
-                    width: scrubIdx !== null ? 14 : 10,
-                    borderRadius: 7,
-                    backgroundColor: C.rail,
-                    borderWidth: 1,
-                    borderColor: scrubIdx !== null ? ACCENT : C.line,
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    paddingVertical: 6,
-                  }}
-                >
-                  {popList.map((q, i) => {
-                    const isCur = q.key === pageKey;
-                    const isHover = i === scrubIdx;
-                    return (
-                      <View
-                        key={q.key}
-                        style={{
-                          width: isHover ? 8 : isCur ? 6 : 4,
-                          height: isHover ? 8 : isCur ? 6 : 4,
-                          borderRadius: 4,
-                          backgroundColor: isHover || isCur ? ACCENT : C.sub,
-                          opacity: isHover || isCur ? 1 : 0.65,
-                        }}
-                      />
-                    );
-                  })}
-                </View>
-              </View>
-              {scrubIdx !== null && popList[scrubIdx] ? (
-                <Animated.View
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    right: 46,
-                    top: 0,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    height: 44,
-                    paddingHorizontal: 14,
-                    borderRadius: 22,
-                    backgroundColor: C.rail,
-                    borderWidth: 1.5,
-                    borderColor: ACCENT,
-                    zIndex: 45,
-                    opacity: scrubBadge,
-                    transform: [{ translateY: scrubY }, { scale: scrubBadge }],
-                    shadowColor: '#000',
-                    shadowOffset: { width: 0, height: 6 },
-                    shadowOpacity: 0.35,
-                    shadowRadius: 10,
-                    elevation: 8,
-                  }}
-                >
-                  <Ionicons name={popList[scrubIdx].icon} size={20} color={ACCENT} />
-                  <Text style={{ color: C.title, fontSize: 14, fontWeight: '700', marginLeft: 9 }} numberOfLines={1}>
-                    {popList[scrubIdx].title}
-                  </Text>
-                </Animated.View>
-              ) : null}
-            </>
-          )}
-
-          {undo && (
-            <View
-              style={{
-                position: 'absolute',
-                top: 8,
-                alignSelf: 'center',
-                flexDirection: 'row',
-                alignItems: 'center',
-                paddingLeft: 16,
-                paddingRight: 6,
-                height: 46,
-                borderRadius: 23,
-                backgroundColor: 'rgba(48,48,52,0.97)',
-                borderWidth: 1,
-                borderColor: C.line,
-                zIndex: 40,
-                maxWidth: '85%',
-              }}
-            >
-              <Text style={{ color: '#fff', fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
-                “{undo.label}” kaldırıldı
-              </Text>
-              <Pressable
-                onPress={undoRemove}
-                hitSlop={8}
-                style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 12, height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: ACCENT }}
-              >
-                <Ionicons name="arrow-undo" size={15} color={C.onAccent} />
-                <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '700', marginLeft: 5 }}>Geri al</Text>
-              </Pressable>
-            </View>
-          )}
-
-          {showMini && (
-            <View style={s.mini}>
-              <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
-                {media.artwork ? (
-                  <Image source={{ uri: media.artwork }} style={s.miniArt} />
-                ) : (
-                  <View style={[s.miniArt, s.artworkEmpty]}>
-                    <Ionicons name={placeholderIcon(media, false)} size={40} color={ACCENT} />
-                  </View>
-                )}
-                <View style={{ flex: 1, marginLeft: 10 }}>
-                  <Text style={s.miniTitle} numberOfLines={1}>
-                    {media.title}
-                  </Text>
-                  <Text style={s.miniArtist} numberOfLines={1}>
-                    {media.artist}
-                  </Text>
-                </View>
-              </Pressable>
-              <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={46} />
-              <RoundBtn
-                item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                onAction={onAction}
-                size={54}
-                primary
-                style={{ marginHorizontal: 6 }}
-              />
-              <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={46} />
-            </View>
-          )}
-
-          <View
-            pointerEvents="none"
-            style={[s.dot, { backgroundColor: connected ? C.green : RED }]}
-            accessibilityLabel={connected ? 'PC bağlı' : 'Bağlantı yok'}
-          />
-        </View>
-
-        {editor && (
-          <TabEditor
-            key={editor.id || 'new'}
-            initial={editor}
-            onSave={onSaveTab}
-            onDelete={onDeleteTab}
-            onClose={() => setEditor(null)}
-          />
-        )}
-
-        {dimmed && (
-          <Pressable
-            onPress={() => { lastTouch.current = Date.now(); }}
-            style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(0,0,0,${settings.dim.level})`, zIndex: 50 }]}
-          />
-        )}
-
-        {toast ? (
-          <View style={s.toast} pointerEvents="none">
-            <Text style={s.toastText}>{toast}</Text>
-          </View>
-        ) : null}
-
-        {lyricsFullscreenVisible && (
+      <View
+        style={[s.main, dualMenu && !overlayHomeChrome && { paddingRight: 62 }]}
+        onLayout={(e) => {
+          const nw = Math.round(e.nativeEvent.layout.width);
+          const nh = Math.round(e.nativeEvent.layout.height);
+          if (nw !== contentW) setContentW(nw);
+          if (nh !== contentH) setContentH(nh);
+        }}
+      >
+        <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
+        {(popMenu || dualMenu || scrubMenu || (railMode && !railOpen)) && lp !== 'header_bar' && (
           <Animated.View
-            pointerEvents="auto"
+            pointerEvents={chromePE}
+            onTouchStart={keepHomeChromeAlive}
             style={[
-              StyleSheet.absoluteFill,
+              trigBase,
               {
-                zIndex: 10000,
-                elevation: 10000,
-                backgroundColor: C.bg,
-                opacity: lyricsFullscreenAnim,
-                transform: [
-                  {
-                    scale: lyricsFullscreenAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.94, 1],
-                    }),
-                  },
-                ],
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                top: 10,
+                right:
+                  lp === 'carousel_strip' || (lp === 'focus' && !railOpen)
+                    ? 64
+                    : lp === 'corner_arc' && arcCorner === 'tr'
+                      ? 80
+                      : dualMenu
+                        ? 72
+                        : 10,
               },
+              overlayHomeChrome && chromeFloatStyle,
             ]}
           >
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              {shape.pixel ? <PixelBackground /> : null}
-              {shape.skin === 'spider' ? <SpiderBackground /> : null}
-              {shape.skin === 'spider' ? <SpiderOverlay /> : null}
-            </View>
-            <View
-              style={{
-                position: 'absolute',
-                top: 0,
-                right: 0,
-                bottom: 0,
-                left: 0,
-                borderRadius: 40,
-                borderWidth: 1,
-                borderColor: C.line,
-                overflow: 'hidden',
-              }}
-            >
-              <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, opacity: 0.9 }]} />
-              <View style={StyleSheet.absoluteFill}>
-                <LyricsBox
-                  key={lyricKey}
-                  lyrics={lyrics}
-                  pos={lyricPos}
-                  isPlaying={media.isPlaying}
-                  trackKey={lyricKey}
-                  fullscreen
-                  bottomPadding={winW < 760 ? 205 : 130}
-                  isLandscape={winW > winH}
-                  onClose={closeLyricsFullscreen}
-                />
-              </View>
-              <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 1 }]}>
-                <View
-                  pointerEvents="box-none"
-                  style={{
-                    position: 'absolute',
-                    left: 12,
-                    right: 12,
-                    bottom: 12,
-                    height: winW < 760 ? 170 : 96,
-                    borderRadius: 26,
-                    borderWidth: 1,
-                    borderColor: C.line,
-                    overflow: 'hidden',
-                  }}
-                >
-                  <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, opacity: 0.98 }]} />
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: 'absolute',
-                      left: 18,
-                      right: winW < 760 ? 18 : undefined,
-                      top: winW < 760 ? 8 : 13,
-                      width: winW < 760 ? undefined : Math.min(220, Math.max(150, winW * 0.28)),
-                      height: 70,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                    }}
-                  >
-                    {media.artwork ? (
-                      <Image source={{ uri: media.artwork }} style={{ width: 70, height: 70, borderRadius: 10 }} />
-                    ) : (
-                      <View
-                        style={{
-                          width: 70,
-                          height: 70,
-                          borderRadius: 10,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          backgroundColor: C.card,
-                        }}
-                      >
-                        <Ionicons name={placeholderIcon(media, false)} size={24} color={ACCENT} />
-                      </View>
-                    )}
-                    <View style={{ flex: 1, marginLeft: 10 }}>
-                      <Text style={{ color: C.title, fontSize: 20, fontWeight: '700' }} numberOfLines={1}>
-                        {media.title}
-                      </Text>
-                      <Text style={{ color: C.sub, fontSize: 14, marginTop: 2 }} numberOfLines={1}>
-                        {media.artist}
-                      </Text>
-                    </View>
-                  </View>
-                  <View
-                    pointerEvents="box-none"
-                    style={{
-                      position: 'absolute',
-                      left: 0,
-                      right: 0,
-                      bottom: winW < 760 ? 8 : 0,
-                      height: winW < 760 ? 74 : 96,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={50} style={{ marginHorizontal: 8 }} />
-                    <RoundBtn
-                      item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                      onAction={onAction}
-                      size={70}
-                      primary
-                      style={{ marginHorizontal: 8 }}
-                    />
-                    <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={50} style={{ marginHorizontal: 8 }} />
-                  </View>
-                </View>
-              </View>
-            </View>
+            <Pressable onPress={() => setMacroOpen(true)} hitSlop={6} style={s.fill}>
+              <Ionicons name="git-network-outline" size={19} color={ACCENT} />
+            </Pressable>
           </Animated.View>
         )}
 
-      </SafeAreaView>
-    </>
+        {railMode && !railOpen && (
+          <Animated.View
+            pointerEvents={chromePE}
+            onTouchStart={keepHomeChromeAlive}
+            style={[
+              lp === 'focus'
+                ? { position: 'absolute', right: 10, top: 10, width: 46, height: 46, borderRadius: 23, backgroundColor: C.rail, borderWidth: 1, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 }
+                : {
+                    position: 'absolute',
+                    [leftSide ? 'left' : 'right']: 0,
+                    top: '50%',
+                    marginTop: -28,
+                    width: 28,
+                    height: 56,
+                    [leftSide ? 'borderTopRightRadius' : 'borderTopLeftRadius']: 12,
+                    [leftSide ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: 12,
+                    backgroundColor: C.rail,
+                    borderWidth: 1,
+                    [leftSide ? 'borderLeftWidth' : 'borderRightWidth']: 0,
+                    borderColor: C.line,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    zIndex: 30,
+                  },
+              overlayHomeChrome && (lp === 'focus' ? chromeFloatStyle : leftSide ? chromeLeftStyle : chromeRightStyle),
+            ]}
+          >
+            <Pressable onPress={() => (overlayMenu ? setMenuOpen(true) : setUi({ railOpen: true }))} hitSlop={8} style={s.fill}>
+              <Ionicons name={lp === 'focus' ? 'menu' : leftSide ? 'chevron-forward' : 'chevron-back'} size={lp === 'focus' ? 24 : 20} color={ACCENT} />
+            </Pressable>
+          </Animated.View>
+        )}
+
+        {popMenu && (
+          <>
+            {menuOpen && (
+              <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 55, opacity: fade }]}>
+                <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { backgroundColor: lp === 'launcher' ? 'rgba(0,0,0,0.88)' : 'rgba(0,0,0,0.45)' }]} />
+              </Animated.View>
+            )}
+            {!menuOpen && lp === 'launcher' && (
+              <Animated.View pointerEvents={chromePE} style={[trigBase, { left: 10, top: 10 }, overlayHomeChrome && chromeFloatStyle]}>
+                <Pressable onPress={() => setMenuOpen(true)} style={s.fill}><Ionicons name="apps" size={22} color={ACCENT} /></Pressable>
+              </Animated.View>
+            )}
+            {!menuOpen && lp === 'carousel_strip' && (
+              <Animated.View pointerEvents={chromePE} style={[trigBase, { right: 10, top: 10 }, overlayHomeChrome && chromeFloatStyle]}>
+                <Pressable onPress={() => setMenuOpen(true)} style={s.fill}><Ionicons name="albums" size={22} color={ACCENT} /></Pressable>
+              </Animated.View>
+            )}
+            {!menuOpen && lp === 'control_center' && (
+              <Animated.View pointerEvents={chromePE} style={[trigBase, { left: 10, top: 10 }, overlayHomeChrome && chromeFloatStyle]}>
+                <Pressable onPress={() => setMenuOpen(true)} style={s.fill}><Ionicons name="options" size={22} color={ACCENT} /></Pressable>
+              </Animated.View>
+            )}
+            {!menuOpen && lp === 'bottom_sheet' && (
+              <Animated.View
+                pointerEvents={chromePE}
+                style={[
+                  { position: 'absolute', alignSelf: 'center', bottom: 0, width: 96, height: 28, borderTopLeftRadius: 12, borderTopRightRadius: 12, backgroundColor: C.rail, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 },
+                  overlayHomeChrome && chromeBottomStyle,
+                ]}
+              >
+                <Pressable onPress={() => setMenuOpen(true)} style={s.fill}>
+                  <Ionicons name="chevron-up" size={20} color={ACCENT} />
+                </Pressable>
+              </Animated.View>
+            )}
+            {lp === 'corner_arc' && (
+              <>
+                {menuOpen && arcItems.map((it, i) => bubble(it, i))}
+                <Animated.View
+                  pointerEvents={chromePE}
+                  onTouchStart={keepHomeChromeAlive}
+                  {...arcPan.panHandlers}
+                  style={[
+                    trigBase,
+                    {
+                      left: 0,
+                      top: 0,
+                      width: TRIG,
+                      height: TRIG,
+                      borderRadius: TRIG / 2,
+                      zIndex: 62,
+                      elevation: 8,
+                      opacity: overlayHomeChrome ? chromeOpacity : 1,
+                      transform: overlayHomeChrome
+                        ? [...arcXY.getTranslateTransform(), { scale: chromeScale }]
+                        : arcXY.getTranslateTransform(),
+                    },
+                  ]}
+                >
+                  {trigIcon}
+                </Animated.View>
+              </>
+            )}
+            {lp === 'free_bubble' && (
+              <>
+                {menuOpen && (
+                  <Animated.View
+                    style={[
+                      {
+                        position: 'absolute',
+                        left: fbLeft,
+                        top: fbTop,
+                        width: fbPw,
+                        maxHeight: fbPh,
+                        zIndex: 60,
+                        backgroundColor: C.rail,
+                        borderRadius: 20,
+                        borderWidth: 1,
+                        borderColor: C.line,
+                        padding: 8,
+                      },
+                      fx(12, 0.94),
+                    ]}
+                  >
+                    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+                      {popList.map((p) => popCell(p, fbCellW, 66))}
+                    </ScrollView>
+                  </Animated.View>
+                )}
+                <Animated.View
+                  pointerEvents={chromePE}
+                  onTouchStart={keepHomeChromeAlive}
+                  {...fbPan.panHandlers}
+                  style={[
+                    trigBase,
+                    {
+                      left: 0,
+                      top: 0,
+                      width: TRIG,
+                      height: TRIG,
+                      borderRadius: TRIG / 2,
+                      zIndex: 62,
+                      elevation: 8,
+                      opacity: overlayHomeChrome ? chromeOpacity : 1,
+                      transform: overlayHomeChrome
+                        ? [...fbXY.getTranslateTransform(), { scale: chromeScale }]
+                        : fbXY.getTranslateTransform(),
+                    },
+                  ]}
+                >
+                  {trigIcon}
+                </Animated.View>
+              </>
+            )}
+            {lp === 'corner_stack' && (
+              <>
+                {menuOpen && (
+                  <View pointerEvents="box-none" style={{ position: 'absolute', right: 16, bottom: 16 + TRIG + 10, top: 12, zIndex: 60, alignItems: 'flex-end' }}>
+                    <ScrollView
+                      ref={stackRef}
+                      showsVerticalScrollIndicator={false}
+                      onContentSizeChange={() => stackRef.current && stackRef.current.scrollToEnd({ animated: false })}
+                      contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', alignItems: 'flex-end', paddingBottom: 2 }}
+                    >
+                      {[...popList].reverse().map((q, ri) => {
+                        const i = popList.length - 1 - ri;
+                        const active = q.key === pageKey;
+                        const a0 = Math.min(0.5, i * 0.03);
+                        const prog = menuAnim.interpolate({ inputRange: [a0, a0 + 0.45], outputRange: [0, 1], extrapolateLeft: 'clamp' });
+                        return (
+                          <Animated.View
+                            key={q.key}
+                            style={{
+                              marginBottom: 8,
+                              marginRight: (i % 6) * 10,
+                              opacity: prog.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
+                              transform: [
+                                { translateY: prog.interpolate({ inputRange: [0, 1], outputRange: [40 + i * 6, 0] }) },
+                                { scale: prog.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) },
+                              ],
+                            }}
+                          >
+                            <Pressable onPress={() => popGo(q.key)} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: MW - 80, minHeight: 46, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 23, backgroundColor: active ? ACCENT : C.rail, borderWidth: 1, borderColor: active ? ACCENT : C.line }}>
+                              <Ionicons name={q.icon} size={22} color={active ? C.onAccent : C.sub} />
+                              <Text style={{ flexShrink: 1, marginLeft: 10, fontSize: 14, fontWeight: '700', color: active ? C.onAccent : C.text }}>{q.title}</Text>
+                            </Pressable>
+                          </Animated.View>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
+                <Animated.View pointerEvents={chromePE} style={[cornerTrigStyle, overlayHomeChrome && chromeFloatStyle]}>
+                  <Pressable onPress={() => setMenuOpen((o) => !o)} style={s.fill}>
+                    {trigIcon}
+                  </Pressable>
+                </Animated.View>
+              </>
+            )}
+
+            {menuOpen && lp === 'launcher' && (
+              <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 60, padding: 18, paddingTop: 58 }, fx(24, 0.94)]} pointerEvents="box-none">
+                <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  {popList.map((p) => popCell(p, portrait ? 96 : 100, 88))}
+                </ScrollView>
+              </Animated.View>
+            )}
+            {menuOpen && lp === 'bottom_sheet' && (
+              <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '72%', zIndex: 60, backgroundColor: C.rail, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, padding: 10 }, fx(320, 1)]}>
+                <Pressable onPress={() => setMenuOpen(false)} style={{ alignItems: 'center', paddingBottom: 8 }}>
+                  <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: C.sub, opacity: 0.6 }} />
+                </Pressable>
+                <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  {popList.map((p) => popCell(p, 90, 72))}
+                </ScrollView>
+              </Animated.View>
+            )}
+            {menuOpen && lp === 'header_bar' && (
+              <Animated.View style={[{ position: 'absolute', left: 8, top: 4, width: Math.min(260, MW - 16), maxHeight: '92%', zIndex: 60, backgroundColor: C.rail, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 6 }, fx(-14, 0.96)]}>
+                <ScrollView>
+                  {popList.map((p) => {
+                    const active = p.key === pageKey;
+                    return (
+                      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: active ? ACCENT : 'transparent' }}>
+                        <Ionicons name={p.icon} size={22} color={active ? C.onAccent : C.sub} />
+                        <Text style={{ color: active ? C.onAccent : C.text, fontSize: 14, fontWeight: '600', marginLeft: 12 }} numberOfLines={1}>{p.title}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </Animated.View>
+            )}
+            {menuOpen && lp === 'carousel_strip' && (
+              <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 60, justifyContent: 'center' }, fx(28, 0.96)]} pointerEvents="box-none">
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, alignItems: 'center' }}>
+                  {popList.map((p) => {
+                    const active = p.key === pageKey;
+                    const cw = portrait ? 104 : Math.min(126, Math.max(96, Math.floor((MW - 48) / 5.5)));
+                    const ch = portrait ? 124 : Math.min(136, Math.max(104, MH - 120));
+                    return (
+                      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: cw, height: ch, marginRight: 10, borderRadius: 20, backgroundColor: C.card, borderWidth: active ? 2 : 1, borderColor: active ? ACCENT : C.line, justifyContent: 'center', alignItems: 'center' }}>
+                        <Ionicons name={p.icon} size={portrait ? 34 : 38} color={active ? ACCENT : C.sub} />
+                        <Text style={{ color: C.title, fontSize: 12.5, fontWeight: '700', marginTop: 8, paddingHorizontal: 6 }} numberOfLines={1}>{p.title}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </Animated.View>
+            )}
+            {menuOpen && lp === 'control_center' && (
+              <Animated.View
+                style={[
+                  {
+                    position: 'absolute',
+                    left: 10,
+                    top: 10,
+                    right: ccStacked ? 10 : undefined,
+                    maxWidth: MW - 20,
+                    maxHeight: MH - 20,
+                    zIndex: 60,
+                    flexDirection: ccStacked ? 'column' : 'row',
+                    backgroundColor: C.rail,
+                    borderRadius: 22,
+                    borderWidth: 1,
+                    borderColor: C.line,
+                    padding: 10,
+                  },
+                  fx(-24, 0.92),
+                ]}
+              >
+                <ScrollView
+                  style={ccStacked ? { maxHeight: Math.max(160, MH * 0.52) } : { width: Math.min(276, MW - 210) }}
+                  contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: ccStacked ? 'center' : 'flex-start' }}
+                >
+                  {popList.map((p) => popCell(p, ccStacked ? 86 : 82, 66))}
+                </ScrollView>
+                <View
+                  style={
+                    ccStacked
+                      ? { marginTop: 10, paddingTop: 10, alignItems: 'center', borderTopWidth: 1, borderTopColor: C.line }
+                      : { width: 170, marginLeft: 8, padding: 8, justifyContent: 'center', alignItems: 'center', borderLeftWidth: 1, borderLeftColor: C.line }
+                  }
+                >
+                  <Text style={{ color: C.title, fontSize: 14, fontWeight: '700' }} numberOfLines={1}>{media.title}</Text>
+                  <Text style={{ color: C.artist, fontSize: 12, marginTop: 2, marginBottom: 10 }} numberOfLines={1}>{media.artist}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={38} />
+                    <RoundBtn item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }} onAction={onAction} size={46} primary style={{ marginHorizontal: 6 }} />
+                    <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={38} />
+                  </View>
+                  <Pressable onPress={() => navTo('prefs')} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: C.key, borderWidth: 1, borderColor: C.line }}>
+                    <Ionicons name="settings-outline" size={16} color={ACCENT} />
+                    <Text style={{ color: C.text, fontSize: 13, fontWeight: '600', marginLeft: 6 }}>Ayarlar</Text>
+                  </Pressable>
+                </View>
+              </Animated.View>
+            )}
+          </>
+        )}
+
+        {scrubMenu && (
+          <>
+            <Animated.View
+              pointerEvents={chromePE}
+              onTouchStart={keepHomeChromeAlive}
+              {...scrubPan.panHandlers}
+              onLayout={(e) => { scrubRef.current.h = e.nativeEvent.layout.height; }}
+              style={[
+                { position: 'absolute', right: 0, top: 24, bottom: showMini ? 90 : 24, width: 34, zIndex: 40, justifyContent: 'center' },
+                overlayHomeChrome && chromeRightStyle,
+              ]}
+            >
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  right: 6,
+                  top: 0,
+                  bottom: 0,
+                  width: scrubIdx !== null ? 14 : 10,
+                  borderRadius: 7,
+                  backgroundColor: C.rail,
+                  borderWidth: 1,
+                  borderColor: scrubIdx !== null ? ACCENT : C.line,
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingVertical: 6,
+                }}
+              >
+                {popList.map((q, i) => {
+                  const isCur = q.key === pageKey;
+                  const isHover = i === scrubIdx;
+                  return (
+                    <View
+                      key={q.key}
+                      style={{
+                        width: isHover ? 8 : isCur ? 6 : 4,
+                        height: isHover ? 8 : isCur ? 6 : 4,
+                        borderRadius: 4,
+                        backgroundColor: isHover || isCur ? ACCENT : C.sub,
+                        opacity: isHover || isCur ? 1 : 0.65,
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            </Animated.View>
+            {scrubIdx !== null && popList[scrubIdx] ? (
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  right: 46,
+                  top: 0,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  height: 44,
+                  paddingHorizontal: 14,
+                  borderRadius: 22,
+                  backgroundColor: C.rail,
+                  borderWidth: 1.5,
+                  borderColor: ACCENT,
+                  zIndex: 45,
+                  opacity: scrubBadge,
+                  transform: [{ translateY: scrubY }, { scale: scrubBadge }],
+                }}
+              >
+                <Ionicons name={popList[scrubIdx].icon} size={20} color={ACCENT} />
+                <Text style={{ color: C.title, fontSize: 14, fontWeight: '700', marginLeft: 9 }} numberOfLines={1}>
+                  {popList[scrubIdx].title}
+                </Text>
+              </Animated.View>
+            ) : null}
+          </>
+        )}
+
+        {undoBanner}
+
+        {showMini && (
+          <Animated.View
+            pointerEvents={chromePE}
+            onTouchStart={keepHomeChromeAlive}
+            style={[
+              s.mini,
+              miniCompact && { height: 62, paddingHorizontal: 8 },
+              overlayHomeChrome && [{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 42 }, chromeBottomStyle],
+            ]}
+          >
+            <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
+              {media.artwork ? (
+                <Image source={{ uri: media.artwork }} style={[s.miniArt, miniCompact && { width: 44, height: 44 }]} />
+              ) : (
+                <View style={[s.miniArt, s.artworkEmpty, miniCompact && { width: 44, height: 44 }]}>
+                  <Ionicons name={placeholderIcon(media, false)} size={miniCompact ? 26 : 34} color={ACCENT} />
+                </View>
+              )}
+              <View style={{ flex: 1, marginLeft: 10, marginRight: 6 }}>
+                <Text style={[s.miniTitle, miniCompact && { fontSize: 14.5 }]} numberOfLines={1}>
+                  {media.title}
+                </Text>
+                <Text style={[s.miniArtist, miniCompact && { fontSize: 12 }]} numberOfLines={1}>
+                  {media.artist}
+                </Text>
+              </View>
+            </Pressable>
+            <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={miniCompact ? 38 : 44} style={{ marginHorizontal: 3 }} />
+            <RoundBtn
+              item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+              onAction={onAction}
+              size={miniCompact ? 44 : 52}
+              primary
+              style={{ marginHorizontal: 4 }}
+            />
+            <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={miniCompact ? 38 : 44} style={{ marginHorizontal: 3 }} />
+          </Animated.View>
+        )}
+
+        <Animated.View
+          pointerEvents="none"
+          style={[s.dot, { backgroundColor: connected ? C.green : RED }, overlayHomeChrome && { opacity: chromeVisible ? chromeOpacity : 0 }]}
+          accessibilityLabel={connected ? 'PC bağlı' : 'Bağlantı yok'}
+        />
+      </View>
+
+      {sharedModalsAndOverlays}
+    </SafeAreaView>
   );
 }
 
 function makeStyles(base, tileH) {
-  const { C, ACCENT, RED, railActive, tileOn, shape } = base;
+  const { C, ACCENT, railActive, tileOn, shape, classicUi } = base;
   const font = fontOf(shape);
   const caps = shape.caps ? { textTransform: 'uppercase', letterSpacing: 0.4 } : null;
   const rowTiles = shape.tileLayout === 'row';
@@ -3647,41 +4199,42 @@ function makeStyles(base, tileH) {
       : shape.rail === 'clear'
         ? { backgroundColor: 'transparent', borderLeftWidth: 1, borderLeftColor: C.line, borderStyle: 'solid' }
         : { backgroundColor: C.rail, borderLeftWidth: Math.max(1, shape.bw), borderLeftColor: C.line };
+
   const s = StyleSheet.create({
     container: { flex: 1, flexDirection: 'row-reverse', backgroundColor: C.bg },
     fill: { flex: 1, width: '100%', justifyContent: 'center', alignItems: 'center' },
 
     rail: { width: RAIL_W, overflow: 'hidden', ...railLook },
-    railContent: { paddingVertical: 15, paddingHorizontal: 10 },
+    railContent: { paddingVertical: 12, paddingHorizontal: 10 },
     railItem: {
       height: 66,
       marginBottom: 6,
-      ...round(Math.min(shape.tile, 22)),
+      ...round(Math.min(shape.tile, classicUi ? 10 : 22)),
       justifyContent: 'center',
       alignItems: 'center',
       overflow: 'hidden',
     },
     railItemActive: { backgroundColor: shape.indicator === 'fill' ? ACCENT : railActive },
     railTop: { paddingHorizontal: 10, paddingTop: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: C.line },
-    railBottom: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 8, borderTopWidth: 1, borderTopColor: C.line },
     railIndicator:
       shape.indicator === 'bottom'
         ? { position: 'absolute', left: 18, right: 18, bottom: 0, height: 3, borderRadius: 2, backgroundColor: ACCENT }
-        : { position: 'absolute', right: 0, top: 16, bottom: 16, width: 4, borderRadius: 2, backgroundColor: ACCENT },
-    railLabel: { color: C.sub, fontSize: shape.font ? 10 : 11.5, fontWeight: '600', marginTop: 5, paddingHorizontal: 4, ...font, ...caps },
-    railLabelActive: { color: shape.indicator === 'fill' ? C.onAccent : '#fff' },
+        : { position: 'absolute', right: 0, top: 16, bottom: 16, width: 3.5, borderRadius: 2, backgroundColor: ACCENT },
+    railLabel: { color: C.sub, fontSize: shape.font ? 10 : 11.5, fontWeight: '600', marginTop: 4, paddingHorizontal: 4, ...font, ...caps },
+    railLabelActive: { color: shape.indicator === 'fill' ? C.onAccent : classicUi || base.isLight ? ACCENT : '#fff' },
 
     main: { flex: 1 },
-    dot: { position: 'absolute', top: 4, left: 4, width: 8, height: 8, borderRadius: 4, zIndex: 40, elevation: 40 },
+    dot: { position: 'absolute', top: 5, left: 5, width: 8, height: 8, borderRadius: 4, zIndex: 40, elevation: 40 },
     content: { flex: 1 },
-    contentPad: { paddingTop: 10 },
+    contentPad: { paddingTop: 8 },
 
-    grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: 12 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: 14 },
+    gridFlat: { paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: 14 },
     tile: {
-      height: rowTiles ? Math.round(tileH * 0.7) : tileH,
+      height: rowTiles ? Math.round(tileH * 0.7) : classicUi ? Math.max(88, tileH - 6) : tileH,
       margin: shape.gap / 2,
-      backgroundColor: C.key,
-      ...box(shape.tile),
+      backgroundColor: classicUi ? C.card : C.key,
+      ...box(classicUi ? 12 : shape.tile),
       overflow: 'hidden',
     },
     tileFill: {
@@ -3690,37 +4243,46 @@ function makeStyles(base, tileH) {
       flexDirection: rowTiles ? 'row' : 'column',
       justifyContent: rowTiles ? 'flex-start' : 'center',
       alignItems: 'center',
-      paddingHorizontal: rowTiles ? 10 : 0,
+      paddingHorizontal: rowTiles ? 10 : 6,
     },
-    tileAccent: shape.pixel ? { backgroundColor: 'rgba(63,122,31,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(240,28,44,0.96)' } : { backgroundColor: ACCENT, borderColor: ACCENT },
-    tileDanger: shape.pixel ? { backgroundColor: 'rgba(138,28,20,0.88)' } : shape.skin === 'spider' ? { backgroundColor: 'rgba(10,3,8,0.94)' } : { backgroundColor: 'rgba(255,69,58,0.10)', borderColor: 'rgba(255,69,58,0.55)' },
+    tileAccent: shape.pixel
+      ? { backgroundColor: 'rgba(63,122,31,0.88)' }
+      : shape.skin === 'spider'
+        ? { backgroundColor: 'rgba(240,28,44,0.96)' }
+        : { backgroundColor: ACCENT, borderColor: ACCENT },
+    tileDanger: shape.pixel
+      ? { backgroundColor: 'rgba(138,28,20,0.88)' }
+      : shape.skin === 'spider'
+        ? { backgroundColor: 'rgba(10,3,8,0.94)' }
+        : { backgroundColor: 'rgba(220,38,38,0.10)', borderColor: 'rgba(220,38,38,0.45)' },
     tileIcon: {
-      width: rowTiles ? 40 : tileH < 100 ? 44 : 50,
-      height: rowTiles ? 40 : tileH < 100 ? 44 : 50,
-      borderRadius: (rowTiles ? 40 : tileH < 100 ? 44 : 50) * shape.icon,
+      width: rowTiles ? 40 : classicUi ? 42 : tileH < 100 ? 42 : 48,
+      height: rowTiles ? 40 : classicUi ? 42 : tileH < 100 ? 42 : 48,
+      borderRadius: classicUi ? 10 : (rowTiles ? 40 : tileH < 100 ? 42 : 48) * shape.icon,
       justifyContent: 'center',
       alignItems: 'center',
     },
     tileLabel: {
-      color: '#e5e5ea',
+      color: classicUi ? C.title : C.text,
       fontSize: shape.font || shape.caps ? 11 : 12.5,
       fontWeight: '600',
-      marginTop: rowTiles ? 0 : 8,
-      paddingHorizontal: 6,
+      marginTop: rowTiles ? 0 : 7,
+      marginLeft: rowTiles ? 8 : 0,
+      paddingHorizontal: 4,
       textAlign: rowTiles ? 'left' : 'center',
       flexShrink: 1,
       ...font,
       ...caps,
     },
-    repeatDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.25)' },
-    emptyText: { color: C.dim, fontSize: 13, padding: 16, ...font },
+    repeatDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 3, backgroundColor: C.dim },
+    emptyText: { color: C.dim, fontSize: 13.5, padding: 18, textAlign: 'center', ...font },
 
     round: {
-      backgroundColor: C.keyHi,
-      borderWidth: Math.min(shape.bw, 2),
-      borderColor: C.line,
+      backgroundColor: classicUi ? C.subtle : C.keyHi,
+      borderWidth: classicUi ? 1 : Math.min(shape.bw, 2),
+      borderColor: classicUi ? C.hairline : C.line,
       overflow: 'hidden',
-      marginHorizontal: 6,
+      marginHorizontal: 5,
     },
     roundPrimary: { backgroundColor: ACCENT, borderColor: ACCENT },
 
@@ -3728,8 +4290,8 @@ function makeStyles(base, tileH) {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 20,
-      paddingVertical: 20,
+      paddingHorizontal: 18,
+      paddingVertical: 16,
     },
     mediaPage: {
       flex: 1,
@@ -3738,32 +4300,41 @@ function makeStyles(base, tileH) {
       alignItems: 'center',
       justifyContent: 'center',
       marginHorizontal: 10,
-      marginVertical: 10,
+      marginVertical: 8,
       backgroundColor: C.card,
-      ...box(Math.min(shape.card, 30)),
+      overflow: 'hidden',
+      ...box(Math.min(shape.card, classicUi ? 13 : 28)),
     },
-    artCol: { width: 250, alignItems: 'center', justifyContent: 'center' },
-    lyricsBox: { height: LYRICS_H, width: '100%', justifyContent: 'center', alignItems: 'center', marginTop: 20, paddingHorizontal: 0 },
-    lyricHint: { height: LYRICS_H, width: '100%', color: C.dim, fontSize: 13, textAlign: 'center', textAlignVertical: 'center', marginTop: 10, lineHeight: LYRICS_H },
-    lyricSide: { color: C.sub, fontSize: 10, opacity: 0.5, textAlign: 'center', width: '100%', ...font },
-    lyricCur: { color: C.text, fontSize: 20, fontWeight: '800', textAlign: 'center', marginVertical: 5, width: '100%', ...font },
-    artworkContainer: {
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 12 },
-      shadowOpacity: 0.35,
-      shadowRadius: 20,
-      elevation: 10,
+    artCol: { width: 240, alignItems: 'center', justifyContent: 'center' },
+    lyricsBox: { height: '100%', width: '100%', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
+    lyricSide: { color: C.sub, fontSize: 11, opacity: 0.55, textAlign: 'center', width: '100%', ...font },
+    lyricCur: { color: C.text, fontSize: 18, fontWeight: '800', textAlign: 'center', marginVertical: 4, width: '100%', ...font },
+    artworkContainer: classicUi
+      ? {}
+      : {
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 10 },
+          shadowOpacity: 0.3,
+          shadowRadius: 16,
+          elevation: 8,
+        },
+    artwork: {
+      width: 260,
+      height: 260,
+      ...round(Math.min(shape.card, classicUi ? 12 : 34)),
+      backgroundColor: C.key,
+      borderWidth: classicUi ? 1 : 0,
+      borderColor: C.line,
     },
-    artwork: { width: 280, height: 280, ...round(Math.min(shape.card, 40)), backgroundColor: '#1c1c1e' },
     artworkEmpty: { justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.line },
-    npInfo: { flex: 1, marginLeft: 40, justifyContent: 'center' },
-    npInfoCol: { flex: 0, marginLeft: 0, marginTop: 24, alignSelf: 'stretch' },
-    nowPlayingCol: { flexDirection: 'column', justifyContent: 'center', paddingHorizontal: 12 },
-    trackTitle: { color: C.title, fontSize: shape.font ? 28 : 34, fontWeight: '800', letterSpacing: 0.5, marginBottom: 6, ...font },
-    trackArtist: { color: C.sub, fontSize: shape.font ? 18 : 22, fontWeight: '500', opacity: 0.9, ...font },
-    progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },
+    npInfo: { flex: 1, marginLeft: 32, justifyContent: 'center' },
+    npInfoCol: { flex: 0, marginLeft: 0, marginTop: 14, alignSelf: 'stretch' },
+    nowPlayingCol: { flexDirection: 'column', justifyContent: 'center', paddingHorizontal: 14 },
+    trackTitle: { color: C.title, fontSize: shape.font ? 26 : 30, fontWeight: '800', letterSpacing: -0.2, marginBottom: 4, ...font },
+    trackArtist: { color: C.sub, fontSize: shape.font ? 16 : 19, fontWeight: '500', opacity: 0.9, ...font },
+    progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
     progressTouch: { flex: 1, height: TOUCH_H, justifyContent: 'center', marginHorizontal: 8 },
-    progressBg: { height: shape.track, borderRadius: shape.card === 0 ? 0 : shape.track / 2, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
+    progressBg: { height: shape.track, borderRadius: shape.card === 0 ? 0 : shape.track / 2, backgroundColor: C.track, overflow: 'hidden' },
     progressFill: { height: '100%', backgroundColor: ACCENT, borderRadius: 3 },
     thumb: {
       position: 'absolute',
@@ -3776,73 +4347,72 @@ function makeStyles(base, tileH) {
       borderWidth: 2,
       borderColor: ACCENT,
     },
-    timeSmall: { color: C.sub, fontSize: 12.5, minWidth: 34, textAlign: 'center', fontVariant: ['tabular-nums'] },
-    npControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10, marginBottom: 30 },
+    timeSmall: { color: C.sub, fontSize: 12, minWidth: 36, textAlign: 'center', fontVariant: ['tabular-nums'] },
+    npControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 8, marginBottom: 16 },
     npBtn: { backgroundColor: 'transparent', borderWidth: 0 },
-    npBtnPrimary: {
-      backgroundColor: ACCENT,
-      borderColor: ACCENT,
-      marginHorizontal: 24,
-      shadowColor: ACCENT,
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.5,
-      shadowRadius: 10,
-      elevation: 6,
-    },
+    npBtnPrimary: classicUi
+      ? { backgroundColor: ACCENT, borderColor: ACCENT, marginHorizontal: 20 }
+      : {
+          backgroundColor: ACCENT,
+          borderColor: ACCENT,
+          marginHorizontal: 20,
+          shadowColor: ACCENT,
+          shadowOffset: { width: 0, height: 6 },
+          shadowOpacity: 0.45,
+          shadowRadius: 10,
+          elevation: 6,
+        },
 
     volCol: {
       alignItems: 'center',
       alignSelf: 'stretch',
-      paddingVertical: 14,
-      paddingHorizontal: 10,
-      backgroundColor: C.card,
-      ...box(Math.min(shape.card, 20)),
-      marginRight: 20,
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+      backgroundColor: classicUi ? C.bg : C.card,
+      ...box(Math.min(shape.card, classicUi ? 11 : 20)),
+      marginRight: 16,
       justifyContent: 'space-between',
     },
     volRow: {
       flexDirection: 'row',
       alignItems: 'center',
       alignSelf: 'stretch',
-      paddingVertical: 8,
-      paddingHorizontal: 14,
-      backgroundColor: C.card,
-      ...box(Math.min(shape.card, 20)),
+      paddingVertical: 5,
+      paddingHorizontal: 12,
+      backgroundColor: classicUi ? C.bg : C.card,
+      ...box(Math.min(shape.card, classicUi ? 11 : 20)),
     },
-    volTrackTouchHor: { flex: 1, height: 36, justifyContent: 'center' },
-    volTrackBgHor: { height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
-    volTrackFillHor: { height: '100%', backgroundColor: ACCENT, borderRadius: 3 },
+    volTrackTouchHor: { flex: 1, height: 34, justifyContent: 'center' },
+    volTrackBgHor: { height: 4, borderRadius: 2, backgroundColor: C.track, overflow: 'hidden' },
+    volTrackFillHor: { height: '100%', backgroundColor: ACCENT, borderRadius: 2 },
     volThumbHor: {
       position: 'absolute',
       left: 0,
-      top: 8,
+      top: 7,
       width: 20,
       height: 20,
       borderRadius: 20 * shape.btn,
       backgroundColor: '#fff',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.3,
-      shadowRadius: 3,
-      elevation: 3,
+      borderWidth: 1,
+      borderColor: classicUi ? C.hairline : C.line,
     },
     volTrackTouchVert: {
       flex: 1,
       width: 36,
-      minHeight: 220,
+      minHeight: 110,
       alignItems: 'center',
       justifyContent: 'flex-start',
       position: 'relative',
     },
     volTrackBgVert: {
-      width: 6,
+      width: 5,
       height: '100%',
       borderRadius: 3,
-      backgroundColor: 'rgba(255,255,255,0.1)',
+      backgroundColor: C.track,
       overflow: 'hidden',
       justifyContent: 'flex-end',
       position: 'absolute',
-      left: (36 - 6) / 2,
+      left: (36 - 5) / 2,
       top: 0,
       bottom: 0,
     },
@@ -3859,147 +4429,152 @@ function makeStyles(base, tileH) {
       height: 20,
       borderRadius: 20 * shape.btn,
       backgroundColor: '#fff',
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.3,
-      shadowRadius: 3,
-      elevation: 3,
+      borderWidth: 1,
+      borderColor: classicUi ? C.hairline : C.line,
       left: (36 - 20) / 2,
       top: 0,
     },
 
     mini: {
-      height: 70,
+      height: 68,
       marginHorizontal: GRID_PAD,
-      marginBottom: 5,
-      paddingLeft: 12,
-      paddingRight: 12,
+      marginBottom: 6,
+      paddingLeft: 10,
+      paddingRight: 10,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: C.card,
-      ...box(Math.min(shape.tile, 24)),
+      ...box(Math.min(shape.tile, classicUi ? 12 : 22)),
     },
-    miniInfo: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-    miniArt: { width: 56, height: 56, ...round(Math.min(shape.tile, 16)), backgroundColor: '#1c1c1e' },
-    miniTitle: { color: C.text, fontSize: shape.font ? 17 : 20, fontWeight: '700', ...font },
-    miniArtist: { color: C.sub, fontSize: shape.font ? 13 : 15, marginTop: 1, ...font },
+    miniInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
+    miniArt: { width: 52, height: 52, ...round(Math.min(shape.tile, classicUi ? 9 : 14)), backgroundColor: C.key },
+    miniTitle: { color: C.title, fontSize: shape.font ? 15 : 17, fontWeight: '700', ...font },
+    miniArtist: { color: C.sub, fontSize: shape.font ? 12 : 13.5, marginTop: 1, ...font },
 
     timer: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       marginHorizontal: GRID_PAD,
+      marginTop: classicUi ? 12 : 0,
       marginBottom: 12,
       padding: 18,
       backgroundColor: C.card,
-      ...box(Math.min(shape.card, 28)),
+      ...box(Math.min(shape.card, classicUi ? 13 : 26)),
     },
     timerLeft: { flex: 1 },
-    timerText: { color: C.text, fontSize: 58, fontWeight: '200', fontVariant: ['tabular-nums'], ...font },
-    timerSub: { color: C.sub, fontSize: 12, marginTop: 2, ...font },
-    timerBtns: { alignItems: 'center', marginLeft: 12 },
+    timerText: { color: C.title, fontSize: 56, fontWeight: '300', fontVariant: ['tabular-nums'], ...font },
+    timerSub: { color: C.sub, fontSize: 13, marginTop: 2, ...font },
+    timerBtns: { alignItems: 'center', marginLeft: 14 },
     modeChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 44,
-      paddingHorizontal: 18,
-      marginRight: 10,
-      ...round(Math.min(shape.tile, 22)),
-      backgroundColor: 'rgba(255,255,255,0.07)',
+      height: 40,
+      paddingHorizontal: 15,
+      marginRight: 8,
+      ...round(Math.min(shape.tile, classicUi ? 10 : 20)),
+      backgroundColor: C.subtle,
+      borderWidth: classicUi ? 1 : 0,
+      borderColor: C.hairline,
     },
-    modeChipActive: { backgroundColor: ACCENT },
-    modeChipText: { color: C.sub, fontSize: 14, fontWeight: '600', marginLeft: 6, ...font },
+    modeChipActive: { backgroundColor: ACCENT, borderColor: ACCENT },
+    modeChipText: { color: C.sub, fontSize: 13.5, fontWeight: '600', marginLeft: 6, ...font },
 
     searchBox: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 52,
+      height: 46,
       marginHorizontal: GRID_PAD,
-      marginBottom: 6,
+      marginBottom: 8,
       paddingHorizontal: 14,
-      backgroundColor: C.key,
-      ...box(Math.min(shape.tile, 24)),
+      backgroundColor: classicUi ? C.card : C.key,
+      ...box(Math.min(shape.tile, classicUi ? 11 : 22)),
     },
-    searchInput: { flex: 1, color: C.text, fontSize: 16, marginLeft: 10, paddingVertical: 0, ...font },
+    searchInput: { flex: 1, color: C.text, fontSize: 15, marginLeft: 10, paddingVertical: 0, ...font },
     sectionLabel: {
-      color: C.sub,
+      color: C.artist,
       fontSize: 11,
       fontWeight: '700',
       letterSpacing: 0.6,
       textTransform: 'uppercase',
       marginHorizontal: GRID_PAD + 4,
-      marginTop: 6,
-      marginBottom: 2,
+      marginTop: 4,
+      marginBottom: 4,
     },
 
     toast: {
       position: 'absolute',
-      bottom: 92,
+      bottom: 84,
       alignSelf: 'center',
-      backgroundColor: 'rgba(48,48,52,0.97)',
+      backgroundColor: C.card,
       paddingHorizontal: 18,
       paddingVertical: 10,
-      ...round(Math.min(shape.tile, 20)),
+      ...round(Math.min(shape.tile, classicUi ? 11 : 20)),
       borderWidth: 1,
-      borderColor: C.line,
-      maxWidth: '70%',
+      borderColor: classicUi ? C.hairline : C.line,
+      maxWidth: '82%',
     },
-    toastText: { color: '#fff', fontSize: 13, fontWeight: '500', textAlign: 'center', ...font },
+    toastText: { color: C.title, fontSize: 13, fontWeight: '600', textAlign: 'center', ...font },
   });
 
   const ed = StyleSheet.create({
-    screen: { flex: 1, backgroundColor: C.bg, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 },
+    screen: { flex: 1, backgroundColor: C.bg, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6 },
     head: { flexDirection: 'row', alignItems: 'center' },
     inputWrap: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      height: 48,
-      ...round(Math.min(shape.tile, 18)),
-      backgroundColor: C.key,
+      height: 46,
+      ...round(Math.min(shape.tile, classicUi ? 11 : 16)),
+      backgroundColor: classicUi ? C.card : C.key,
+      borderWidth: 1,
+      borderColor: classicUi ? C.hairline : C.line,
       paddingHorizontal: 12,
       marginRight: 8,
     },
-    input: { flex: 1, color: '#fff', fontSize: 15, marginLeft: 8, paddingVertical: 0 },
+    input: { flex: 1, color: C.text, fontSize: 15, marginLeft: 8, paddingVertical: 0 },
     hBtn: {
-      height: 48,
-      paddingHorizontal: 20,
-      ...round(Math.min(shape.tile, 18)),
+      height: 44,
+      paddingHorizontal: 16,
+      ...round(Math.min(shape.tile, classicUi ? 10 : 16)),
       justifyContent: 'center',
       alignItems: 'center',
       marginLeft: 6,
-      backgroundColor: C.keyHi,
+      backgroundColor: classicUi ? C.card : C.subtle,
+      borderWidth: 1,
+      borderColor: classicUi ? C.hairline : C.line,
     },
-    hBtnPrimary: { backgroundColor: ACCENT },
-    hBtnDanger: { backgroundColor: 'rgba(255,69,58,0.2)' },
-    hText: { color: '#fff', fontSize: 14.5, fontWeight: '700' },
+    hBtnPrimary: { backgroundColor: ACCENT, borderColor: ACCENT },
+    hBtnDanger: { backgroundColor: 'rgba(220,38,38,0.16)', borderColor: 'rgba(220,38,38,0.35)' },
+    hText: { color: C.text, fontSize: 14, fontWeight: '700' },
     catRow: { paddingVertical: 10, alignItems: 'center' },
     cat: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 42,
-      paddingHorizontal: 16,
+      height: 38,
+      paddingHorizontal: 14,
       marginRight: 8,
-      ...round(Math.min(shape.tile, 16)),
-      backgroundColor: 'rgba(255,255,255,0.07)',
+      ...round(Math.min(shape.tile, classicUi ? 10 : 16)),
+      backgroundColor: classicUi ? C.card : C.subtle,
+      borderWidth: classicUi ? 1 : 0,
+      borderColor: C.hairline,
     },
-    catActive: { backgroundColor: ACCENT },
-    catText: { color: C.sub, fontSize: 13.5, fontWeight: '600', marginLeft: 6 },
+    catActive: { backgroundColor: ACCENT, borderColor: ACCENT },
+    catText: { color: C.sub, fontSize: 13, fontWeight: '600', marginLeft: 6 },
     grid: { flexDirection: 'row', flexWrap: 'wrap', paddingBottom: 10 },
     tile: {
-      width: 116,
-      height: 88,
+      height: 86,
       margin: 4,
-      ...round(Math.min(shape.tile, 22)),
-      backgroundColor: C.key,
+      ...round(Math.min(shape.tile, classicUi ? 11 : 20)),
+      backgroundColor: classicUi ? C.card : C.key,
       borderWidth: 1.5,
-      borderColor: 'transparent',
+      borderColor: classicUi ? C.hairline : C.line,
       justifyContent: 'center',
       alignItems: 'center',
-      paddingHorizontal: 4,
+      paddingHorizontal: 6,
     },
     tileOn: { borderColor: ACCENT, backgroundColor: tileOn },
-    tileLabel: { color: '#d1d1d6', fontSize: 12, marginTop: 5 },
+    tileLabel: { color: C.text, fontSize: 12, marginTop: 5 },
     badge: {
       position: 'absolute',
       top: 4,
@@ -4022,76 +4597,440 @@ function makeStyles(base, tileH) {
 
 export default function App() {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [customTabs, setCustomTabs] = useState([]);
+  const [tabsLoaded, setTabsLoaded] = useState(false);
+  const [macros, setMacros] = useState([]);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [localHydrated, setLocalHydrated] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [serverUrl, setServerUrlState] = useState(() => getServerUrl());
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+
   const settingsRef = useRef(DEFAULT_SETTINGS);
-  const loadedRef = useRef(false);
-  const saveTimer = useRef(null);
+  const customTabsRef = useRef([]);
+  const macrosRef = useRef([]);
+  const customDeviceNameRef = useRef('');
+  const serverAssignedNameRef = useRef('');
+  const localUpdatedAtRef = useRef(0);
+  const syncedUpdatedAtRef = useRef(0);
+  const localDirtyRef = useRef(false);
+  const userEditedBeforeHydrateRef = useRef(false);
+  const pushSeqRef = useRef(0);
+  const pushInFlightRef = useRef(false);
+  const pushQueuedRef = useRef(false);
+  const pushTimerRef = useRef(null);
+  const pullInFlightRef = useRef(false);
+  const initialSyncReadyRef = useRef(false);
+
+  useEffect(
+    () =>
+      subscribeServerUrl((nextUrl) => {
+        setServerUrlState((prev) => {
+          if (prev !== nextUrl) {
+            initialSyncReadyRef.current = false;
+            syncedUpdatedAtRef.current = 0;
+            serverAssignedNameRef.current = '';
+            setConnected(false);
+          }
+          return nextUrl;
+        });
+      }),
+    []
+  );
+
+  const persistProfileMeta = useCallback((updatedAt, dirty) => {
+    localUpdatedAtRef.current = Number(updatedAt) || 0;
+    localDirtyRef.current = Boolean(dirty);
+    AsyncStorage.setItem(
+      PROFILE_META_CACHE_KEY,
+      JSON.stringify({
+        updatedAt: localUpdatedAtRef.current,
+        dirty: localDirtyRef.current,
+      })
+    ).catch(() => {});
+  }, []);
+
+  const applyRemoteProfile = useCallback(
+    (profilePayload, remoteUpdatedAt) => {
+      const { nextSettings, nextTabs, nextMacros } = extractDeviceProfileState(
+        profilePayload,
+        settingsRef.current,
+        customTabsRef.current,
+        macrosRef.current
+      );
+      settingsRef.current = nextSettings;
+      customTabsRef.current = nextTabs;
+      macrosRef.current = nextMacros;
+      setSettings(nextSettings);
+      setCustomTabs(nextTabs);
+      setTabsLoaded(true);
+      setMacros(nextMacros);
+      setCachedMacros(nextMacros);
+      setSettingsLoaded(true);
+
+      const ver = Number(remoteUpdatedAt) || Date.now();
+      syncedUpdatedAtRef.current = ver;
+      persistProfileMeta(ver, false);
+
+      AsyncStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(nextSettings)).catch(() => {});
+      AsyncStorage.setItem(TABS_CACHE_KEY, JSON.stringify(nextTabs)).catch(() => {});
+      AsyncStorage.setItem(MACROS_CACHE_KEY, JSON.stringify(nextMacros)).catch(() => {});
+    },
+    [persistProfileMeta]
+  );
+
+  const pushProfileNow = useCallback(
+    async (source = 'mobile') => {
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+        pushTimerRef.current = null;
+      }
+      if (pushInFlightRef.current) {
+        pushQueuedRef.current = true;
+        return false;
+      }
+      pushInFlightRef.current = true;
+      const seqAtStart = pushSeqRef.current;
+      try {
+        const deviceId = await ensureDeviceId();
+        const payload = buildDeviceProfilePayload(
+          settingsRef.current,
+          customTabsRef.current,
+          macrosRef.current
+        );
+        const res = await saveDeviceProfile(payload, source, deviceId);
+        if (res && res.ok) {
+          const savedVer = Number(res.updatedAt) || Date.now();
+          syncedUpdatedAtRef.current = savedVer;
+          if (seqAtStart === pushSeqRef.current) {
+            persistProfileMeta(savedVer, false);
+          } else {
+            pushQueuedRef.current = true;
+          }
+          return true;
+        }
+        return false;
+      } finally {
+        pushInFlightRef.current = false;
+        if (pushQueuedRef.current) {
+          pushQueuedRef.current = false;
+          pushProfileNow('mobile').catch(() => {});
+        }
+      }
+    },
+    [persistProfileMeta]
+  );
+
+  const scheduleProfilePush = useCallback(
+    (delayMs = 400) => {
+      userEditedBeforeHydrateRef.current = true;
+      pushSeqRef.current += 1;
+      persistProfileMeta(Date.now(), true);
+      if (pushTimerRef.current) {
+        clearTimeout(pushTimerRef.current);
+      }
+      pushTimerRef.current = setTimeout(() => {
+        pushTimerRef.current = null;
+        pushProfileNow('mobile').catch(() => {});
+      }, delayMs);
+    },
+    [persistProfileMeta, pushProfileNow]
+  );
+
+  const pullLatestProfile = useCallback(async () => {
+    if (pullInFlightRef.current || localDirtyRef.current || pushInFlightRef.current || pushTimerRef.current) {
+      return;
+    }
+    pullInFlightRef.current = true;
+    try {
+      const deviceId = await ensureDeviceId();
+      const remote = await getDeviceProfile(deviceId);
+      if (
+        remote &&
+        remote.ok &&
+        remote.updatedAt > 0 &&
+        remote.profile &&
+        !localDirtyRef.current &&
+        !pushInFlightRef.current &&
+        !pushTimerRef.current &&
+        remote.updatedAt !== syncedUpdatedAtRef.current
+      ) {
+        applyRemoteProfile(remote.profile, remote.updatedAt);
+      }
+    } finally {
+      pullInFlightRef.current = false;
+    }
+  }, [applyRemoteProfile]);
+
+  useEffect(() => {
+    return subscribeRemoteProfileVersion((remoteVer) => {
+      if (!initialSyncReadyRef.current) return;
+      if (localDirtyRef.current || pushInFlightRef.current || pushTimerRef.current) return;
+      if (remoteVer > 0 && remoteVer !== syncedUpdatedAtRef.current) {
+        pullLatestProfile().catch(() => {});
+      }
+    });
+  }, [pullLatestProfile]);
 
   useEffect(() => {
     let alive = true;
-    let t;
-    const load = async () => {
+    (async () => {
+      await ensureDeviceId();
       try {
-        const r = await fetch(api('/settings'));
-        const d = await r.json();
+        const [rawSettings, rawMacros, rawTabs, rawMeta, rawName] = await Promise.all([
+          AsyncStorage.getItem(SETTINGS_CACHE_KEY),
+          AsyncStorage.getItem(MACROS_CACHE_KEY),
+          AsyncStorage.getItem(TABS_CACHE_KEY),
+          AsyncStorage.getItem(PROFILE_META_CACHE_KEY),
+          AsyncStorage.getItem(DEVICE_NAME_CACHE_KEY),
+        ]);
         if (!alive) return;
-        if ('settings' in d) {
-          const merged = mergeSettings(d.settings);
-          settingsRef.current = merged;
-          setSettings(merged);
-          loadedRef.current = true;
-          setSettingsLoaded(true);
-          return;
+
+        if (typeof rawName === 'string' && rawName.trim()) {
+          customDeviceNameRef.current = rawName.trim();
         }
-      } catch (e) { }
-      if (alive) t = setTimeout(load, 2000);
-    };
-    load();
+
+        if (!userEditedBeforeHydrateRef.current) {
+          if (rawSettings) {
+            try {
+              const merged = mergeSettings(JSON.parse(rawSettings));
+              settingsRef.current = merged;
+              setSettings(merged);
+            } catch (_e) {}
+          }
+          if (rawMacros) {
+            try {
+              const parsedMacros = JSON.parse(rawMacros);
+              if (Array.isArray(parsedMacros)) {
+                macrosRef.current = parsedMacros;
+                setMacros(parsedMacros);
+                setCachedMacros(parsedMacros);
+              }
+            } catch (_e) {}
+          }
+          if (rawTabs) {
+            try {
+              const parsedTabs = JSON.parse(rawTabs);
+              if (Array.isArray(parsedTabs)) {
+                customTabsRef.current = parsedTabs;
+                setCustomTabs(parsedTabs);
+              }
+            } catch (_e) {}
+          }
+          if (rawMeta) {
+            try {
+              const parsedMeta = JSON.parse(rawMeta);
+              if (parsedMeta && typeof parsedMeta === 'object') {
+                const savedVer = Number(parsedMeta.updatedAt) || 0;
+                const savedDirty = Boolean(parsedMeta.dirty);
+                localUpdatedAtRef.current = savedVer;
+                localDirtyRef.current = savedDirty;
+                if (!savedDirty && savedVer > 0) {
+                  syncedUpdatedAtRef.current = savedVer;
+                }
+              }
+            } catch (_e) {}
+          }
+        }
+      } catch (_e) {}
+
+      if (!alive) return;
+      setTabsLoaded(true);
+      setSettingsLoaded(true);
+      setLocalHydrated(true);
+
+      const done = await getOnboardingCompleted();
+      if (alive && !done) setOnboardingOpen(true);
+    })();
     return () => {
       alive = false;
-      clearTimeout(t);
-      clearTimeout(saveTimer.current);
     };
   }, []);
 
-  const persist = useCallback((next) => {
-    if (!loadedRef.current) return;
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      fetch(api('/settings'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settings: next }),
-      }).catch(() => { });
-    }, 700);
-  }, []);
+  useEffect(() => {
+    if (!connected || !localHydrated) {
+      initialSyncReadyRef.current = false;
+      return undefined;
+    }
+
+    let alive = true;
+    let retryTimer = null;
+    let heartbeatTimer = null;
+
+    const getRegistrationName = () =>
+      customDeviceNameRef.current || serverAssignedNameRef.current || getDefaultDeviceName();
+
+    const runInitialRegistrationAndSync = async () => {
+      const deviceId = await ensureDeviceId();
+      if (!alive) return;
+
+      const reg = await registerDevice({
+        deviceId,
+        name: getRegistrationName(),
+        platform: Platform.OS,
+        screen: getDeviceScreenDimensions(),
+      });
+      if (!alive) return;
+      if (!reg || !reg.ok) {
+        retryTimer = setTimeout(runInitialRegistrationAndSync, 4000);
+        return;
+      }
+      if (reg.device && typeof reg.device.name === 'string' && reg.device.name.trim() && !customDeviceNameRef.current) {
+        serverAssignedNameRef.current = reg.device.name.trim();
+      }
+
+      const remote = await getDeviceProfile(deviceId);
+      if (!alive) return;
+      if (!remote || !remote.ok) {
+        retryTimer = setTimeout(runInitialRegistrationAndSync, 4000);
+        return;
+      }
+
+      const serverVer = Number(remote.updatedAt) || 0;
+      const hasServerProfile = serverVer > 0 && Boolean(remote.profile);
+      const localVer = localUpdatedAtRef.current || 0;
+      const isDirty = localDirtyRef.current;
+
+      if (!hasServerProfile) {
+        await pushProfileNow('mobile');
+      } else if (!isDirty && serverVer > localVer) {
+        applyRemoteProfile(remote.profile, serverVer);
+      } else if (isDirty && serverVer > localVer && serverVer !== syncedUpdatedAtRef.current) {
+        applyRemoteProfile(remote.profile, serverVer);
+      } else if (isDirty || localVer > serverVer) {
+        await pushProfileNow('mobile');
+      } else {
+        syncedUpdatedAtRef.current = serverVer;
+      }
+
+      if (!alive) return;
+      initialSyncReadyRef.current = true;
+
+      heartbeatTimer = setInterval(async () => {
+        if (!alive) return;
+        const hb = await registerDevice({
+          deviceId,
+          name: getRegistrationName(),
+          platform: Platform.OS,
+          screen: getDeviceScreenDimensions(),
+        });
+        if (!alive || !hb || !hb.ok) return;
+        if (hb.device && typeof hb.device.name === 'string' && hb.device.name.trim() && !customDeviceNameRef.current) {
+          serverAssignedNameRef.current = hb.device.name.trim();
+        }
+        if (localDirtyRef.current && !pushInFlightRef.current && !pushTimerRef.current) {
+          pushProfileNow('mobile').catch(() => {});
+          return;
+        }
+        const remoteVer = Number(hb.device && hb.device.updatedAt) || 0;
+        if (
+          remoteVer > 0 &&
+          remoteVer !== syncedUpdatedAtRef.current &&
+          !localDirtyRef.current &&
+          !pushInFlightRef.current &&
+          !pushTimerRef.current
+        ) {
+          pullLatestProfile().catch(() => {});
+        }
+      }, HEARTBEAT_INTERVAL_MS);
+    };
+
+    runInitialRegistrationAndSync();
+
+    return () => {
+      alive = false;
+      initialSyncReadyRef.current = false;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+    };
+  }, [connected, localHydrated, serverUrl, applyRemoteProfile, pushProfileNow, pullLatestProfile]);
+
+  useEffect(
+    () => () => {
+      if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    },
+    []
+  );
 
   const updateSettings = useCallback(
     (fn) => {
       const next = mergeSettings(fn(settingsRef.current));
       settingsRef.current = next;
       setSettings(next);
-      persist(next);
+      AsyncStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(next)).catch(() => {});
+      scheduleProfilePush(450);
     },
-    [persist]
+    [scheduleProfilePush]
+  );
+
+  const handleSaveTabs = useCallback(
+    async (nextTabs) => {
+      const cleanTabs = Array.isArray(nextTabs) ? nextTabs : [];
+      userEditedBeforeHydrateRef.current = true;
+      customTabsRef.current = cleanTabs;
+      setCustomTabs(cleanTabs);
+      setTabsLoaded(true);
+      AsyncStorage.setItem(TABS_CACHE_KEY, JSON.stringify(cleanTabs)).catch(() => {});
+      pushSeqRef.current += 1;
+      persistProfileMeta(Date.now(), true);
+      return pushProfileNow('mobile');
+    },
+    [persistProfileMeta, pushProfileNow]
+  );
+
+  const handleSaveMacros = useCallback(
+    async (nextMacros) => {
+      const cleanList = Array.isArray(nextMacros) ? nextMacros : [];
+      userEditedBeforeHydrateRef.current = true;
+      macrosRef.current = cleanList;
+      setMacros(cleanList);
+      setCachedMacros(cleanList);
+      AsyncStorage.setItem(MACROS_CACHE_KEY, JSON.stringify(cleanList)).catch(() => {});
+      pushSeqRef.current += 1;
+      persistProfileMeta(Date.now(), true);
+      return pushProfileNow('mobile');
+    },
+    [persistProfileMeta, pushProfileNow]
   );
 
   const resetSettings = useCallback(() => updateSettings(() => DEFAULT_SETTINGS), [updateSettings]);
+  const openOnboarding = useCallback(() => setOnboardingOpen(true), []);
+  const closeOnboarding = useCallback(() => setOnboardingOpen(false), []);
 
   const scheme = useColorScheme();
-  const base = useMemo(() => buildTheme(settings.theme, settings.customAccent, scheme), [settings.theme, settings.customAccent, scheme]);
-  const tileH = { compact: 92, normal: 108, large: 128 }[settings.ui.tileSize] || 108;
-  const theme = useMemo(() => ({ ...base, ...makeStyles(base, tileH) }), [base, tileH]);
+  const isClassicUi = Boolean(settings.ui && settings.ui.layoutProfile === 'klasik');
+  const base = useMemo(
+    () => buildTheme(settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase),
+    [settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase]
+  );
+  const tileH = { compact: 90, normal: 106, large: 124 }[settings.ui.tileSize] || 106;
+  const uiScale = settings.ui.scale || 1;
+  const theme = useMemo(() => {
+    const m = makeStyles(base, tileH);
+    return { ...base, s: scaleFonts(m.s, uiScale), ed: scaleFonts(m.ed, uiScale) };
+  }, [base, tileH, uiScale]);
 
   return (
     <ThemeContext.Provider value={theme}>
       <SafeAreaProvider>
-        <AppInner
-          settings={settings}
-          updateSettings={updateSettings}
-          resetSettings={resetSettings}
-          settingsLoaded={settingsLoaded}
-        />
+        <UiScaleProvider value={uiScale}>
+          <AppInner
+            settings={settings}
+            updateSettings={updateSettings}
+            resetSettings={resetSettings}
+            settingsLoaded={settingsLoaded}
+            serverUrl={serverUrl}
+            onOpenOnboarding={openOnboarding}
+            connected={connected}
+            onConnectedChange={setConnected}
+            macros={macros}
+            onSaveMacros={handleSaveMacros}
+            customTabs={customTabs}
+            tabsLoaded={tabsLoaded}
+            onSaveTabs={handleSaveTabs}
+          />
+          <OnboardingModal visible={onboardingOpen} onComplete={closeOnboarding} />
+        </UiScaleProvider>
       </SafeAreaProvider>
     </ThemeContext.Provider>
   );

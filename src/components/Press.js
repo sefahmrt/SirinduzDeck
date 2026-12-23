@@ -1,16 +1,19 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Pressable as RNPressable } from 'react-native';
 import { useTheme } from '../themes/theme';
 import { playClick } from '../utils/clickSound';
 
-/* react-native Pressable yerine geçer; tamamlanan dokunuşta (onPress) Minecraft temasında ses çalar */
-export const Pressable = React.forwardRef(function Pressable({ onPress, disabled, ...rest }, ref) {
-  const { shape } = useTheme();
-  const handle = onPress && !disabled
-    ? (e) => {
-        playClick(shape);
+export const Pressable = React.memo(
+  React.forwardRef(function Pressable({ onPress, disabled, ...rest }, ref) {
+    const { shape, soundShape } = useTheme();
+    const audioShape = soundShape || shape;
+    const handle = useCallback(
+      (e) => {
+        playClick(audioShape);
         return onPress(e);
-      }
-    : onPress;
-  return <RNPressable ref={ref} disabled={disabled} onPress={handle} {...rest} />;
-});
+      },
+      [onPress, audioShape]
+    );
+    return <RNPressable ref={ref} disabled={disabled} onPress={onPress && !disabled ? handle : onPress} {...rest} />;
+  })
+);

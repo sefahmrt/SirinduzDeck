@@ -1,10 +1,8 @@
-/* ------------------------------------------------------------------ */
-/*  Performans değerleri                                               */
-/*  p = /perf cevabı (server/perf.js), s = mevcut /stats cevabı         */
-/* ------------------------------------------------------------------ */
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
 const first = (...a) => {
-  for (const v of a) if (num(v) !== null) return v;
+  for (let i = 0; i < a.length; i++) {
+    if (num(a[i]) !== null) return a[i];
+  }
   return null;
 };
 const g = (o, a, b) => (o && o[a] ? num(o[a][b]) : null);
@@ -17,6 +15,7 @@ export const fmtSpeed = (b) => {
   if (b >= 1024) return { v: r0(b / 1024), u: 'KB/s' };
   return { v: r0(b), u: 'B/s' };
 };
+
 export const fmtUptime = (s) => {
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
@@ -87,9 +86,9 @@ export const METRIC_MAP = METRICS.reduce((m, x) => ((m[x.id] = x), m), {});
 export const METRIC_IDS = METRICS.map((x) => x.id);
 export const DEFAULT_METRICS = ['cpu', 'ram', 'gpu', 'cpuTemp', 'gpuTemp', 'ramUsed'];
 
-/* Bir metriği ekranda gösterilecek hale getirir */
 export function readMetric(id, perf, stats) {
   const m = METRIC_MAP[id];
+  if (!m) return { id, label: id, raw: null, value: '—', unit: '', bar: null, warn: false };
   const raw = m.get(perf, stats);
   if (raw === null || raw === undefined || !isFinite(raw)) {
     return { id, label: m.label, raw: null, value: '—', unit: '', bar: null, warn: false };
@@ -99,13 +98,20 @@ export function readMetric(id, perf, stats) {
   return { id, label: m.label, raw, value: f.v, unit: f.u, bar, warn: m.warn ? m.warn(raw) : false };
 }
 
-/* Grafik geçmişi: her ölçümde tüm sayısal metrikler eklenir */
 export function pushHistory(hist, perf, stats, len = 32) {
   const next = {};
-  METRICS.forEach((m) => {
+  let changed = false;
+  for (let i = 0; i < METRICS.length; i++) {
+    const m = METRICS[i];
     const v = m.get(perf, stats);
-    const prev = hist[m.id] || [];
-    next[m.id] = typeof v === 'number' && isFinite(v) ? [...prev.slice(-(len - 1)), v] : prev;
-  });
-  return next;
+    const prev = hist[m.id];
+    if (typeof v === 'number' && isFinite(v)) {
+      const base = prev || [];
+      next[m.id] = base.length >= len ? [...base.slice(base.length - len + 1), v] : [...base, v];
+      changed = true;
+    } else if (prev) {
+      next[m.id] = prev;
+    }
+  }
+  return changed ? next : hist;
 }

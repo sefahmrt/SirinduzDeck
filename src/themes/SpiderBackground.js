@@ -3,9 +3,6 @@ import { Image, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useRemoteImage } from './PixelBackground';
 import { SPIDER_BG_URLS, SPIDER_BG_TIMEOUT } from './spidermanAssets';
 
-/* ------------------------------------------------------------------ */
-/*  Örümcek Adam teması: tüm çizimler View ile yapılır (ek paket yok)   */
-/* ------------------------------------------------------------------ */
 const rng = (seed) => {
   let a = seed >>> 0;
   return () => {
@@ -16,6 +13,7 @@ const rng = (seed) => {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 };
+
 const hash = (str) => {
   const s = String(str);
   let h = 2166136261;
@@ -23,7 +21,6 @@ const hash = (str) => {
   return h >>> 0;
 };
 
-/* İki nokta arasına çizgi (döndürülmüş View) */
 function Seg({ x1, y1, x2, y2, t = 1, color, round }) {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -44,11 +41,11 @@ function Seg({ x1, y1, x2, y2, t = 1, color, round }) {
     />
   );
 }
+
 const Dot = ({ x, y, d, color }) => (
   <View style={{ position: 'absolute', left: x - d / 2, top: y - d / 2, width: d, height: d, borderRadius: d / 2, backgroundColor: color }} />
 );
 
-/* Köşeden açılan örümcek ağı: ışınlar + halkalar (detail: halkalar sarkar) */
 export const WebCorner = React.memo(function WebCorner({ corner = 'tl', size = 120, color = 'rgba(255,255,255,0.3)', rays = 5, rings = 3, t = 1, sag = false }) {
   const segs = useMemo(() => {
     const sx = corner.includes('r') ? -1 : 1;
@@ -85,7 +82,6 @@ export const WebCorner = React.memo(function WebCorner({ corner = 'tl', size = 1
   );
 });
 
-/* Kostüm örgüsü: çapraz çizgilerden oluşan elmas/petek ağı */
 const Mesh = React.memo(function Mesh({ w, h, color }) {
   const lines = useMemo(() => {
     const gap = Math.max(13, Math.min(26, Math.sqrt(w * h) / 8));
@@ -115,13 +111,12 @@ const Mesh = React.memo(function Mesh({ w, h, color }) {
 const TEX = {
   card: { mesh: 'rgba(0,0,0,0.30)', web: 'rgba(255,255,255,0.22)' },
   tile: { mesh: 'rgba(0,0,0,0.32)', web: 'rgba(255,255,255,0.24)' },
-  accent: { mesh: 'rgba(255,255,255,0.30)', web: 'rgba(0,0,0,0.32)' }, // parlak ağ beyazı/kırmızı
-  danger: { mesh: 'rgba(160,0,25,0.50)', web: 'rgba(210,0,35,0.40)' }, // simbiyot
+  accent: { mesh: 'rgba(255,255,255,0.30)', web: 'rgba(0,0,0,0.32)' },
+  danger: { mesh: 'rgba(160,0,25,0.50)', web: 'rgba(210,0,35,0.40)' },
   rail: { mesh: 'rgba(0,0,0,0.30)', web: 'rgba(255,255,255,0.16)' },
 };
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 
-/* Kart / tuş / menü yüzeyi dokusu: örgü + bir köşede ağ */
 export const SpiderTexture = React.memo(function SpiderTexture({ kind = 'card', seed = 'x', w = 240, h = 140 }) {
   const c = TEX[kind] || TEX.card;
   const corner = CORNERS[hash(seed) % 4];
@@ -134,11 +129,9 @@ export const SpiderTexture = React.memo(function SpiderTexture({ kind = 'card', 
   );
 });
 
-/* ---------------- Arka plan ---------------- */
 const SKY = ['#060a1c', '#0a1230', '#0f1a44', '#16215a', '#2a2060', '#3d2766', '#52306b'];
 
-/* Örümcek amblemi (gövde + 8 bacak) */
-function Emblem({ cx, cy, s, color }) {
+const Emblem = React.memo(function Emblem({ cx, cy, s, color }) {
   const legs = [
     [[0.03, -0.07], [0.2, -0.2], [0.42, -0.1]],
     [[0.04, -0.02], [0.24, -0.06], [0.46, 0.04]],
@@ -165,10 +158,9 @@ function Emblem({ cx, cy, s, color }) {
       {ell('abd', 0.15, 0.26, 0.14)}
     </View>
   );
-}
+});
 
-/* Çömelmiş Örümcek Adam silüeti (birim: 100x140'lık kutu) */
-function Hero({ left, feetY, S }) {
+const Hero = React.memo(function Hero({ left, feetY, S }) {
   const u = S / 140;
   const top = feetY - 128 * u;
   const X = (x) => left + x * u;
@@ -197,7 +189,7 @@ function Hero({ left, feetY, S }) {
       <Seg x1={X(90)} y1={Y(70)} x2={X(90) + 70 * u} y2={-10} t={1.2} color="rgba(255,255,255,0.35)" />
     </View>
   );
-}
+});
 
 const Scene = React.memo(function Scene({ w, h }) {
   const d = useMemo(() => {
@@ -213,9 +205,11 @@ const Scene = React.memo(function Scene({ w, h }) {
     bld.forEach((b) => {
       const cols = Math.floor((b.w - 8) / 9);
       const rows = Math.floor((b.h - 12) / 12);
-      for (let rr = 0; rr < rows; rr++)
-        for (let c = 0; c < cols; c++)
+      for (let rr = 0; rr < rows; rr++) {
+        for (let c = 0; c < cols; c++) {
           if (r() < (b.front ? 0.22 : 0.12)) wins.push({ x: b.x + 6 + c * 9, y: h - b.h + 8 + rr * 12, a: b.front ? 0.78 : 0.45 });
+        }
+      }
     });
     return { bld, wins };
   }, [w, h]);
@@ -247,7 +241,7 @@ const Scene = React.memo(function Scene({ w, h }) {
   );
 });
 
-export function SpiderBackground() {
+export const SpiderBackground = React.memo(function SpiderBackground() {
   const { width, height } = useWindowDimensions();
   const [uri, setUri] = useRemoteImage(SPIDER_BG_URLS, SPIDER_BG_TIMEOUT);
   return (
@@ -260,10 +254,9 @@ export function SpiderBackground() {
       <View style={[StyleSheet.absoluteFill, { backgroundColor: uri ? 'rgba(4,6,16,0.40)' : 'rgba(4,6,16,0.22)' }]} />
     </View>
   );
-}
+});
 
-/* Ekranın dört köşesinde (her şeyin üstünde) ince örümcek ağları */
-export function SpiderOverlay() {
+export const SpiderOverlay = React.memo(function SpiderOverlay() {
   const { width, height } = useWindowDimensions();
   const sz = Math.min(width, height) * 0.3;
   const col = 'rgba(255,255,255,0.22)';
@@ -275,4 +268,4 @@ export function SpiderOverlay() {
       <WebCorner corner="br" size={sz * 0.8} color={col} rays={6} rings={4} sag />
     </View>
   );
-}
+});

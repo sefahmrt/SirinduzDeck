@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
 import { WORLD_CITIES } from '../data/settings';
-import { METRIC_MAP, readMetric, fmtSpeed, fmtUptime } from '../data/metrics';
+import { METRIC_MAP, readMetric, fmtUptime } from '../data/metrics';
+import { useClock } from '../utils/clock';
+import { fetchJson, getCachedMacros, getCachedMacroStatus, subscribeMacros, subscribeMacroStatus, toggleMacro } from '../utils/api';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
@@ -29,17 +31,96 @@ export const WX_CODES = (code, day = true) => {
   if (code >= 61 && code <= 67) return { icon: 'rainy', text: 'Yağmurlu' };
   if (code >= 71 && code <= 77) return { icon: 'snow', text: 'Karlı' };
   if (code >= 80 && code <= 82) return { icon: 'rainy', text: 'Sağanak' };
-  if (code === 85 || code === 86) return { icon: 'snow', text: 'Kar sağanağı' };
+  if (code >= 85 && code <= 86) return { icon: 'snow', text: 'Kar sağanağı' };
   if (code >= 95) return { icon: 'thunderstorm', text: 'Gök gürültülü' };
   return { icon: 'cloudy', text: 'Bulutlu' };
 };
 
-/* Bir widget'ın iç ölçüsü ve boyut sınıfı */
-const dims = (w, h) => ({ iw: w - 30, ih: h - 30, narrow: w < 240, tall: h > 260 });
+const dims = (w, h) => ({ iw: Math.max(40, w - 26), ih: Math.max(40, h - 26), narrow: w < 230, tall: h > 250 });
 
-/* ------------------------------------------------------------------ */
-/*  Ortak parçalar                                                     */
-/* ------------------------------------------------------------------ */
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const lay = (w, h) => {
+  const u = Math.min(w, h);
+  let tier = 'standard';
+  if (w < 105 && h < 105) tier = 'micro';
+  else if (h < 105) tier = 'stripH';
+  else if (w < 105) tier = 'stripV';
+  else if (w >= 210 && h >= 210) tier = 'large';
+  else if (w >= h * 1.45) tier = 'wide';
+  else if (h >= w * 1.45) tier = 'tall';
+  const pad = tier === 'micro' ? 7 : tier === 'standard' ? 10 : 12;
+  return { tier, u, w, h, pad, radius: clamp(u * 0.14, 8, 22), compact: tier === 'micro' || tier === 'stripH' || tier === 'stripV' };
+};
+
+function Compact({ L, icon, title, value, unit, sub, mini, miniIcon, right, pct, color, warn, onPress, st, C, ACCENT, RED, children }) {
+  const col = warn ? RED || '#ef4444' : color || ACCENT;
+  const vcol = warn ? RED || '#ef4444' : C.title;
+  const val = unit ? `${value} ${unit}` : `${value}`;
+  let body;
+  if (L.tier === 'micro') {
+    body = (
+      <View style={{ flex: 1, padding: 7, alignItems: 'center', justifyContent: 'center' }}>
+        {miniIcon && icon ? <Ionicons name={icon} size={Math.round(L.u * 0.3)} color={col} /> : null}
+        <Text
+          style={[st.bigNum, { fontSize: clamp(L.u * (miniIcon ? 0.26 : 0.34), 12, 34), color: vcol, textAlign: 'center', alignSelf: 'stretch' }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.5}
+        >
+          {val}
+        </Text>
+        {mini ? (
+          <Text style={[st.tinyText, { textAlign: 'center', alignSelf: 'stretch', color: C.sub }]} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.6}>
+            {mini}
+          </Text>
+        ) : null}
+      </View>
+    );
+  } else if (L.tier === 'stripH') {
+    body = (
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 }}>
+        {icon ? <Ionicons name={icon} size={clamp(L.h * 0.4, 16, 30)} color={col} /> : null}
+        <View style={{ flex: 1, marginLeft: icon ? 10 : 0, justifyContent: 'center' }}>
+          {title && L.h >= 56 ? (
+            <Text style={[st.kicker, { color: C.sub }]} numberOfLines={1} ellipsizeMode="tail">{title}</Text>
+          ) : null}
+          <Text style={[st.bigNum, { fontSize: clamp(L.h * 0.38, 14, 28), color: vcol }]} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.55}>
+            {val}
+          </Text>
+        </View>
+        {right || sub ? (
+          <Text style={[st.tinyText, { marginLeft: 8, maxWidth: '38%', textAlign: 'right' }]} numberOfLines={1} ellipsizeMode="tail">{right || sub}</Text>
+        ) : null}
+      </View>
+    );
+  } else {
+    body = (
+      <View style={{ flex: 1, paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'space-between' }}>
+        {icon ? <Ionicons name={icon} size={clamp(L.w * 0.34, 16, 28)} color={col} /> : null}
+        <Text style={[st.bigNum, { fontSize: clamp(L.w * 0.3, 13, 26), color: vcol, alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+          {val}
+        </Text>
+        {sub || mini ? (
+          <Text style={[st.tinyText, { alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.6}>{sub || mini}</Text>
+        ) : null}
+        {pct != null ? (
+          <View style={{ width: 6, flex: 1, minHeight: 8, maxHeight: Math.max(10, L.h * 0.3), borderRadius: 3, backgroundColor: C.track, justifyContent: 'flex-end', overflow: 'hidden' }}>
+            <View style={{ height: `${clamp(pct, 3, 100)}%`, backgroundColor: col }} />
+          </View>
+        ) : null}
+        {children}
+      </View>
+    );
+  }
+  const root = { width: '100%', height: '100%', overflow: 'hidden' };
+  return onPress ? (
+    <Pressable style={root} onPress={onPress}>{body}</Pressable>
+  ) : (
+    <View style={root}>{body}</View>
+  );
+}
+
 function Title({ text, st, color, right }) {
   return (
     <View style={st.rowC}>
@@ -52,7 +133,7 @@ function Title({ text, st, color, right }) {
 function Empty({ icon, text, st, C, onPress }) {
   return (
     <Pressable style={st.center} onPress={onPress} disabled={!onPress}>
-      <Ionicons name={icon} size={26} color={C.sub} />
+      <Ionicons name={icon} size={24} color={C.sub} />
       <Text style={[st.tinyText, { marginTop: 6, textAlign: 'center' }]}>{text}</Text>
     </Pressable>
   );
@@ -60,7 +141,7 @@ function Empty({ icon, text, st, C, onPress }) {
 
 function Bar({ label, text, pct, warn, st, ACCENT, RED }) {
   return (
-    <View style={{ marginTop: 6 }}>
+    <View style={{ marginTop: 5 }}>
       <View style={st.barHead}>
         <Text style={st.barLabel} numberOfLines={1}>{label}</Text>
         <Text style={st.barText} numberOfLines={1}>{text}</Text>
@@ -72,7 +153,7 @@ function Bar({ label, text, pct, warn, st, ACCENT, RED }) {
   );
 }
 
-function Spark({ data, max, height, st, ACCENT, RED, warnAt }) {
+function Spark({ data, max, height, ACCENT, RED, warnAt }) {
   const top = max || Math.max(1, ...data);
   return (
     <View style={{ height, flexDirection: 'row', alignItems: 'flex-end' }}>
@@ -98,7 +179,7 @@ function RoundIcon({ icon, node, size = 44, primary, onPress, color, st, C, ACCE
     <View style={{ alignItems: 'center' }}>
       <Pressable
         onPress={onPress}
-        hitSlop={4}
+        hitSlop={6}
         style={({ pressed }) => ({
           width: size,
           height: size,
@@ -118,16 +199,14 @@ function RoundIcon({ icon, node, size = 44, primary, onPress, color, st, C, ACCE
   );
 }
 
-/* Alana kaç buton sığıyorsa o kadarını ızgara halinde gösterir */
 function ButtonGrid({ items, iw, ih, st, theme, onPress }) {
-  const cols = Math.max(2, Math.floor(iw / 74));
-  const rows = Math.max(1, Math.floor(ih / 60));
+  const cols = Math.max(2, Math.floor(iw / 68));
+  const rows = Math.max(1, Math.floor(ih / 56));
   const shown = items.slice(0, cols * rows);
-  // butonları satırlara dengeli dağıt
   const useCols = Math.max(1, Math.ceil(shown.length / Math.max(1, Math.ceil(shown.length / cols))));
   const cw = Math.floor(iw / useCols);
   const usedRows = Math.max(1, Math.ceil(shown.length / useCols));
-  const size = Math.max(30, Math.min(52, cw - 14, ih / usedRows - 20));
+  const size = Math.max(22, Math.min(50, cw - 12, ih / usedRows - 18));
   return (
     <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'space-around', alignItems: 'center' }}>
       {shown.map((it) => (
@@ -148,26 +227,52 @@ function ButtonGrid({ items, iw, ih, st, theme, onPress }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Zaman widget'ları                                                  */
-/* ------------------------------------------------------------------ */
-export function DateWidget({ w, h, now, st, C, ACCENT }) {
+export const DateWidget = React.memo(function DateWidget({ w, h, st, C, ACCENT, RED }) {
+  const now = useClock('minute');
   const d = new Date(now);
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon="calendar-outline"
+        title={DAYS[d.getDay()].toLocaleUpperCase('tr')}
+        value={L.tier === 'stripH' ? `${d.getDate()} ${MONTHS[d.getMonth()]}` : d.getDate()}
+        mini={MONTHS[d.getMonth()].slice(0, 3)}
+        sub={DAYS_SHORT[d.getDay()]}
+        right={String(d.getFullYear())}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
+  if (L.tier === 'wide') {
+    return (
+      <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center' }}>
+        <Text style={[st.bigNum, { fontSize: clamp(h * 0.62, 30, 110), color: C.title, width: '38%', textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{d.getDate()}</Text>
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <Text style={[st.kicker, { color: ACCENT }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{DAYS[d.getDay()].toLocaleUpperCase('tr')}</Text>
+          <Text style={[st.bigNum, { fontSize: clamp(h * 0.24, 16, 34), color: C.title }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{MONTHS[d.getMonth()]}</Text>
+          <Text style={st.subText} numberOfLines={1}>{d.getFullYear()}</Text>
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between', alignItems: 'center' }}>
-  <Text style={[st.kicker, { color: ACCENT, textAlign: 'center' }]} numberOfLines={1}>{DAYS[d.getDay()].toLocaleUpperCase('tr')}</Text>
-  <Text style={[st.bigNum, { fontSize: Math.max(30, Math.min(h * 0.45, 96)), color: C.title, textAlign: 'center' }]} numberOfLines={1}>{d.getDate()}</Text>
-  <Text style={[st.subText, { textAlign: 'center' }]} numberOfLines={1}>{MONTHS[d.getMonth()]} {d.getFullYear()}</Text>
-</View>
+      <Text style={[st.kicker, { color: ACCENT, textAlign: 'center' }]} numberOfLines={1}>{DAYS[d.getDay()].toLocaleUpperCase('tr')}</Text>
+      <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(h * 0.42, 88)), color: C.title, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit>{d.getDate()}</Text>
+      <Text style={[st.subText, { textAlign: 'center' }]} numberOfLines={1}>{MONTHS[d.getMonth()]} {d.getFullYear()}</Text>
+    </View>
   );
-}
+});
 
-export function CalendarWidget({ w, h, now, st, C, ACCENT }) {
+export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, ACCENT }) {
+  const now = useClock('minute');
   const d = new Date(now);
   const y = d.getFullYear();
   const m = d.getMonth();
   const today = d.getDate();
-  const first = (new Date(y, m, 1).getDay() + 6) % 7; // Pazartesi = 0
+  const first = (new Date(y, m, 1).getDay() + 6) % 7;
   const total = new Date(y, m + 1, 0).getDate();
   const cells = [];
   for (let i = 0; i < first; i++) cells.push(null);
@@ -176,8 +281,22 @@ export function CalendarWidget({ w, h, now, st, C, ACCENT }) {
   let rows = [];
   for (let i = 0; i < cells.length; i += 7) rows.push(cells.slice(i, i + 7));
 
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon="calendar"
+        title={`${MONTHS[m].toLocaleUpperCase('tr')} ${y}`}
+        value={L.tier === 'stripH' ? `${today} ${MONTHS[m]}` : today}
+        mini={MONTHS[m].slice(0, 3)}
+        sub={DAYS_SHORT[d.getDay()]}
+        right={DAYS[d.getDay()]}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   const { iw, ih } = dims(w, h);
-  // kısa kartta yalnızca bu hafta ve sonrası gösterilir
   const fit = Math.max(1, Math.floor((ih - 32) / 17));
   if (rows.length > fit) {
     const cur = rows.findIndex((r) => r.includes(today));
@@ -212,29 +331,64 @@ export function CalendarWidget({ w, h, now, st, C, ACCENT }) {
       </View>
     </View>
   );
-}
+});
 
-export function TimerWidget({ w, h, timer, st, C, ACCENT, shape }) {
+export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C, ACCENT, shape }) {
+  const now = useClock('fast', timer.running);
+  const elapsed = timer.base + (timer.startedAt ? Math.max(0, (now - timer.startedAt) / 1000) : 0);
+  const shown = timer.mode === 'stopwatch' ? elapsed : Math.max(0, timer.target - elapsed);
+  const finished = timer.mode !== 'stopwatch' && timer.running && shown <= 0;
+  const btn = Math.max(22, Math.min(40, Math.floor(h * 0.28)));
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon={timer.running ? 'pause' : 'timer-outline'}
+        title={timer.label.toLocaleUpperCase('tr')}
+        value={fmtHMS(shown)}
+        sub={timer.running ? 'Çalışıyor' : 'Durdu'}
+        right={timer.running ? 'Çalışıyor' : 'Durdu'}
+        color={finished ? ACCENT : undefined}
+        onPress={timer.toggle}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
+  if (L.tier === 'wide') {
+    return (
+      <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <Text style={[st.kicker, { color: C.sub }]} numberOfLines={1}>{timer.label.toLocaleUpperCase('tr')}</Text>
+          <Text style={[st.bigNum, { fontSize: clamp(h * 0.42, 24, 80), color: finished ? ACCENT : C.title }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{fmtHMS(shown)}</Text>
+        </View>
+        <View style={st.rowC}>
+          <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn + 6} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape }} />
+          <View style={{ width: 10 }} />
+          <RoundIcon icon="refresh" size={btn + 6} onPress={timer.reset} {...{ st, C, ACCENT, shape }} />
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Text style={[st.kicker, { color: C.sub }]} numberOfLines={1}>{timer.label.toLocaleUpperCase('tr')}</Text>
       <Text
-        style={[st.bigNum, { fontSize: Math.min(h * 0.3, w * 0.2, 80), color: timer.finished ? ACCENT : C.title }]}
+        style={[st.bigNum, { fontSize: Math.max(18, Math.min(h * 0.28, w * 0.2, 74)), color: finished ? ACCENT : C.title }]}
         numberOfLines={1}
         adjustsFontSizeToFit
       >
-        {fmtHMS(timer.shown)}
+        {fmtHMS(shown)}
       </Text>
       <View style={st.rowC}>
-        <RoundIcon icon={timer.running ? 'pause' : 'play'} size={40} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape }} />
         <View style={{ width: 8 }} />
-        <RoundIcon icon="refresh" size={40} onPress={timer.reset} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="refresh" size={btn} onPress={timer.reset} {...{ st, C, ACCENT, shape }} />
       </View>
     </View>
   );
-}
+});
 
-/* Yaz saati: AB = Mart/Ekim son pazarı, ABD = Mart 2. pazarı / Kasım 1. pazarı */
 function isDst(rule, now, offset) {
   const y = new Date(now).getUTCFullYear();
   const lastSunday = (mo) => {
@@ -248,18 +402,37 @@ function isDst(rule, now, offset) {
   }
   return false;
 }
+
 export function cityTime(city, now) {
   const off = city.offset + (city.dst && isDst(city.dst, now, city.offset) ? 1 : 0);
-  return new Date(now + off * 3600000); // getUTC* ile okunur
+  return new Date(now + off * 3600000);
 }
 
-export function WorldWidget({ w, h, now, ids, st, C, ACCENT }) {
+export const WorldWidget = React.memo(function WorldWidget({ w, h, ids, st, C, ACCENT }) {
+  const now = useClock('minute');
   const { iw, ih, narrow } = dims(w, h);
   const cols = narrow ? 1 : iw > 520 ? 4 : 2;
-  const rows = Math.max(1, Math.floor((ih - 16) / (narrow ? 34 : 48)));
+  const rows = Math.max(1, Math.floor((ih - 16) / (narrow ? 30 : 44)));
   const list = ids.map((id) => WORLD_CITIES.find((c) => c.id === id)).filter(Boolean).slice(0, cols * rows);
   if (!list.length) return <Empty icon="earth-outline" text="Düzenle > şehir seç" st={st} C={C} />;
   const today = new Date(now).getDate();
+  const L = lay(w, h);
+  if (L.compact) {
+    const c0 = list[0];
+    const t0 = cityTime(c0, now);
+    return (
+      <Compact
+        L={L}
+        icon="earth-outline"
+        title={c0.title}
+        value={`${pad2(t0.getUTCHours())}:${pad2(t0.getUTCMinutes())}`}
+        mini={c0.title}
+        sub={c0.title}
+        right={list[1] ? `${list[1].title} ${pad2(cityTime(list[1], now).getUTCHours())}:${pad2(cityTime(list[1], now).getUTCMinutes())}` : null}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <Title text="DÜNYA SAATLERİ" st={st} color={C.sub} />
@@ -268,9 +441,9 @@ export function WorldWidget({ w, h, now, ids, st, C, ACCENT }) {
           const t = cityTime(c, now);
           const other = t.getUTCDate() !== today;
           return (
-            <View key={c.id} style={{ width: `${100 / cols}%`, flexDirection: narrow ? 'row' : 'column', justifyContent: 'space-between' }}>
+            <View key={c.id} style={{ width: `${100 / cols}%`, flexDirection: narrow ? 'row' : 'column', justifyContent: 'space-between', alignItems: narrow ? 'center' : 'flex-start' }}>
               <Text style={st.tinyText} numberOfLines={1}>{c.title}{other ? ' *' : ''}</Text>
-              <Text style={[st.bigNum, { fontSize: narrow ? 15 : Math.min(30, iw / cols / 3.4), color: c.id === 'ist' ? ACCENT : C.title }]}>
+              <Text style={[st.bigNum, { fontSize: narrow ? 15 : Math.min(28, iw / cols / 3.4), color: c.id === 'ist' ? ACCENT : C.title }]}>
                 {pad2(t.getUTCHours())}:{pad2(t.getUTCMinutes())}
               </Text>
             </View>
@@ -279,9 +452,10 @@ export function WorldWidget({ w, h, now, ids, st, C, ACCENT }) {
       </View>
     </View>
   );
-}
+});
 
-export function ProgressWidget({ w, h, now, st, C, ACCENT, RED }) {
+export const ProgressWidget = React.memo(function ProgressWidget({ w, h, st, C, ACCENT, RED }) {
+  const now = useClock('minute');
   const d = new Date(now);
   const y = d.getFullYear();
   const dayP = (d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()) / 86400;
@@ -289,6 +463,23 @@ export function ProgressWidget({ w, h, now, st, C, ACCENT, RED }) {
   const monthP = (d.getDate() - 1 + dayP) / new Date(y, d.getMonth() + 1, 0).getDate();
   const yearP = (now - new Date(y, 0, 1).getTime()) / (new Date(y + 1, 0, 1).getTime() - new Date(y, 0, 1).getTime());
   const all = [['Gün', dayP], ['Hafta', weekP], ['Ay', monthP], ['Yıl', yearP]];
+  const L = lay(w, h);
+  if (L.compact) {
+    const lead = all[0];
+    return (
+      <Compact
+        L={L}
+        icon="hourglass-outline"
+        title="GÜN İLERLEMESİ"
+        value={`%${Math.floor(lead[1] * 100)}`}
+        mini="Gün"
+        sub={`Hafta %${Math.floor(all[1][1] * 100)}`}
+        right={`Ay %${Math.floor(all[2][1] * 100)}`}
+        pct={lead[1] * 100}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   const { ih, narrow } = dims(w, h);
   if (!narrow && h < 260) {
     return (
@@ -303,14 +494,15 @@ export function ProgressWidget({ w, h, now, st, C, ACCENT, RED }) {
   }
   return (
     <View style={{ flex: 1, justifyContent: 'space-around' }}>
-      {all.slice(0, Math.max(1, Math.floor(ih / 30))).map(([label, p]) => (
+      {all.slice(0, Math.max(1, Math.floor(ih / 28))).map(([label, p]) => (
         <Bar key={label} label={label} text={`%${Math.floor(p * 100)}`} pct={p * 100} {...{ st, ACCENT, RED }} />
       ))}
     </View>
   );
-}
+});
 
-export function CountdownWidget({ w, h, now, cfg, st, C, ACCENT }) {
+export const CountdownWidget = React.memo(function CountdownWidget({ w, h, cfg, st, C, ACCENT }) {
+  const now = useClock('minute');
   const d = new Date(now);
   const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(cfg.date || '');
   const target = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(d.getFullYear() + 1, 0, 1);
@@ -318,14 +510,29 @@ export function CountdownWidget({ w, h, now, cfg, st, C, ACCENT }) {
   const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const days = Math.round((target - midnight) / 86400000);
   const left = Math.max(0, (target - now) / 1000);
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon="flag-outline"
+        title={label.toLocaleUpperCase('tr')}
+        value={days === 0 ? 'Bugün' : Math.abs(days)}
+        mini={days > 0 ? 'gün kaldı' : days < 0 ? 'gün geçti' : label}
+        sub={days > 0 ? 'gün kaldı' : days < 0 ? 'gün geçti' : ''}
+        right={`${target.getDate()} ${MONTHS[target.getMonth()]}`}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Text style={[st.kicker, { color: ACCENT }]} numberOfLines={1}>{label.toLocaleUpperCase('tr')}</Text>
       <View>
-        <Text style={[st.bigNum, { fontSize: Math.min(h * 0.33, 84), color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
+        <Text style={[st.bigNum, { fontSize: Math.max(16, Math.min(h * 0.31, 78)), color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
           {days === 0 ? 'Bugün' : Math.abs(days)}
         </Text>
-        <Text style={st.subText}>{days > 0 ? 'gün kaldı' : days < 0 ? 'gün geçti' : '🎉'}</Text>
+        <Text style={st.subText}>{days > 0 ? 'gün kaldı' : days < 0 ? 'gün geçti' : 'Bugün'}</Text>
       </View>
       <Text style={st.tinyText} numberOfLines={1}>
         {target.getDate()} {MONTHS[target.getMonth()]} {target.getFullYear()}
@@ -333,9 +540,8 @@ export function CountdownWidget({ w, h, now, cfg, st, C, ACCENT }) {
       </Text>
     </View>
   );
-}
+});
 
-/* Yaklaşık ay evresi (bilinen bir yeni aydan itibaren geçen süre) */
 const MOON_NAMES = ['Yeni Ay', 'Büyüyen Hilal', 'İlk Dördün', 'Büyüyen Şişkin Ay', 'Dolunay', 'Küçülen Şişkin Ay', 'Son Dördün', 'Küçülen Hilal'];
 export function moonPhase(now) {
   const synodic = 29.530588853;
@@ -346,13 +552,12 @@ export function moonPhase(now) {
     phase,
     light: Math.round(((1 - Math.cos(2 * Math.PI * phase)) / 2) * 100),
     name: MOON_NAMES[Math.floor(phase * 8 + 0.5) % 8],
-    toFull: Math.round((((0.5 - phase + 1) % 1) * synodic)),
+    toFull: Math.round(((0.5 - phase + 1) % 1) * synodic),
   };
 }
 
 function MoonDisc({ size, phase, lit, dark }) {
-  // satır satır çizilir: her satırda aydınlık bölümün başlangıç ve bitişi hesaplanır
-  const n = 28;
+  const n = 24;
   const r = size / 2;
   const row = size / n;
   const k = Math.cos(2 * Math.PI * phase);
@@ -373,44 +578,73 @@ function MoonDisc({ size, phase, lit, dark }) {
   );
 }
 
-export function MoonWidget({ w, h, now, st, C }) {
+export const MoonWidget = React.memo(function MoonWidget({ w, h, st, C }) {
+  const now = useClock('minute');
   const mp = moonPhase(now);
   const { iw, ih, narrow } = dims(w, h);
-  const size = Math.max(40, Math.min(narrow ? ih - 34 : ih, narrow ? iw : iw * 0.42, 190));
+  const size = Math.max(38, Math.min(narrow ? ih - 36 : ih, narrow ? iw : iw * 0.42, 180));
+  const L = lay(w, h);
+  if (L.compact) {
+    const disc = Math.max(20, Math.min(L.tier === 'stripV' ? w - 16 : h - 16, 72));
+    return (
+      <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: L.tier === 'stripH' ? 'row' : 'column', alignItems: 'center', justifyContent: L.tier === 'micro' ? 'center' : 'space-around', padding: L.tier === 'micro' ? 7 : 8 }}>
+        <MoonDisc size={L.tier === 'micro' ? L.u - 14 : disc} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
+        {L.tier === 'micro' ? null : (
+          <View style={{ flex: L.tier === 'stripH' ? 1 : 0, marginLeft: L.tier === 'stripH' ? 12 : 0, alignSelf: 'stretch', alignItems: L.tier === 'stripH' ? 'flex-start' : 'center' }}>
+            {L.tier === 'stripH' ? <Text style={st.subText} numberOfLines={1} ellipsizeMode="tail">{mp.name}</Text> : null}
+            <Text style={st.tinyText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>%{mp.light}{L.tier === 'stripH' ? ' aydınlık' : ''}</Text>
+          </View>
+        )}
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1, flexDirection: narrow ? 'column' : 'row', alignItems: 'center', justifyContent: 'center' }}>
-      <MoonDisc size={size} phase={mp.phase} lit={C.title} dark="rgba(255,255,255,0.10)" />
-      <View style={{ marginLeft: narrow ? 0 : 16, marginTop: narrow ? 6 : 0, flexShrink: 1, alignItems: narrow ? 'center' : 'flex-start' }}>
+      <MoonDisc size={size} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
+      <View style={{ marginLeft: narrow ? 0 : 14, marginTop: narrow ? 6 : 0, flexShrink: 1, alignItems: narrow ? 'center' : 'flex-start' }}>
         <Text style={st.subText} numberOfLines={1} adjustsFontSizeToFit>{mp.name}</Text>
         <Text style={st.tinyText} numberOfLines={1}>%{mp.light} aydınlık</Text>
         {!narrow && <Text style={st.tinyText}>Dolunaya {mp.toFull} gün</Text>}
       </View>
     </View>
   );
-}
+});
 
-export function GreetingWidget({ w, h, now, stats, connected, st, C, ACCENT }) {
+export const GreetingWidget = React.memo(function GreetingWidget({ w, h, stats, connected, st, C, ACCENT, RED }) {
+  const now = useClock('minute');
   const d = new Date(now);
   const hr = d.getHours();
   const [text, icon] =
     hr < 6 ? ['İyi geceler', 'moon'] : hr < 12 ? ['Günaydın', 'sunny'] : hr < 18 ? ['İyi günler', 'partly-sunny'] : hr < 22 ? ['İyi akşamlar', 'cloudy-night'] : ['İyi geceler', 'moon'];
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon={icon}
+        title={`${d.getDate()} ${MONTHS[d.getMonth()]}`}
+        value={L.tier === 'micro' ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}` : text}
+        miniIcon
+        sub={DAYS[d.getDay()]}
+        right={DAYS[d.getDay()]}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'center' }}>
       <View style={st.rowC}>
-        <Ionicons name={icon} size={Math.min(44, h * 0.28)} color={ACCENT} />
-        <Text style={[st.bigNum, { fontSize: Math.min(40, h * 0.22, w * 0.1), color: C.title, marginLeft: 10, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit>{text}</Text>
+        <Ionicons name={icon} size={Math.min(40, h * 0.26)} color={ACCENT} />
+        <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(38, h * 0.21, w * 0.095)), color: C.title, marginLeft: 10, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit>{text}</Text>
       </View>
-      <Text style={[st.subText, { marginTop: 8 }]} numberOfLines={2}>
+      <Text style={[st.subText, { marginTop: 6 }]} numberOfLines={2}>
         {d.getDate()} {MONTHS[d.getMonth()]} {DAYS[d.getDay()]}
         {connected ? (stats && stats.uptime != null ? ` · PC ${fmtUptime(stats.uptime)} süredir açık` : ' · PC bağlı') : ' · PC bağlı değil'}
       </Text>
     </View>
   );
-}
+});
 
-/* ------------------------------------------------------------------ */
-/*  Hava widget'ları                                                   */
-/* ------------------------------------------------------------------ */
 function WxEmpty({ wx, st, C }) {
   return (
     <Empty
@@ -423,10 +657,48 @@ function WxEmpty({ wx, st, C }) {
   );
 }
 
-export function WeatherWidget({ w, h, wx, cfg, st, C, ACCENT }) {
+export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, st, C, ACCENT, RED }) {
   const { data, error, retry } = wx;
   if (!data) return <WxEmpty wx={wx} st={st} C={C} />;
   const info = WX_CODES(data.code, data.day);
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon={info.icon}
+        title={cfg.city}
+        value={`${data.temp}°`}
+        miniIcon
+        sub={info.text}
+        right={`${info.text} · Y ${data.hi}° D ${data.lo}°`}
+        onPress={retry}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
+  if (L.tier === 'wide') {
+    return (
+      <Pressable style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center' }} onPress={retry}>
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <View style={st.rowC}>
+            <Ionicons name="location-sharp" size={12} color={ACCENT} />
+            <Text style={[st.kicker, { color: C.sub, marginLeft: 3, flex: 1 }]} numberOfLines={1}>{cfg.city}</Text>
+          </View>
+          <View style={st.rowC}>
+            <Ionicons name={info.icon} size={clamp(h * 0.4, 24, 64)} color={ACCENT} />
+            <Text style={[st.bigNum, { fontSize: clamp(h * 0.46, 26, 76), marginLeft: 8, color: C.title, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{data.temp}°</Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, justifyContent: 'center', paddingLeft: 10 }}>
+          <Text style={st.subText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{info.text}</Text>
+          <Text style={st.tinyText} numberOfLines={1}>Hissedilen {data.feels}°</Text>
+          <Text style={st.tinyText} numberOfLines={1}>Nem %{data.hum} · {data.wind} km/sa</Text>
+          <Text style={[st.tinyText, error && { opacity: 0.5 }]} numberOfLines={1}>Y {data.hi}° · D {data.lo}°</Text>
+        </View>
+      </Pressable>
+    );
+  }
   return (
     <Pressable style={{ flex: 1, justifyContent: 'space-between' }} onPress={retry}>
       <View style={st.rowC}>
@@ -434,8 +706,8 @@ export function WeatherWidget({ w, h, wx, cfg, st, C, ACCENT }) {
         <Text style={[st.kicker, { color: C.sub, marginLeft: 3, flex: 1 }]} numberOfLines={1}>{cfg.city}</Text>
       </View>
       <View style={st.rowC}>
-        <Ionicons name={info.icon} size={Math.min(72, h * 0.28, w * 0.24)} color={ACCENT} />
-        <Text style={[st.bigNum, { fontSize: Math.min(76, h * 0.32, w * 0.24), marginLeft: 8, color: C.title }]} numberOfLines={1}>{data.temp}°</Text>
+        <Ionicons name={info.icon} size={Math.max(18, Math.min(68, h * 0.27, w * 0.23))} color={ACCENT} />
+        <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(72, h * 0.3, w * 0.23)), marginLeft: 8, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>{data.temp}°</Text>
       </View>
       <View>
         <Text style={st.subText} numberOfLines={1}>{info.text}{w > 240 ? ` · Hissedilen ${data.feels}°` : ''}</Text>
@@ -445,14 +717,30 @@ export function WeatherWidget({ w, h, wx, cfg, st, C, ACCENT }) {
       </View>
     </Pressable>
   );
-}
+});
 
-export function ForecastWidget({ w, h, wx, st, C, ACCENT }) {
+export const ForecastWidget = React.memo(function ForecastWidget({ w, h, wx, st, C, ACCENT }) {
   if (!wx.data) return <WxEmpty wx={wx} st={st} C={C} />;
   const days = wx.data.daily || [];
   const { iw, ih } = dims(w, h);
-  const list = days.slice(0, Math.max(3, Math.min(6, Math.floor(iw / 48))));
-  const tall = h > 260;
+  const list = days.slice(0, Math.max(3, Math.min(6, Math.floor(iw / 46))));
+  const tall = h > 250;
+  const L = lay(w, h);
+  if (L.compact && list[0]) {
+    const x0 = list[0];
+    return (
+      <Compact
+        L={L}
+        icon={WX_CODES(x0.code).icon}
+        title="GÜNLÜK TAHMİN"
+        value={`${x0.hi}°`}
+        miniIcon
+        sub={`D ${x0.lo}°`}
+        right={list.slice(1, 4).map((x) => `${x.hi}°`).join(' · ')}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <Title text="GÜNLÜK TAHMİN" st={st} color={C.sub} />
@@ -460,18 +748,18 @@ export function ForecastWidget({ w, h, wx, st, C, ACCENT }) {
         {list.map((x, i) => (
           <View key={x.date} style={{ flex: 1, alignItems: 'center' }}>
             <Text style={[st.tinyText, i === 0 && { color: ACCENT }]}>{i === 0 ? 'Bugün' : DAYS_SHORT[new Date(`${x.date}T12:00:00`).getDay()]}</Text>
-            <Ionicons name={WX_CODES(x.code).icon} size={tall ? 34 : Math.min(24, ih * 0.22)} color={ACCENT} style={{ marginVertical: tall ? 12 : 4 }} />
-            <Text style={[st.barText, { fontSize: tall ? 18 : 13 }]}>{x.hi}°</Text>
+            <Ionicons name={WX_CODES(x.code).icon} size={tall ? 32 : Math.min(24, ih * 0.22)} color={ACCENT} style={{ marginVertical: tall ? 10 : 4 }} />
+            <Text style={[st.barText, { fontSize: tall ? 17 : 13 }]}>{x.hi}°</Text>
             <Text style={st.tinyText}>{x.lo}°</Text>
-            {tall && <Text style={[st.tinyText, { marginTop: 10 }]}>☂ %{x.rain}</Text>}
+            {tall && <Text style={[st.tinyText, { marginTop: 8 }]}>%{x.rain}</Text>}
           </View>
         ))}
       </View>
     </View>
   );
-}
+});
 
-export function HourlyWidget({ w, h, wx, cfg, st, C, ACCENT }) {
+export const HourlyWidget = React.memo(function HourlyWidget({ w, h, wx, cfg, st, C, ACCENT }) {
   if (!wx.data) return <WxEmpty wx={wx} st={st} C={C} />;
   const { iw, ih } = dims(w, h);
   const list = (wx.data.hourly || []).slice(0, Math.max(4, Math.min(16, Math.floor(iw / 36))));
@@ -479,6 +767,22 @@ export function HourlyWidget({ w, h, wx, cfg, st, C, ACCENT }) {
   const min = Math.min(...list.map((x) => x.temp));
   const max = Math.max(...list.map((x) => x.temp));
   const chart = Math.max(14, ih - 86);
+  const L = lay(w, h);
+  if (L.compact) {
+    const x0 = list[0];
+    return (
+      <Compact
+        L={L}
+        icon={WX_CODES(x0.code, x0.day).icon}
+        title="SAATLİK"
+        value={`${x0.temp}°`}
+        miniIcon
+        sub={`${x0.time.slice(11, 16)}`}
+        right={list.slice(1, 4).map((x) => `${x.temp}°`).join(' · ')}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <Title text="SAATLİK TAHMİN" st={st} color={C.sub} right={cfg.city} />
@@ -494,20 +798,38 @@ export function HourlyWidget({ w, h, wx, cfg, st, C, ACCENT }) {
       </View>
     </View>
   );
-}
+});
 
-export function SunWidget({ w, h, now, wx, st, C, ACCENT }) {
+export const SunWidget = React.memo(function SunWidget({ w, h, wx, st, C, ACCENT }) {
+  const now = useClock('minute');
   if (!wx.data) return <WxEmpty wx={wx} st={st} C={C} />;
   const { sunrise, sunset, offset } = wx.data;
   if (!sunrise || !sunset) return <Empty icon="sunny-outline" text="Güneş verisi yok" st={st} C={C} />;
   const toMs = (s) => Date.parse(`${s}:00Z`) - offset * 1000;
   const a = toMs(sunrise);
   const b = toMs(sunset);
-  const p = Math.max(0, Math.min(1, (now - a) / (b - a)));
+  const p = Math.max(0, Math.min(1, (now - a) / Math.max(1, b - a)));
   const len = Math.max(0, (b - a) / 60000);
   const { iw, ih, narrow } = dims(w, h);
   const arcH = Math.max(0, ih - 58);
-  const arcW = iw - 20;
+  const arcW = Math.max(20, iw - 20);
+  const L = lay(w, h);
+  if (L.compact) {
+    const up = now < a;
+    return (
+      <Compact
+        L={L}
+        icon={up ? 'sunny-outline' : 'moon-outline'}
+        title={up ? 'GÜN DOĞUMU' : 'GÜN BATIMI'}
+        value={(up ? sunrise : sunset).slice(11, 16)}
+        miniIcon
+        sub={up ? 'Doğuş' : 'Batış'}
+        right={`${Math.floor(len / 60)}sa ${Math.round(len % 60)}dk gündüz`}
+        pct={p * 100}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="GÜNEŞ" st={st} color={C.sub} right={narrow ? null : `${Math.floor(len / 60)}sa ${Math.round(len % 60)}dk gündüz`} />
@@ -527,15 +849,15 @@ export function SunWidget({ w, h, now, wx, st, C, ACCENT }) {
         {[['Doğuş', sunrise], ['Batış', sunset]].map(([label, v]) => (
           <View key={label}>
             <Text style={st.tinyText}>{label}</Text>
-            <Text style={[st.bigNum, { fontSize: narrow ? 17 : 24, color: C.title }]}>{v.slice(11, 16)}</Text>
+            <Text style={[st.bigNum, { fontSize: narrow ? 16 : 22, color: C.title }]}>{v.slice(11, 16)}</Text>
           </View>
         ))}
       </View>
     </View>
   );
-}
+});
 
-export function WxDetailWidget({ w, h, wx, st, C, ACCENT }) {
+export const WxDetailWidget = React.memo(function WxDetailWidget({ w, h, wx, st, C, ACCENT }) {
   if (!wx.data) return <WxEmpty wx={wx} st={st} C={C} />;
   const d = wx.data;
   const dirs = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
@@ -548,13 +870,28 @@ export function WxDetailWidget({ w, h, wx, st, C, ACCENT }) {
     ['speedometer-outline', 'Basınç', d.pressure != null ? `${d.pressure} hPa` : '—'],
   ];
   const { ih, narrow } = dims(w, h);
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon="thermometer-outline"
+        title="HAVA DETAYI"
+        value={`${d.feels}°`}
+        mini={`Nem %${d.hum}`}
+        sub={`%${d.hum} nem`}
+        right={`%${d.hum} nem · ${d.wind} km/sa`}
+        {...{ st, C, ACCENT }}
+      />
+    );
+  }
   const cols = narrow ? 1 : 2;
-  const list = all.slice(0, cols * Math.max(2, Math.floor(ih / (narrow ? 24 : 38))));
+  const list = all.slice(0, cols * Math.max(2, Math.floor(ih / (narrow ? 24 : 36))));
   return (
     <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'space-around' }}>
       {list.map(([icon, label, value]) => (
         <View key={label} style={[st.rowC, { width: `${100 / cols}%` }]}>
-          <Ionicons name={icon} size={17} color={ACCENT} style={{ marginRight: 6 }} />
+          <Ionicons name={icon} size={16} color={ACCENT} style={{ marginRight: 6 }} />
           <View style={{ flex: 1 }}>
             {!narrow && <Text style={st.tinyText} numberOfLines={1}>{label}</Text>}
             <Text style={st.barText} numberOfLines={1}>{value}</Text>
@@ -563,47 +900,63 @@ export function WxDetailWidget({ w, h, wx, st, C, ACCENT }) {
       ))}
     </View>
   );
-}
+});
 
-/* ------------------------------------------------------------------ */
-/*  PC widget'ları                                                     */
-/* ------------------------------------------------------------------ */
 function PcWait({ st, C }) {
   return <Empty icon="speedometer-outline" text="PC verisi bekleniyor…" st={st} C={C} />;
 }
 
-/* /perf yoksa veya sensör okunamıyorsa nedenini söyler */
 function perfNote(items, perf, perfMissing) {
   const lost = items.some((x) => x.raw === null);
   if (!lost) return null;
   if (perfMissing) return 'perf.js sunucuya eklenmemiş';
-  if (perf && !perf.lhm && items.some((x) => x.raw === null && METRIC_MAP[x.id].sensor)) return 'Sensörler için LibreHardwareMonitor’u aç';
+  if (perf && !perf.lhm && items.some((x) => x.raw === null && METRIC_MAP[x.id] && METRIC_MAP[x.id].sensor)) return 'Sensörler için LibreHardwareMonitor’u açın';
   return null;
 }
 
-export function PerfWidget({ w, h, stats, perf, perfMissing, hist, cfg, st, theme, C, ACCENT, RED }) {
+export const PerfWidget = React.memo(function PerfWidget({ w, h, stats, perf, perfMissing, hist, cfg, st, C, ACCENT, RED }) {
   if (!stats && !perf) return <PcWait st={st} C={C} />;
   const { iw, ih } = dims(w, h);
   const items = cfg.metrics.map((id) => readMetric(id, perf, stats));
   const note = perfNote(items, perf, perfMissing);
+  const L = lay(w, h);
+  if (L.compact && items.length) {
+    const m0 = items[0];
+    const m1 = items[1];
+    return (
+      <Compact
+        L={L}
+        icon="speedometer-outline"
+        title={m0.label}
+        value={m0.value}
+        unit={L.tier === 'micro' ? m0.unit : m0.unit}
+        mini={m1 ? `${m1.label} ${m1.value}${m1.unit}` : m0.label}
+        sub={m1 ? `${m1.label} ${m1.value}${m1.unit}` : ''}
+        right={m1 ? `${m1.label} ${m1.value}${m1.unit}` : ''}
+        pct={m0.bar}
+        warn={m0.warn}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
 
-  const chartOn = cfg.chart !== 'none' && h > 260;
-  const chartH = chartOn ? Math.round(Math.min(110, ih * 0.28)) : 0;
-  const listH = ih - 16 - (chartOn ? chartH + 18 : 0) - (note ? 15 : 0);
+  const chartOn = cfg.chart !== 'none' && h > 250;
+  const chartH = chartOn ? Math.round(Math.min(104, ih * 0.27)) : 0;
+  const listH = Math.max(36, ih - 16 - (chartOn ? chartH + 18 : 0) - (note ? 15 : 0));
 
-  const cols = Math.max(1, Math.floor(iw / 108));
+  const cols = Math.max(1, Math.floor(iw / 100));
   const maxRows = Math.max(1, Math.floor(listH / 34));
   const shown = items.slice(0, cols * maxRows);
   const useCols = Math.max(1, Math.min(cols, shown.length));
   const rows = Math.max(1, Math.ceil(shown.length / useCols));
   const rowH = listH / rows;
-  const big = Math.max(14, Math.min(34, rowH * 0.46, (iw / useCols) * 0.2));
+  const big = Math.max(14, Math.min(32, rowH * 0.44, (iw / useCols) * 0.2));
 
   let chart = null;
   if (chartOn) {
     const cores = perf && perf.cpu && perf.cpu.cores;
     if (cfg.chart === 'cores' && cores) {
-      chart = { title: `ÇEKİRDEKLER (${cores.length})`, data: cores, max: 100, solid: true };
+      chart = { title: `ÇEKİRDEKLER (${cores.length})`, data: cores, max: 100 };
     } else if (METRIC_MAP[cfg.chart] && (hist[cfg.chart] || []).length) {
       chart = { title: METRIC_MAP[cfg.chart].label.toLocaleUpperCase('tr'), data: hist[cfg.chart], max: METRIC_MAP[cfg.chart].max };
     }
@@ -635,22 +988,21 @@ export function PerfWidget({ w, h, stats, perf, perfMissing, hist, cfg, st, them
       {chart && (
         <View>
           <Text style={st.tinyLabel2}>{chart.title}</Text>
-          <Spark data={chart.data} max={chart.max} height={chartH} st={st} ACCENT={ACCENT} RED={RED} />
+          <Spark data={chart.data} max={chart.max} height={chartH} ACCENT={ACCENT} RED={RED} />
         </View>
       )}
       {note ? <Text style={[st.tinyLabel, { color: C.artist }]} numberOfLines={1}>{note}</Text> : null}
     </View>
   );
-}
+});
 
-/* CPU / RAM / GPU için tek odaklı kart */
 const FOCUS = {
   cpu: { title: 'İŞLEMCİ', main: 'cpu', side: ['cpuTemp', 'cpuClock', 'cpuPower', 'cpuVolt'] },
   ram: { title: 'BELLEK', main: 'ram', side: ['ramUsed', 'ramFree', 'commit'] },
   gpu: { title: 'EKRAN KARTI', main: 'gpu', side: ['gpuTemp', 'vram', 'gpuPower', 'gpuClock'] },
 };
 
-export function FocusWidget({ kind, w, h, stats, perf, perfMissing, hist, st, C, ACCENT, RED }) {
+export const FocusWidget = React.memo(function FocusWidget({ kind, w, h, stats, perf, perfMissing, hist, st, C, ACCENT, RED }) {
   if (!stats && !perf) return <PcWait st={st} C={C} />;
   const f = FOCUS[kind];
   const main = readMetric(f.main, perf, stats);
@@ -659,16 +1011,35 @@ export function FocusWidget({ kind, w, h, stats, perf, perfMissing, hist, st, C,
   const note = perfNote([main, side[0]], perf, perfMissing);
   const data = hist[f.main] || [];
   const temp = side[0];
+  const L = lay(w, h);
+  if (L.compact) {
+    const t0 = temp.raw === null ? '' : `${temp.value}${temp.unit}`;
+    return (
+      <Compact
+        L={L}
+        icon={kind === 'ram' ? 'albums-outline' : kind === 'gpu' ? 'game-controller-outline' : 'hardware-chip-outline'}
+        title={f.title}
+        value={main.value}
+        unit={main.unit}
+        mini={t0 || f.title}
+        sub={t0}
+        right={t0}
+        pct={main.bar != null ? main.bar : null}
+        warn={main.warn}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <Title text={f.title} st={st} color={C.sub} />
       <View style={{ flex: 1, flexDirection: 'row' }}>
         <View style={{ flex: 1, justifyContent: 'space-between' }}>
-          <Text style={[st.bigNum, { fontSize: Math.min(tall ? 72 : 40, h * 0.26), color: main.warn ? RED : C.title }]} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={[st.bigNum, { fontSize: Math.max(20, Math.min(tall ? 68 : 38, h * 0.25)), color: main.warn ? RED : C.title }]} numberOfLines={1} adjustsFontSizeToFit>
             {main.value}
-            <Text style={{ fontSize: 15, color: C.sub }}>{main.unit}</Text>
+            <Text style={{ fontSize: 14, color: C.sub }}>{main.unit}</Text>
           </Text>
-          <Spark data={data} max={100} height={Math.max(14, ih * (tall ? 0.42 : 0.24))} st={st} ACCENT={ACCENT} RED={RED} />
+          <Spark data={data} max={100} height={Math.max(14, ih * (tall ? 0.4 : 0.24))} ACCENT={ACCENT} RED={RED} />
           <Text style={[st.subText, temp.warn && { color: RED }]} numberOfLines={1}>
             {temp.raw === null ? (note || (kind === 'ram' ? 'Kullanılan RAM: —' : 'Sıcaklık: —')) : `${temp.value} ${temp.unit}`}
           </Text>
@@ -678,7 +1049,7 @@ export function FocusWidget({ kind, w, h, stats, perf, perfMissing, hist, st, C,
             {side.slice(1).map((m) => (
               <View key={m.id}>
                 <Text style={st.tinyLabel2} numberOfLines={1}>{m.label}</Text>
-                <Text style={[st.barText, { fontSize: tall ? 20 : 14 }]} numberOfLines={1}>{m.value} {m.unit}</Text>
+                <Text style={[st.barText, { fontSize: tall ? 18 : 13.5 }]} numberOfLines={1}>{m.value} {m.unit}</Text>
               </View>
             ))}
           </View>
@@ -686,25 +1057,41 @@ export function FocusWidget({ kind, w, h, stats, perf, perfMissing, hist, st, C,
       </View>
     </View>
   );
-}
+});
 
-export function NetworkWidget({ w, h, perf, perfMissing, stats, hist, st, C, ACCENT, RED }) {
+export const NetworkWidget = React.memo(function NetworkWidget({ w, h, perf, perfMissing, stats, hist, st, C, ACCENT, RED }) {
   const down = readMetric('netDown', perf, stats);
   const up = readMetric('netUp', perf, stats);
   const ping = readMetric('ping', perf, stats);
   if (perfMissing) return <Empty icon="swap-vertical-outline" text="perf.js sunucuya eklenmemiş" st={st} C={C} />;
   if (!perf) return <PcWait st={st} C={C} />;
   const { ih, narrow } = dims(w, h);
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon="arrow-down"
+        title="AĞ"
+        value={down.value}
+        unit={down.unit}
+        mini={`↑ ${up.value} ${up.unit}`}
+        sub={`↑ ${up.value} ${up.unit}`}
+        right={`↑ ${up.value} ${up.unit}`}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   const block = (m, icon, key) => (
     <View style={{ flex: 1, justifyContent: 'center', paddingRight: narrow ? 0 : 8 }}>
       <View style={st.rowC}>
         <Ionicons name={icon} size={14} color={ACCENT} />
         <Text style={[st.tinyText, { marginLeft: 4 }]}>{m.label}</Text>
       </View>
-      <Text style={[st.bigNum, { fontSize: narrow ? 18 : 24, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={[st.bigNum, { fontSize: narrow ? 17 : 23, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
         {m.value} <Text style={{ fontSize: 11, color: C.sub }}>{m.unit}</Text>
       </Text>
-      {(!narrow || h > 260) && <Spark data={hist[key] || []} height={Math.max(12, ih * 0.24)} st={st} ACCENT={ACCENT} RED={RED} />}
+      {(!narrow || h > 250) && <Spark data={hist[key] || []} height={Math.max(12, ih * 0.22)} ACCENT={ACCENT} RED={RED} />}
     </View>
   );
   return (
@@ -716,9 +1103,9 @@ export function NetworkWidget({ w, h, perf, perfMissing, stats, hist, st, C, ACC
       </View>
     </View>
   );
-}
+});
 
-export function StorageWidget({ w, h, perf, stats, st, C, ACCENT, RED }) {
+export const StorageWidget = React.memo(function StorageWidget({ w, h, perf, stats, st, C, ACCENT, RED }) {
   let drives = (perf && perf.disk && perf.disk.drives) || [];
   if (!drives.length && stats && stats.disk) drives = [{ name: 'Disk', ...stats.disk }];
   if (!drives.length) return <PcWait st={st} C={C} />;
@@ -726,6 +1113,24 @@ export function StorageWidget({ w, h, perf, stats, st, C, ACCENT, RED }) {
   const fit = Math.max(1, Math.floor((ih - 18) / 30));
   const read = readMetric('diskRead', perf, stats);
   const write = readMetric('diskWrite', perf, stats);
+  const L = lay(w, h);
+  if (L.compact) {
+    const d0 = drives[0];
+    return (
+      <Compact
+        L={L}
+        icon="server-outline"
+        title={d0.name}
+        value={`%${d0.percent}`}
+        mini={d0.name}
+        sub={`${d0.used}/${d0.total} GB`}
+        right={`${d0.used}/${d0.total} GB`}
+        pct={d0.percent}
+        warn={d0.percent > 92}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <Title text="DİSKLER" st={st} color={C.sub} right={drives.length > fit ? `+${drives.length - fit}` : null} />
@@ -734,40 +1139,73 @@ export function StorageWidget({ w, h, perf, stats, st, C, ACCENT, RED }) {
           <Bar key={d.name} label={d.name} text={`${d.used}/${d.total} GB`} pct={d.percent} warn={d.percent > 92} {...{ st, ACCENT, RED }} />
         ))}
       </View>
-      {h > 260 && read.raw !== null && (
+      {h > 250 && read.raw !== null && (
         <Text style={st.tinyText} numberOfLines={1}>Okuma {read.value} {read.unit} · Yazma {write.value} {write.unit}</Text>
       )}
     </View>
   );
-}
+});
 
-export function BatteryWidget({ w, h, stats, st, C, ACCENT, RED }) {
+export const BatteryWidget = React.memo(function BatteryWidget({ w, h, stats, st, C, ACCENT, RED }) {
   if (!stats) return <PcWait st={st} C={C} />;
   if (!stats.battery) return <Empty icon="battery-dead-outline" text="Bu PC’de pil yok" st={st} C={C} />;
   const { percent, charging } = stats.battery;
   const low = percent <= 15 && !charging;
-  const bw = Math.min(w - 50, 190);
+  const bw = Math.max(48, Math.min(w - 50, 180));
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon={charging ? 'battery-charging' : low ? 'battery-dead' : 'battery-half'}
+        title="PİL"
+        value={`%${percent}`}
+        miniIcon
+        sub={charging ? 'Şarj' : 'Pilde'}
+        right={charging ? 'Şarj oluyor' : 'Pilde'}
+        pct={percent}
+        warn={low}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="PİL" st={st} color={C.sub} />
       <View style={st.rowC}>
-        <View style={{ width: bw, height: 36, borderWidth: 2, borderColor: C.sub, borderRadius: 8, padding: 3 }}>
+        <View style={{ width: bw, height: 32, borderWidth: 2, borderColor: C.sub, borderRadius: 8, padding: 3 }}>
           <View style={{ width: `${Math.max(3, Math.min(100, percent))}%`, height: '100%', borderRadius: 4, backgroundColor: low ? RED : ACCENT }} />
         </View>
-        <View style={{ width: 4, height: 14, backgroundColor: C.sub, borderRadius: 2, marginLeft: 2 }} />
+        <View style={{ width: 4, height: 12, backgroundColor: C.sub, borderRadius: 2, marginLeft: 2 }} />
       </View>
-      <Text style={[st.bigNum, { fontSize: Math.min(32, h * 0.2), color: low ? RED : C.title }]} numberOfLines={1} adjustsFontSizeToFit>
-        %{percent} <Text style={{ fontSize: 13, color: C.sub }}>{charging ? '⚡ Şarj oluyor' : 'Pilde'}</Text>
+      <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(30, h * 0.19)), color: low ? RED : C.title }]} numberOfLines={1} adjustsFontSizeToFit>
+        %{percent} <Text style={{ fontSize: 12.5, color: C.sub }}>{charging ? 'Şarj oluyor' : 'Pilde'}</Text>
       </Text>
     </View>
   );
-}
+});
 
-export function ProcessWidget({ w, h, perf, perfMissing, st, C, ACCENT }) {
+export const ProcessWidget = React.memo(function ProcessWidget({ w, h, perf, perfMissing, st, C, ACCENT, RED }) {
   if (perfMissing) return <Empty icon="list-outline" text="perf.js sunucuya eklenmemiş" st={st} C={C} />;
   const top = (perf && perf.top) || [];
   if (!top.length) return <PcWait st={st} C={C} />;
   const { ih } = dims(w, h);
+  const L = lay(w, h);
+  if (L.compact) {
+    const p0 = top[0];
+    return (
+      <Compact
+        L={L}
+        icon="list-outline"
+        title={p0.name}
+        value={`%${Math.round(p0.cpu)}`}
+        mini={p0.name}
+        sub={p0.name}
+        right={p0.mem >= 1024 ? `${(p0.mem / 1024).toFixed(1)} GB` : `${p0.mem} MB`}
+        {...{ st, C, ACCENT, RED }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       <Title text="EN ÇOK KULLANANLAR" st={st} color={C.sub} right="CPU · RAM" />
@@ -776,16 +1214,32 @@ export function ProcessWidget({ w, h, perf, perfMissing, st, C, ACCENT }) {
           <View key={p.name} style={st.rowC}>
             <Text style={[st.barText, { flex: 1 }]} numberOfLines={1}>{p.name}</Text>
             <Text style={[st.barText, { width: 46, textAlign: 'right', color: ACCENT }]}>%{Math.round(p.cpu)}</Text>
-            <Text style={[st.tinyText, { width: 66, textAlign: 'right' }]}>{p.mem >= 1024 ? `${(p.mem / 1024).toFixed(1)} GB` : `${p.mem} MB`}</Text>
+            <Text style={[st.tinyText, { width: 64, textAlign: 'right' }]}>{p.mem >= 1024 ? `${(p.mem / 1024).toFixed(1)} GB` : `${p.mem} MB`}</Text>
           </View>
         ))}
       </View>
     </View>
   );
-}
+});
 
-export function SystemWidget({ w, h, stats, perf, connected, st, C, RED }) {
+export const SystemWidget = React.memo(function SystemWidget({ w, h, stats, perf, connected, st, C, RED }) {
   const up = stats && stats.uptime != null ? stats.uptime : null;
+  const L = lay(w, h);
+  if (L.compact) {
+    return (
+      <Compact
+        L={L}
+        icon={connected ? 'desktop-outline' : 'cloud-offline-outline'}
+        title={connected ? 'PC BAĞLI' : 'BAĞLANTI YOK'}
+        value={up == null ? '—' : fmtUptime(up)}
+        miniIcon
+        sub={connected ? 'Bağlı' : 'Yok'}
+        right={stats && stats.host ? stats.host : connected ? 'Bağlı' : 'Bağlantı yok'}
+        color={connected ? C.green : RED}
+        {...{ st, C, ACCENT: C.green, RED }}
+      />
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <View style={st.rowC}>
@@ -794,28 +1248,72 @@ export function SystemWidget({ w, h, stats, perf, connected, st, C, RED }) {
       </View>
       <View>
         <Text style={st.tinyText}>Açık kalma</Text>
-        <Text style={[st.bigNum, { fontSize: Math.min(44, h * 0.18, w * 0.15), color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
+        <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(40, h * 0.18, w * 0.15)), color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
           {up == null ? '—' : fmtUptime(up)}
         </Text>
       </View>
-      {h > 260 && perf && perf.cpu ? <Text style={st.subText} numberOfLines={2}>{perf.cpu.name}{perf.gpu && perf.gpu.name ? `\n${perf.gpu.name}` : ''}</Text> : null}
+      {h > 250 && perf && perf.cpu ? <Text style={st.subText} numberOfLines={2}>{perf.cpu.name}{perf.gpu && perf.gpu.name ? `\n${perf.gpu.name}` : ''}</Text> : null}
       <Text style={st.tinyText} numberOfLines={1}>
         {stats && stats.host ? stats.host : '—'}
         {stats && stats.cores ? ` · ${stats.cores} çekirdek` : ''}
       </Text>
     </View>
   );
-}
+});
 
-/* ------------------------------------------------------------------ */
-/*  Medya ve kontrol widget'ları                                       */
-/* ------------------------------------------------------------------ */
-export function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape }) {
+export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape }) {
   const { iw, ih, narrow, tall } = dims(w, h);
   const column = narrow || (tall && w < 420);
-  const art = column ? Math.max(0, Math.min(iw, ih - (tall ? 108 : 66))) : Math.min(ih, iw * 0.4);
-  const radius = Math.min(shape.card, 18);
-  const btn = narrow ? 32 : 40;
+  const art = column ? Math.max(0, Math.min(iw, ih - (tall ? 108 : 68))) : Math.min(ih, iw * 0.38);
+  const radius = Math.min(shape.card, 14);
+  const btn = w < 120 ? 22 : narrow ? 30 : 38;
+  const L = lay(w, h);
+  if (L.compact) {
+    const artBox = (size) =>
+      media.artwork ? (
+        <Image source={{ uri: media.artwork }} style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key }} />
+      ) : (
+        <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.line }}>
+          <Ionicons name="musical-notes" size={Math.round(size * 0.42)} color={C.dim} />
+        </View>
+      );
+    const root = { width: '100%', height: '100%', overflow: 'hidden' };
+    if (L.tier === 'micro') {
+      const size = L.u - 12;
+      return (
+        <Pressable style={[root, { alignItems: 'center', justifyContent: 'center' }]} onPress={togglePlay}>
+          {media.artwork ? artBox(size) : <Ionicons name={media.isPlaying ? 'pause-circle' : 'play-circle'} size={Math.round(L.u * 0.62)} color={ACCENT} />}
+          {media.artwork ? (
+            <View style={{ position: 'absolute', right: 8, bottom: 8, width: 20, height: 20, borderRadius: 10, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name={media.isPlaying ? 'pause' : 'play'} size={11} color={C.onAccent} />
+            </View>
+          ) : null}
+        </Pressable>
+      );
+    }
+    if (L.tier === 'stripH') {
+      const size = Math.max(28, h - 16);
+      const pb = Math.max(26, Math.min(40, h - 20));
+      return (
+        <View style={[root, { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }]}>
+          {artBox(size)}
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={[st.trackTitle, { color: C.title, fontSize: 14 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : 'Çalan bir şey yok'}</Text>
+            {h >= 56 ? <Text style={st.tinyText} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.artist : 'PC’de medya başlatın'}</Text> : null}
+          </View>
+          <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={pb} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
+        </View>
+      );
+    }
+    const size = Math.max(28, Math.min(w - 16, h - 80));
+    return (
+      <View style={[root, { alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8, paddingHorizontal: 4 }]}>
+        {artBox(size)}
+        <Text style={[st.tinyText, { alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : '—'}</Text>
+        <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={34} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
+      </View>
+    );
+  }
   const controls = (
     <View style={[st.rowC, { marginTop: column ? 4 : 8, justifyContent: column ? 'center' : 'flex-start' }]}>
       <RoundIcon icon="play-skip-back" size={btn} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape }} />
@@ -829,24 +1327,24 @@ export function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, A
     <View style={{ flex: 1, flexDirection: column ? 'column' : 'row', alignItems: 'center', justifyContent: 'center' }}>
       {art >= 28 &&
         (media.artwork ? (
-          <Image source={{ uri: media.artwork }} style={{ width: art, height: art, borderRadius: radius, backgroundColor: '#1c1c1e' }} />
+          <Image source={{ uri: media.artwork }} style={{ width: art, height: art, borderRadius: radius, backgroundColor: C.key }} />
         ) : (
-          <View style={{ width: art, height: art, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+          <View style={{ width: art, height: art, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.line }}>
             <Ionicons name="musical-notes" size={art * 0.42} color={C.dim} />
           </View>
         ))}
       <View style={column ? { width: '100%', marginTop: 4 } : { flex: 1, marginLeft: 14 }}>
-        <Text style={[st.trackTitle, { color: C.title, fontSize: column ? 14 : 20, textAlign: column ? 'center' : 'left' }]} numberOfLines={1}>
+        <Text style={[st.trackTitle, { color: C.title, fontSize: column ? 13.5 : 18, textAlign: column ? 'center' : 'left' }]} numberOfLines={1}>
           {hasTrack ? media.title : 'Çalan bir şey yok'}
         </Text>
         {(!narrow || tall) && (
-          <Text style={[st.subText, column && { textAlign: 'center' }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlat'}</Text>
+          <Text style={[st.subText, column && { textAlign: 'center' }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
         )}
         {controls}
       </View>
     </View>
   );
-}
+});
 
 const QUICK = [
   { id: 'tool_mute', icon: 'volume-mute-outline', label: 'Sessiz' },
@@ -881,7 +1379,6 @@ const YOUTUBE = [
   { id: 'tool_mute', icon: 'volume-mute-outline', label: 'Sessiz' },
 ];
 
-/* Komut kataloğundaki bir öğeyi buton verisine çevirir */
 const fromCatalog = (ids, itemMap, renderIcon, C, RED) =>
   ids
     .map((id) => itemMap[id])
@@ -891,27 +1388,57 @@ const fromCatalog = (ids, itemMap, renderIcon, C, RED) =>
       return { ...it, color, node: (size) => renderIcon(it, size, color) };
     });
 
-export function CommandWidget({ kind, w, h, onCmd, itemMap, renderIcon, favorites, recents, st, theme, C, RED }) {
+export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, onCmd, itemMap, renderIcon, favorites, recents, st, theme, C, RED }) {
   const { iw, ih } = dims(w, h);
   let title = null;
   let items = [];
-  if (kind === 'quick') { title = 'HIZLI KONTROL'; items = QUICK; }
-  if (kind === 'power') { items = POWER.map((x) => (x.danger ? { ...x, color: RED } : x)); }
-  if (kind === 'youtube') { title = 'YOUTUBE'; items = YOUTUBE; }
-  if (kind === 'apps') {
+  if (kind === 'quick') {
+    title = 'HIZLI KONTROL';
+    items = QUICK;
+  } else if (kind === 'power') {
+    items = POWER.map((x) => (x.danger ? { ...x, color: RED } : x));
+  } else if (kind === 'youtube') {
+    title = 'YOUTUBE';
+    items = YOUTUBE;
+  } else if (kind === 'apps') {
     items = fromCatalog(Object.keys(itemMap).filter((id) => /^(app_|web_)/.test(id)), itemMap, renderIcon, C, RED);
+  } else if (kind === 'shortcuts') {
+    title = 'FAVORİLER';
+    items = fromCatalog(favorites, itemMap, renderIcon, C, RED);
+  } else if (kind === 'recents') {
+    title = 'SON KULLANILANLAR';
+    items = fromCatalog(recents, itemMap, renderIcon, C, RED);
   }
-  if (kind === 'shortcuts') { title = 'FAVORİLER'; items = fromCatalog(favorites, itemMap, renderIcon, C, RED); }
-  if (kind === 'recents') { title = 'SON KULLANILANLAR'; items = fromCatalog(recents, itemMap, renderIcon, C, RED); }
 
-  const showTitle = title && h > 150;
+  const showTitle = title && h > 145;
+  const L = lay(w, h);
+  if (L.compact && items.length) {
+    const size = L.tier === 'micro' ? clamp(L.u - 14, 24, 48) : L.tier === 'stripH' ? clamp(h - 18, 24, 44) : clamp(w - 18, 24, 44);
+    const count = L.tier === 'micro' ? 1 : L.tier === 'stripH' ? Math.max(1, Math.floor((w - 12) / (size + 8))) : Math.max(1, Math.floor((h - 12) / (size + 8)));
+    return (
+      <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: L.tier === 'stripH' ? 'row' : 'column', alignItems: 'center', justifyContent: 'space-around', padding: 6 }}>
+        {items.slice(0, count).map((it) => (
+          <RoundIcon
+            key={it.id}
+            icon={it.icon}
+            node={it.node ? it.node(Math.round(size * 0.46)) : null}
+            size={size}
+            color={it.color}
+            onPress={() => onCmd(it.id, it.label, { confirm: it.confirm, danger: it.danger })}
+            st={st}
+            {...theme}
+          />
+        ))}
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1 }}>
       {showTitle && <Text style={[st.kicker, { color: C.sub }]} numberOfLines={1}>{title}</Text>}
       {items.length === 0 ? (
         <Empty
           icon={kind === 'recents' ? 'refresh-circle-outline' : 'star-outline'}
-          text={kind === 'recents' ? 'Henüz komut kullanmadın' : 'Düzenle > komut seç'}
+          text={kind === 'recents' ? 'Henüz komut kullanmadınız' : 'Düzenle > komut seç'}
           st={st}
           C={C}
         />
@@ -927,58 +1454,317 @@ export function CommandWidget({ kind, w, h, onCmd, itemMap, renderIcon, favorite
       )}
     </View>
   );
-}
+});
 
-export function VolumeWidget({ w, h, apiUrl, onCmd, st, C, ACCENT, shape }) {
+export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, onCmd, st, C, ACCENT, shape }) {
   const [vol, setVol] = useState(null);
   const hold = useRef(0);
+  const sendTimer = useRef(null);
+
   useEffect(() => {
     let alive = true;
-    let t;
+    let timer;
+    let ctrl = null;
+    let failCount = 0;
+
     const poll = async () => {
-      try {
-        if (Date.now() > hold.current) {
-          const r = await fetch(apiUrl('/volume'));
-          const d = await r.json();
-          if (alive && typeof d.volume === 'number' && Date.now() > hold.current) setVol(d.volume);
+      if (!alive) return;
+      if (Date.now() > hold.current) {
+        ctrl = new AbortController();
+        try {
+          const { ok, data } = await fetchJson('/volume', { timeout: 1800, signal: ctrl.signal });
+          if (alive && ok && data && typeof data.volume === 'number' && Date.now() > hold.current) {
+            failCount = 0;
+            setVol(data.volume);
+          } else {
+            failCount = Math.min(5, failCount + 1);
+          }
+        } catch (e) {
+          failCount = Math.min(5, failCount + 1);
+        } finally {
+          ctrl = null;
         }
-      } catch (e) { }
-      if (alive) t = setTimeout(poll, 1500);
+      }
+      if (alive) {
+        const delay = failCount >= 2 ? 3500 : 1600;
+        timer = setTimeout(poll, delay);
+      }
     };
     poll();
     return () => {
       alive = false;
-      clearTimeout(t);
+      clearTimeout(timer);
+      clearTimeout(sendTimer.current);
+      if (ctrl) ctrl.abort();
     };
-  }, [apiUrl]);
+  }, [serverUrl]);
 
-  const set = (v) => {
+  const set = useCallback((v) => {
     const next = Math.max(0, Math.min(100, Math.round(v)));
     hold.current = Date.now() + 1500;
     setVol(next);
-    fetch(apiUrl(`/control?action=vol_set&val=${next}`)).catch(() => { });
-  };
-  const step = (d) => (vol === null ? onCmd(d > 0 ? 'vol_up5' : 'vol_down5', 'Ses') : set(vol + d));
+    clearTimeout(sendTimer.current);
+    sendTimer.current = setTimeout(() => {
+      fetchJson(`/control?action=vol_set&val=${next}`, { timeout: 2000 }).catch(() => {});
+    }, 60);
+  }, []);
+
+  const step = useCallback(
+    (d) => (vol === null ? onCmd(d > 0 ? 'vol_up5' : 'vol_down5', 'Ses') : set(vol + d)),
+    [vol, onCmd, set]
+  );
+
   const { narrow, tall } = dims(w, h);
-  const btn = narrow ? 34 : 42;
+  const btn = w < 120 ? 24 : narrow ? 32 : 40;
+  const barCount = w < 120 ? 6 : narrow ? 10 : 18;
+  const L = lay(w, h);
+  if (L.tier === 'micro') {
+    return (
+      <Compact L={L} icon="volume-high-outline" value={vol === null ? '—' : vol} miniIcon onPress={() => onCmd('tool_mute', 'Sessiz')} {...{ st, C, ACCENT }} />
+    );
+  }
+  if (L.tier === 'stripH') {
+    const b = Math.max(26, Math.min(40, h - 20));
+    return (
+      <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10 }}>
+        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
+        <Text style={[st.bigNum, { fontSize: clamp(h * 0.4, 16, 30), color: C.title, flex: 1, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{vol === null ? '—' : vol}</Text>
+        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
+      </View>
+    );
+  }
+  if (L.tier === 'stripV') {
+    const b = Math.max(26, Math.min(36, w - 20));
+    return (
+      <View style={{ width: '100%', height: '100%', overflow: 'hidden', alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8 }}>
+        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
+        <Text style={[st.bigNum, { fontSize: clamp(w * 0.3, 14, 26), color: C.title, alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{vol === null ? '—' : vol}</Text>
+        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="SES" st={st} color={C.sub} />
       <View style={[st.rowC, { justifyContent: 'space-between' }]}>
         <RoundIcon icon="remove" size={btn} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
-        <Text style={[st.bigNum, { fontSize: Math.min(tall ? 64 : 34, w * 0.18), color: C.title }]}>{vol === null ? '—' : vol}</Text>
+        <Text style={[st.bigNum, { fontSize: Math.max(14, Math.min(tall ? 58 : 32, w * 0.18)), color: C.title }]}>{vol === null ? '—' : vol}</Text>
         <RoundIcon icon="add" size={btn} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
       </View>
-      <View style={{ flexDirection: 'row', height: tall ? 56 : 26, alignItems: 'flex-end' }}>
-        {Array.from({ length: narrow ? 10 : 20 }).map((_, i, a) => {
-          const v = ((i + 1) * 100) / a.length;
+      <View style={{ flexDirection: 'row', height: tall ? 50 : 24, alignItems: 'flex-end' }}>
+        {Array.from({ length: barCount }).map((_, i) => {
+          const v = ((i + 1) * 100) / barCount;
           return (
             <Pressable key={i} style={{ flex: 1, height: '100%', justifyContent: 'flex-end', paddingHorizontal: 1 }} onPress={() => set(v)}>
-              <View style={{ height: `${35 + (65 * (i + 1)) / a.length}%`, borderRadius: 2, backgroundColor: vol !== null && v <= vol ? ACCENT : 'rgba(255,255,255,0.14)' }} />
+              <View style={{ height: `${35 + (65 * (i + 1)) / barCount}%`, borderRadius: 2, backgroundColor: vol !== null && v <= vol ? ACCENT : C.track }} />
             </Pressable>
           );
         })}
       </View>
     </View>
   );
-}
+});
+
+
+export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, onCmd, itemMap, renderIcon, st, C, ACCENT, RED, shape }) {
+  const [macros, setMacros] = useState(() => getCachedMacros());
+  const [macroStatus, setMacroStatus] = useState(() => getCachedMacroStatus());
+
+  useEffect(() => subscribeMacros(setMacros), []);
+  useEffect(() => subscribeMacroStatus(setMacroStatus), []);
+
+  const isLauncher = cfg && cfg.type === 'open_target';
+  const isMacro = cfg && cfg.type === 'macro';
+  const target = isLauncher ? (cfg.target || '').trim() : '';
+  const macroId = isMacro ? (cfg.macroId || '').trim() : '';
+  const macroObj = isMacro && macroId ? macros.find((m) => m.id === macroId) : null;
+  const isInfiniteMacro = Boolean(
+    macroObj &&
+      (macroObj.repeatInfinite ||
+        (Array.isArray(macroObj.nodes) && macroObj.nodes.some((n) => n.type === 'loop' && Boolean(n.params && n.params.infinite))))
+  );
+  const toggleMode = isMacro && isInfiniteMacro && Boolean(cfg && cfg.toggleMode);
+  const continuousRepeat = toggleMode && Boolean(cfg && cfg.continuousRepeat);
+  const isRunningActive = toggleMode && Boolean(macroId) && Boolean(macroStatus.running && macroStatus.activeMacroId === macroId);
+  const item = !isLauncher && !isMacro && cfg && cfg.cmd ? itemMap[cfg.cmd] : null;
+
+  if (isLauncher && !target) {
+    return <Empty icon="open-outline" text="Düzenle > hedef gir" st={st} C={C} />;
+  }
+  if (isMacro && !macroId) {
+    return <Empty icon="git-network-outline" text="Düzenle > makro seç" st={st} C={C} />;
+  }
+  if (!isLauncher && !isMacro && !item) {
+    return <Empty icon="rocket-outline" text="Düzenle > komut seç" st={st} C={C} />;
+  }
+
+  const activeColor = '#22c55e';
+  const color = isRunningActive
+    ? activeColor
+    : isMacro
+      ? (macroObj && macroObj.color) || ACCENT
+      : !isLauncher && item.danger
+        ? RED
+        : ACCENT;
+  const label = isLauncher
+    ? (cfg.label || '').trim() || target
+    : isMacro
+      ? (cfg.label || '').trim() || (macroObj && macroObj.name) || 'Makro'
+      : (cfg.label || '').trim() || item.label;
+  const L = lay(w, h);
+  const t = L.tier;
+  const micro = t === 'micro';
+  const rowTier = t === 'stripH' || t === 'wide';
+  const effectiveCustomIcon = (cfg && cfg.customIcon) || (isMacro && macroObj && macroObj.customIcon) || '';
+  let box;
+  if (micro) box = L.u - 12;
+  else if (t === 'stripH') box = h - 16;
+  else if (t === 'stripV') box = Math.min(w - 16, h - 46);
+  else if (t === 'wide') box = Math.min(h - 28, w * 0.34);
+  else if (t === 'tall') box = Math.min(w - 36, h * 0.46);
+  else if (t === 'large') box = Math.min(L.u * 0.5, 170);
+  else box = Math.min(64, L.u - 58);
+  box = Math.max(22, Math.round(box));
+  const boxRadius = Math.min(box * shape.btn, box / 2);
+  const iconSize = Math.round(box * 0.5);
+  const dot = micro ? 8 : 6;
+  const showText = !micro;
+  const labelSize = t === 'large' ? 20 : t === 'wide' ? 17 : t === 'tall' ? 15 : t === 'stripV' ? 11 : t === 'stripH' ? 14 : 13;
+  const statusText = isRunningActive ? (w >= 160 && t !== 'stripV' ? 'AÇIK • DURDUR' : 'AÇIK') : toggleMode ? 'KAPALI' : '';
+  const pill = statusText && (t === 'wide' || t === 'large' || t === 'tall' || (t === 'stripH' && w >= 190) || t === 'standard') ? (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: rowTier ? 'center' : 'center',
+        marginTop: rowTier ? 0 : 6,
+        backgroundColor: isRunningActive ? 'rgba(34,197,94,0.22)' : C.keyHi,
+        borderColor: isRunningActive ? activeColor : C.line,
+        borderWidth: 1,
+        borderRadius: 10,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        maxWidth: '100%',
+      }}
+    >
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isRunningActive ? activeColor : C.dim }} />
+      <Text style={{ color: isRunningActive ? activeColor : C.sub, fontSize: 9.5, fontWeight: '900', marginLeft: 5 }} numberOfLines={1}>{statusText}</Text>
+    </View>
+  ) : null;
+  const cornerDot = isRunningActive && !pill ? (
+    <View
+      style={{
+        position: 'absolute',
+        top: micro ? 4 : 5,
+        right: micro ? 4 : 5,
+        width: dot,
+        height: dot,
+        borderRadius: dot / 2,
+        backgroundColor: activeColor,
+        shadowColor: activeColor,
+        shadowOffset: { width: 0, height: 0 },
+        shadowOpacity: 0.95,
+        shadowRadius: 4,
+        elevation: 3,
+      }}
+    />
+  ) : null;
+  const iconBox = (
+    <View
+      style={{
+        width: box,
+        height: box,
+        borderRadius: boxRadius,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: isRunningActive ? 'rgba(239,68,68,0.18)' : C.keyHi,
+        borderWidth: Math.min(shape.bw, 2),
+        borderColor: isRunningActive ? '#ef4444' : C.line,
+        overflow: 'hidden',
+      }}
+    >
+      {isRunningActive ? (
+        <Ionicons name="stop" size={iconSize} color="#ef4444" />
+      ) : effectiveCustomIcon ? (
+        <Image source={{ uri: effectiveCustomIcon }} style={{ width: box, height: box, borderRadius: boxRadius }} resizeMode="cover" />
+      ) : isLauncher ? (
+        <Ionicons name={cfg.icon || 'open-outline'} size={iconSize} color={color} />
+      ) : isMacro ? (
+        <Ionicons name={cfg.icon || (macroObj && macroObj.icon) || 'git-network-outline'} size={iconSize} color={color} />
+      ) : cfg.icon ? (
+        <Ionicons name={cfg.icon} size={iconSize} color={color} />
+      ) : (
+        renderIcon(item, iconSize, color)
+      )}
+    </View>
+  );
+  const labelNode = showText ? (
+    <Text
+      style={[
+        st.subText,
+        {
+          fontSize: labelSize,
+          color: isRunningActive ? activeColor : C.title,
+          textAlign: rowTier ? 'left' : 'center',
+          fontWeight: isRunningActive ? '800' : '600',
+          marginTop: rowTier ? 0 : t === 'stripV' ? 4 : 6,
+          alignSelf: 'stretch',
+        },
+      ]}
+      numberOfLines={t === 'wide' || t === 'large' || t === 'tall' ? 2 : 1}
+      ellipsizeMode="tail"
+      adjustsFontSizeToFit
+      minimumFontScale={0.7}
+    >
+      {label}
+    </Text>
+  ) : null;
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        {
+          width: '100%',
+          height: '100%',
+          overflow: 'hidden',
+          flexDirection: rowTier ? 'row' : 'column',
+          alignItems: 'center',
+          justifyContent: rowTier ? 'flex-start' : 'center',
+          padding: micro ? 6 : t === 'stripV' ? 4 : 2,
+          opacity: pressed ? 0.65 : 1,
+          transform: [{ scale: pressed ? 0.94 : 1 }],
+        },
+        isRunningActive && {
+          backgroundColor: 'rgba(239,68,68,0.12)',
+          borderRadius: Math.min(shape.card || 14, 16),
+          borderWidth: 1.5,
+          borderColor: '#ef4444',
+        },
+      ]}
+      onPress={() => {
+        if (isLauncher) {
+          onCmd('open_target', label, { action: 'open_target', target });
+        } else if (isMacro && toggleMode) {
+          toggleMacro(macroId, { forceRepeat: continuousRepeat, repeatLoopContinuous: continuousRepeat });
+        } else if (isMacro) {
+          onCmd('run_macro', label, { action: 'run_macro', macroId });
+        } else {
+          onCmd(item.id, label, { confirm: item.confirm, danger: item.danger });
+        }
+      }}
+    >
+      {iconBox}
+      {rowTier ? (
+        <View style={{ flex: 1, marginLeft: t === 'wide' ? 16 : 10, justifyContent: 'center', alignItems: 'flex-start' }}>
+          {labelNode}
+          {t === 'wide' || t === 'stripH' ? (pill ? <View style={{ marginTop: t === 'wide' ? 8 : 0, marginLeft: t === 'stripH' ? 8 : 0, alignSelf: t === 'stripH' ? 'flex-end' : 'flex-start' }}>{pill}</View> : null) : null}
+        </View>
+      ) : (
+        <>
+          {labelNode}
+          {pill}
+        </>
+      )}
+      {cornerDot}
+    </Pressable>
+  );
+});

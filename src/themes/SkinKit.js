@@ -1,12 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Animated, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from './theme';
+import { useClock } from '../utils/clock';
 
-/* ------------------------------------------------------------------ */
-/*  Yeni temalar: Game Boy, StandBy, Mekanik Klavye, Teknik Çizim       */
-/*  Tüm çizimler View ile üretilir; harici görsel/sunucu gerekmez.      */
-/*  shape.skin: 'gameboy' | 'standby' | 'keycap' | 'schematic'          */
-/* ------------------------------------------------------------------ */
 export const KIT_SKINS = ['gameboy', 'standby', 'keycap', 'schematic'];
 export const isKit = (skin) => KIT_SKINS.includes(skin);
 
@@ -24,29 +20,26 @@ const rng = (seed) => {
   };
 };
 
-/* scale (1 → 0.94) değerini bir aralığa çevirir */
 const pv = (scale, out) => scale.interpolate({ inputRange: [0.94, 1], outputRange: out, extrapolate: 'clamp' });
 
-/* ---------------- Tuş basış tepkisi (tema başına farklı) ---------------- */
 export function skinPress(skin, scale) {
   switch (skin) {
-    case 'gameboy': // plastik tuş: aşağı kayar, alt kenar (gölge) kapanır
+    case 'gameboy':
       return { transform: [{ translateY: pv(scale, [3, 0]) }] };
-    case 'keycap': // switch: tuş başlığı derine gömülür
+    case 'keycap':
       return { transform: [{ translateY: pv(scale, [5, 0]) }] };
-    case 'standby': // OLED: hafif küçülür ve kararır
+    case 'standby':
       return { opacity: pv(scale, [0.55, 1]), transform: [{ scale: pv(scale, [0.95, 1]) }] };
-    case 'schematic': // çizim: 1 piksel kayar, çizgi solar
+    case 'schematic':
       return { opacity: pv(scale, [0.6, 1]), transform: [{ translateX: pv(scale, [1.5, 0]) }, { translateY: pv(scale, [1.5, 0]) }] };
     default:
       return null;
   }
 }
 
-/* Vurgulu / tehlikeli tuş zeminleri */
-export function kitTile(skin, ACCENT) {
+export function kitTile(skin) {
   switch (skin) {
-    case 'gameboy': // A tuşu bordo, B tuşu mor
+    case 'gameboy':
       return {
         accent: { backgroundColor: '#8b1e4a', borderColor: '#0f380f' },
         danger: { backgroundColor: 'rgba(91,42,134,0.30)', borderColor: '#5b2a86' },
@@ -71,14 +64,10 @@ export function kitTile(skin, ACCENT) {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/*  Yardımcı çizimler                                                   */
-/* ------------------------------------------------------------------ */
 const Line = ({ x, y, w, h, c, style }) => (
   <View pointerEvents="none" style={[{ position: 'absolute', left: x, top: y, width: w, height: h, backgroundColor: c }, style]} />
 );
 
-/* Artı (+) işareti */
 const Plus = ({ x, y, s = 10, c = 'rgba(255,255,255,0.7)' }) => (
   <>
     <Line x={x - s / 2} y={y - 0.5} w={s} h={1} c={c} />
@@ -86,11 +75,6 @@ const Plus = ({ x, y, s = 10, c = 'rgba(255,255,255,0.7)' }) => (
   </>
 );
 
-/* ------------------------------------------------------------------ */
-/*  ARKA PLANLAR                                                        */
-/* ------------------------------------------------------------------ */
-
-/* Game Boy: 4 tonlu LCD, dot-matrix ızgara, piksel bulut + zemin blokları */
 const GbBg = React.memo(function GbBg({ w, h }) {
   const d = useMemo(() => {
     const r = rng(1989);
@@ -98,28 +82,24 @@ const GbBg = React.memo(function GbBg({ w, h }) {
     const cols = Math.ceil(w / B) + 1;
     const rows = Math.ceil(h / B);
     const blocks = [];
-    // piksel bulutlar
     for (let k = 0; k < 4; k++) {
-      const cx = Math.floor(r() * (cols - 5));
+      const cx = Math.floor(r() * Math.max(1, cols - 5));
       const cy = 1 + Math.floor(r() * Math.max(2, rows * 0.28));
       const len = 3 + Math.floor(r() * 3);
       for (let i = 0; i < len; i++) blocks.push({ x: (cx + i) * B, y: cy * B, a: 0.2 });
       for (let i = 1; i < len - 1; i++) blocks.push({ x: (cx + i) * B, y: (cy - 1) * B, a: 0.2 });
     }
-    // zemin: iki sıra tuğla
     const gy = rows - 2;
     const ground = [];
     for (let c = 0; c < cols; c++) {
       for (let q = 0; q < 2; q++) ground.push({ x: c * B, y: (gy + q) * B, dark: (c + q) % 2 === 0 });
     }
-    // çalılık
     const bush = [];
     for (let c = 0; c < cols; c += 6 + Math.floor(r() * 4)) {
       bush.push({ x: c * B, y: (gy - 1) * B, w: 3 * B });
       bush.push({ x: (c + 1) * B, y: (gy - 2) * B, w: B });
     }
-    // dot-matrix ızgara
-    const step = 5;
+    const step = 8;
     const vx = [];
     for (let x = step; x < w; x += step) vx.push(x);
     const hy = [];
@@ -146,20 +126,15 @@ const GbBg = React.memo(function GbBg({ w, h }) {
       {d.hy.map((y) => (
         <Line key={`h${y}`} x={0} y={y} w={w} h={1} c="rgba(15,56,15,0.07)" />
       ))}
-      {/* LCD kenar gölgesi */}
       <View style={[AF, { borderWidth: 6, borderColor: 'rgba(15,56,15,0.16)' }]} />
       <View style={[AF, { borderWidth: 2, borderColor: 'rgba(15,56,15,0.55)' }]} />
     </View>
   );
 });
 
-/* StandBy: saf OLED siyah + çok soluk dev kırmızı saat */
 const StandbyBg = React.memo(function StandbyBg({ w, h }) {
-  const [t, setT] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setT(new Date()), 15000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useClock('minute');
+  const t = new Date(now);
   const hh = String(t.getHours()).padStart(2, '0');
   const mm = String(t.getMinutes()).padStart(2, '0');
   const size = Math.min(w * 0.34, h * 0.26);
@@ -184,7 +159,6 @@ const StandbyBg = React.memo(function StandbyBg({ w, h }) {
   );
 });
 
-/* Mekanik klavye: switch plakası, vida delikleri, RGB alt ışık */
 const KeycapBg = React.memo(function KeycapBg({ w, h }) {
   const d = useMemo(() => {
     const P = 60;
@@ -192,7 +166,7 @@ const KeycapBg = React.memo(function KeycapBg({ w, h }) {
     const rows = Math.ceil(h / P) + 1;
     const cells = [];
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push({ x: c * P + 4, y: r * P + 4 });
-    const n = 30;
+    const n = 24;
     const glow = Array.from({ length: n }, (_, i) => ({ x: (i * w) / n, w: w / n + 1, hue: Math.round((i * 360) / n) }));
     return { cells, glow };
   }, [w, h]);
@@ -218,10 +192,9 @@ const KeycapBg = React.memo(function KeycapBg({ w, h }) {
   );
 });
 
-/* Teknik çizim: Prusya mavisi kareli kağıt, artı işaretleri, merkez çizgileri, antet */
 const SchematicBg = React.memo(function SchematicBg({ w, h }) {
   const d = useMemo(() => {
-    const S = 20;
+    const S = 24;
     const vx = [];
     for (let x = 0; x <= w; x += S) vx.push(x);
     const hy = [];
@@ -240,34 +213,29 @@ const SchematicBg = React.memo(function SchematicBg({ w, h }) {
       {d.hy.map((y, i) => (
         <Line key={`h${y}`} x={0} y={y} w={w} h={1} c={i % 5 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.055)'} />
       ))}
-      {/* merkez daire + eksen çizgileri */}
       <View style={{ position: 'absolute', left: cx - R, top: cy - R, width: R * 2, height: R * 2, borderRadius: R, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.22)' }} />
       <View style={{ position: 'absolute', left: cx - R * 0.55, top: cy - R * 0.55, width: R * 1.1, height: R * 1.1, borderRadius: R * 0.55, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' }} />
       <Line x={cx - R * 1.2} y={cy} w={R * 2.4} h={1} c="rgba(255,255,255,0.20)" />
       <Line x={cx} y={cy - R * 1.2} w={1} h={R * 2.4} c="rgba(255,255,255,0.20)" />
-      {/* köşe artıları */}
       <Plus x={16} y={16} s={18} c={wc} />
       <Plus x={w - 16} y={16} s={18} c={wc} />
       <Plus x={16} y={h - 16} s={18} c={wc} />
       <Plus x={w - 16} y={h - 16} s={18} c={wc} />
-      {/* ölçü çizgisi (üst) */}
-      <Line x={34} y={16} w={w - 68} h={1} c="rgba(255,255,255,0.35)" />
+      <Line x={34} y={16} w={Math.max(0, w - 68)} h={1} c="rgba(255,255,255,0.35)" />
       <Line x={34} y={11} w={1} h={11} c="rgba(255,255,255,0.5)" />
       <Line x={w - 35} y={11} w={1} h={11} c="rgba(255,255,255,0.5)" />
-      {/* ölçü çizgisi (sol) */}
-      <Line x={16} y={34} w={1} h={h - 68} c="rgba(255,255,255,0.35)" />
+      <Line x={16} y={34} w={1} h={Math.max(0, h - 68)} c="rgba(255,255,255,0.35)" />
       <Line x={11} y={34} w={11} h={1} c="rgba(255,255,255,0.5)" />
       <Line x={11} y={h - 35} w={11} h={1} c="rgba(255,255,255,0.5)" />
-      {/* antet */}
       <View style={{ position: 'absolute', right: 26, bottom: 26, width: 150, height: 38, borderWidth: 1, borderColor: wc, backgroundColor: 'rgba(0,49,83,0.55)', paddingHorizontal: 6, justifyContent: 'center' }}>
-        <Text style={{ color: wc, fontFamily: MONO, fontSize: 8, letterSpacing: 1 }} numberOfLines={1}>TOUCHBAR · REV 01</Text>
+        <Text style={{ color: wc, fontFamily: MONO, fontSize: 8, letterSpacing: 1 }} numberOfLines={1}>SIRINDUZ DECK · REV 01</Text>
         <Text style={{ color: 'rgba(255,255,255,0.5)', fontFamily: MONO, fontSize: 7, letterSpacing: 1 }} numberOfLines={1}>ÖLÇEK 1:1 · MM</Text>
       </View>
     </View>
   );
 });
 
-export function SkinBackground() {
+export const SkinBackground = React.memo(function SkinBackground() {
   const { shape } = useTheme();
   const { width, height } = useWindowDimensions();
   switch (shape.skin) {
@@ -282,11 +250,8 @@ export function SkinBackground() {
     default:
       return null;
   }
-}
+});
 
-/* ------------------------------------------------------------------ */
-/*  YÜZEY DOKULARI (kart, tuş, menü, pencere, yuvarlak buton)           */
-/* ------------------------------------------------------------------ */
 const LipBar = ({ press, h = 5, c, from = 5 }) => (
   <Animated.View
     pointerEvents="none"
@@ -294,7 +259,6 @@ const LipBar = ({ press, h = 5, c, from = 5 }) => (
   />
 );
 
-/* ---- Game Boy ---- */
 function GbTexture({ kind, press }) {
   if (kind === 'card' || kind === 'sheet') {
     return (
@@ -313,7 +277,6 @@ function GbTexture({ kind, press }) {
       </View>
     );
   }
-  // tile / accent / danger / button
   const accent = kind === 'accent' || kind === 'button';
   return (
     <View style={AF} pointerEvents="none">
@@ -324,16 +287,13 @@ function GbTexture({ kind, press }) {
   );
 }
 
-/* ---- StandBy ---- */
 function StandbyTexture({ kind }) {
   if (kind === 'card' || kind === 'sheet') {
-    // tek ince iç çizgi (üstte), başka süs yok
     return <Line x={22} y={0} w={40} h={1} c="rgba(255,60,45,0.55)" />;
   }
   return null;
 }
 
-/* ---- Mekanik klavye ---- */
 function KeycapTexture({ kind, press }) {
   if (kind === 'card' || kind === 'sheet') {
     const sc = (style, k) => <View key={k} style={[{ position: 'absolute', width: 7, height: 7, borderRadius: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' }, style]} />;
@@ -356,13 +316,10 @@ function KeycapTexture({ kind, press }) {
       </View>
     );
   }
-  // tile / accent / danger / button: keycap
   const round = kind === 'button';
   return (
     <View style={AF} pointerEvents="none">
-      {/* eğimli yan duvar (basınca gömülüp kaybolur) */}
       <LipBar press={press} h={7} c="rgba(0,0,0,0.40)" from={7} />
-      {/* üst yüz */}
       <View
         style={{
           position: 'absolute', left: 5, right: 5, top: 4, bottom: round ? 8 : 10,
@@ -371,7 +328,6 @@ function KeycapTexture({ kind, press }) {
           borderRightColor: 'rgba(0,0,0,0.28)', borderBottomColor: 'rgba(0,0,0,0.36)',
         }}
       />
-      {/* ortası hafif çukur */}
       <View
         style={{
           position: 'absolute', left: 11, right: 11, top: 9, bottom: round ? 14 : 16,
@@ -385,7 +341,6 @@ function KeycapTexture({ kind, press }) {
   );
 }
 
-/* ---- Teknik çizim ---- */
 function SchematicTexture({ kind, w = 240, h = 140 }) {
   const dark = kind === 'accent';
   const c = dark ? 'rgba(0,49,83,0.6)' : 'rgba(255,255,255,0.6)';
@@ -415,7 +370,6 @@ function SchematicTexture({ kind, w = 240, h = 140 }) {
       </View>
       {big ? (
         <>
-          {/* alt ölçü çizgisi */}
           <Line x={w * 0.25} y={h - 12} w={w * 0.5} h={1} c="rgba(255,255,255,0.28)" />
           <Line x={w * 0.25} y={h - 16} w={1} h={9} c="rgba(255,255,255,0.4)" />
           <Line x={w * 0.75} y={h - 16} w={1} h={9} c="rgba(255,255,255,0.4)" />

@@ -5,7 +5,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  Vibration,
   View,
 } from 'react-native';
 import { Pressable } from '../components/Press';
@@ -13,18 +12,27 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from '../themes/theme';
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
-import { WIDGET_MAP, packLayout, sizeOf } from '../data/settings';
+import { SkinTexture, isKit } from '../themes/SkinKit';
+import {
+  packHalfLayout,
+  resolveFreeLayout,
+  findNearestFreeSlot,
+  sizeOf,
+  isShortcutWidget,
+  widgetDef,
+} from '../data/settings';
+import { useUiScale, scaleFonts } from '../utils/responsive';
 import ClockWidget from '../components/clocks';
 import * as Wg from '../components/widgets';
 import { WidgetOptions, AddWidget } from '../components/WidgetEditor';
 import * as Haptics from 'expo-haptics';
 
-const PAD = 12;
-
-/* ------------------------------------------------------------------ */
-/*  Hava durumu (Open-Meteo, anahtar gerekmez) — telefondan çekilir     */
-/* ------------------------------------------------------------------ */
 const wxCache = {};
+const GRID_GAP = 8;
+const GRID_PAD = 10;
+
+const slotsOverlap = (ax, ay, aw, ah, bx, by, bw, bh) =>
+  ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 
 function useWeather(cfg) {
   const [state, setState] = useState({ data: null, error: false, loading: true });
@@ -32,14 +40,20 @@ function useWeather(cfg) {
 
   useEffect(() => {
     let alive = true;
+    let activeCtrl = null;
+    let inFlight = false;
     const key = `${cfg.lat},${cfg.lon},${cfg.unit}`;
+
     const run = async (force) => {
+      if (inFlight) return;
       const c = wxCache[key];
       if (!force && c && Date.now() - c.at < 10 * 60 * 1000) {
-        setState({ data: c.data, error: false, loading: false });
+        if (alive) setState({ data: c.data, error: false, loading: false });
         return;
       }
+      inFlight = true;
       const ctrl = new AbortController();
+      activeCtrl = ctrl;
       const to = setTimeout(() => ctrl.abort(), 8000);
       try {
         const url =
@@ -87,25 +101,26 @@ function useWeather(cfg) {
         if (alive) setState((p) => ({ data: p.data, error: true, loading: false }));
       } finally {
         clearTimeout(to);
+        if (activeCtrl === ctrl) activeCtrl = null;
+        inFlight = false;
       }
     };
+
     setState((p) => ({ ...p, loading: !p.data }));
     run(tick > 0);
     const id = setInterval(() => run(true), 15 * 60 * 1000);
     return () => {
       alive = false;
       clearInterval(id);
+      if (activeCtrl) activeCtrl.abort();
     };
   }, [cfg.lat, cfg.lon, cfg.unit, tick]);
 
-  return { ...state, retry: () => setTick((t) => t + 1) };
+  const retry = useCallback(() => setTick((t) => t + 1), []);
+  return useMemo(() => ({ ...state, retry }), [state, retry]);
 }
 
-/* ------------------------------------------------------------------ */
-/*  Sürüklenebilir widget kartı                                         */
-/*  Basılı tut -> kalkar -> sürükle -> bırak                            */
-/* ------------------------------------------------------------------ */
-function DashWidget({
+const DashWidget = React.memo(function DashWidget({
   id, rect, dragging, locked, haptics, scrollGet, registerUpdate,
   onDragStart, onDragMove, onDragEnd, cardStyle, editing, overlay, children,
 }) {
@@ -147,21 +162,20 @@ function DashWidget({
     if (!t.active) return;
     t.active = false;
     cb.current.registerUpdate(null);
+    const target = cb.current.onDragEnd(id) || rectRef.current;
     Animated.spring(scale, { toValue: 1, useNativeDriver: true, friction: 7 }).start();
     Animated.spring(pos, {
-      toValue: { x: rectRef.current.x, y: rectRef.current.y },
+      toValue: { x: target.x, y: target.y },
       useNativeDriver: true,
       friction: 9,
       tension: 70,
     }).start();
-    cb.current.onDragEnd(id);
   };
 
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => !cb.current.locked,
       onMoveShouldSetPanResponder: () => st.current.active,
-      onStartShouldSetPanResponderCapture: () => !cb.current.locked,
       onMoveShouldSetPanResponderCapture: () => st.current.active,
       onPanResponderTerminationRequest: () => !st.current.active,
       onPanResponderGrant: () => {
@@ -178,7 +192,7 @@ function DashWidget({
           Animated.spring(scale, { toValue: 1.04, useNativeDriver: true, friction: 6 }).start();
           cb.current.registerUpdate(update);
           cb.current.onDragStart(id);
-        }, cb.current.editing ? 160 : 340);
+        }, cb.current.editing ? 130 : 340);
       },
       onPanResponderMove: (e, g) => {
         const t = st.current;
@@ -194,87 +208,106 @@ function DashWidget({
     })
   ).current;
 
+  const innerPad = StyleSheet.flatten(cardStyle).padding || 0;
+
   return (
     <Animated.View
-      {...pan.panHandlers}
       style={[
         cardStyle,
         {
+          padding: 0,
           position: 'absolute',
           left: 0,
           top: 0,
           width: rect.w,
           height: rect.h,
-          zIndex: dragging ? 20 : 1,
+          zIndex: dragging ? 20 : 2,
           opacity: dragging ? 0.94 : 1,
           transform: [{ translateX: pos.x }, { translateY: pos.y }, { scale }],
         },
-        dragging && { elevation: 16 }, // temanın kendi gölgesini yalnızca sürüklerken ezer
+        dragging && { elevation: 16 },
       ]}
     >
       {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
+      {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
       {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
-      {children}
+      <View {...pan.panHandlers} pointerEvents={editing ? 'box-only' : 'auto'} style={{ flex: 1, padding: innerPad }}>
+        {children}
+      </View>
       {overlay}
     </Animated.View>
   );
-}
+});
 
-/* ------------------------------------------------------------------ */
-/*  Ana ekran                                                           */
-/* ------------------------------------------------------------------ */
-export default function Home({
-  now, stats, perf, perfMissing, hist, media, hasTrack, togglePlay, onCmd, timer, connected, settings, onOrderChange,
-  update, apiUrl, catalog, itemMap, renderIcon, recents,
+const Home = React.memo(function Home({
+  stats, perf, perfMissing, hist, media, hasTrack, togglePlay, onCmd, timer, connected, settings, onOrderChange,
+  update, serverUrl, catalog, itemMap, renderIcon, recents,
+  chromeAnim, chromeHidden, editBarOffset, onEditModeChange, onWidgetDragChange, onScrollReveal,
 }) {
   const appTheme = useTheme();
-  const { C, ACCENT, RED, shape } = appTheme;
-  const GAP = shape.gap;
+  const { C, ACCENT, RED, shape, classicUi } = appTheme;
+  const PAD = GRID_PAD;
+  const GAP = GRID_GAP;
   const [editing, setEditing] = useState(false);
   const [optionsId, setOptionsId] = useState(null);
   const [adding, setAdding] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [ghost, setGhost] = useState(null);
+  const ghostRef = useRef(null);
   const wx = useWeather(settings.weather);
+  const uiScale = useUiScale();
+
+  useEffect(() => {
+    if (onEditModeChange) onEditModeChange(editing);
+  }, [editing, onEditModeChange]);
+
+  useEffect(
+    () => () => {
+      if (onEditModeChange) onEditModeChange(false);
+      if (onWidgetDragChange) onWidgetDragChange(false);
+    },
+    [onEditModeChange, onWidgetDragChange]
+  );
 
   const st = useMemo(() => {
     const f = fontOf(shape);
     const text = (o) => ({ ...o, ...f });
-    return StyleSheet.create({
+    return StyleSheet.create(scaleFonts({
       card: {
         backgroundColor: C.card,
-        ...surface(appTheme, shape.card),
-        padding: 13,
+        ...surface(appTheme, classicUi ? 12 : shape.card),
+        padding: classicUi ? 13 : 12,
         overflow: 'hidden',
       },
       center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
       rowC: { flexDirection: 'row', alignItems: 'center' },
       bigNum: text({ fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: false }),
       num: text({ fontWeight: '700', includeFontPadding: false }),
-      kicker: text({ fontSize: 11.5, fontWeight: '800', letterSpacing: 1 }),
+      kicker: text({ fontSize: 11, fontWeight: '700', letterSpacing: 0.8 }),
       subText: text({ color: C.sub, fontSize: 13, fontWeight: '600' }),
       tinyText: text({ color: C.artist, fontSize: 11.5, fontWeight: '600' }),
       tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 3, textAlign: 'center' }),
       tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600' }),
-      clockSub: text({ color: C.sub, fontSize: 16, fontWeight: '700', letterSpacing: 2, marginTop: 4 }),
-      trackTitle: text({ fontSize: 20, fontWeight: '700' }),
+      clockSub: text({ color: C.sub, fontSize: 15, fontWeight: '700', letterSpacing: 1.5, marginTop: 4 }),
+      trackTitle: text({ fontSize: 19, fontWeight: '700' }),
       barHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 3 },
       barLabel: text({ color: C.sub, fontSize: 11.5, fontWeight: '700', flexShrink: 1, marginRight: 6 }),
       barText: text({ color: C.title, fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] }),
       barTrack: {
         height: Math.min(shape.track, 8),
         borderRadius: shape.card === 0 ? 0 : 4,
-        backgroundColor: 'rgba(255,255,255,0.12)',
+        backgroundColor: C.track,
         overflow: 'hidden',
       },
       calHead: text({ flex: 1, textAlign: 'center', color: C.artist, fontSize: 10, fontWeight: '700' }),
       calNum: text({ color: C.text, fontWeight: '600', includeFontPadding: false }),
       hint: text({ color: C.dim, fontSize: 11.5, textAlign: 'center' }),
-    });
-  }, [appTheme, C, shape]);
+    }, uiScale));
+  }, [appTheme, C, shape, classicUi, uiScale]);
 
-  /* ---- görünür widget'lar ve yerel sıra (sürüklerken anlık değişir) ---- */
   const { order, hidden, locked } = settings.widgets;
-  const visible = useMemo(() => order.filter((id) => !hidden.includes(id) && WIDGET_MAP[id]), [order, hidden]);
+  const autoArrange = settings.autoArrangeWidgets !== false;
+  const visible = useMemo(() => order.filter((id) => !hidden.includes(id) && widgetDef(id)), [order, hidden]);
   const [local, setLocal] = useState(visible);
   const [dragId, setDragId] = useState(null);
   const dragRef = useRef(null);
@@ -282,44 +315,100 @@ export default function Home({
     if (!dragRef.current) setLocal(visible);
   }, [visible]);
 
-  /* ---- ızgara ölçüleri ---- */
-  const W = size.w;
-  const H = size.h;
-  const cols = W >= 600 ? 4 : W >= 420 ? 3 : 2;
-  const cellW = Math.max(60, (W - PAD * 2 - GAP * (cols - 1)) / cols);
-  const rowH = cellW; // kare hücre: 1x1 ve 2x2 tam kare; 2x1, 3x2 gibi boyutlar hücre oranını korur
+  const containerWidth = size.w;
+  const containerHeight = size.h;
+  const isLand = containerWidth > containerHeight;
+  const orientKey = isLand ? 'posLandscape' : 'posPortrait';
 
-  const { rects, totalH } = useMemo(() => {
-    const items = local.map((id) => ({ id, ...sizeOf(id, settings.widgetSizes) }));
-    const { pos, rows } = packLayout(items, cols);
-    const r = {};
-    Object.keys(pos).forEach((id) => {
-      const p = pos[id];
-      r[id] = {
-        x: PAD + p.col * (cellW + GAP),
-        y: PAD + p.row * (rowH + GAP),
-        w: p.w * cellW + (p.w - 1) * GAP,
-        h: p.h * rowH + (p.h - 1) * GAP,
-      };
+  const totalHalfCols = isLand
+    ? containerWidth >= 1180
+      ? 12
+      : containerWidth >= 900
+        ? 10
+        : containerWidth >= 560
+          ? 8
+          : 6
+    : containerWidth >= 760
+      ? 8
+      : containerWidth >= 520
+        ? 6
+        : 4;
+
+  const usableWidth = Math.max(120, containerWidth - PAD * 2);
+  const usableHeight = Math.max(120, containerHeight - PAD * 2);
+  const halfCellW = (usableWidth - (totalHalfCols - 1) * GAP) / totalHalfCols;
+  const fitHalfH = usableHeight > 140 ? (usableHeight - 3 * GAP) / 4 : halfCellW;
+  const halfCellH = isLand ? Math.min(halfCellW, Math.max(halfCellW * 0.78, fitHalfH)) : halfCellW;
+
+  const slotToRect = useCallback(
+    (gx, gy, gw, gh) => ({
+      x: PAD + gx * (halfCellW + GAP),
+      y: PAD + gy * (halfCellH + GAP),
+      w: gw * halfCellW + (gw - 1) * GAP,
+      h: gh * halfCellH + (gh - 1) * GAP,
+      gx,
+      gy,
+      gw,
+      gh,
+      wUnits: gw / 2,
+      hUnits: gh / 2,
+    }),
+    [PAD, GAP, halfCellW, halfCellH]
+  );
+
+  const savedPositions = settings.widgetPositions || (settings.widgets && settings.widgets.positions) || {};
+
+  const { slots, rects, maxHalfRows } = useMemo(() => {
+    const items = local.map((id) => {
+      const sz = sizeOf(id, settings.widgetSizes);
+      const gw = Math.min(totalHalfCols, Math.max(1, Math.round(sz.w * 2)));
+      const gh = Math.max(1, Math.round(sz.h * 2));
+      return { id, gw, gh, wUnits: gw / 2, hUnits: gh / 2 };
     });
-    return { rects: r, totalH: PAD * 2 + rows * rowH + Math.max(0, rows - 1) * GAP + 30 };
-  }, [local, cols, cellW, rowH, GAP, settings.widgetSizes]);
+    const packed = autoArrange
+      ? packHalfLayout(items, totalHalfCols)
+      : resolveFreeLayout(items, savedPositions, orientKey, totalHalfCols);
+    const r = {};
+    Object.keys(packed.slots).forEach((id) => {
+      const s = packed.slots[id];
+      r[id] = slotToRect(s.gx, s.gy, s.gw, s.gh);
+    });
+    return { slots: packed.slots, rects: r, maxHalfRows: packed.maxHalfRows };
+  }, [local, settings.widgetSizes, totalHalfCols, autoArrange, savedPositions, orientKey, slotToRect]);
+
+  const effectiveHalfRows = useMemo(() => {
+    let rows = maxHalfRows;
+    if (!autoArrange && ghost) rows = Math.max(rows, ghost.gy + ghost.gh + 4);
+    else if (!autoArrange && editing) rows = Math.max(rows, maxHalfRows + 4);
+    return rows;
+  }, [maxHalfRows, autoArrange, ghost, editing]);
+
+  const gridPixelH =
+    effectiveHalfRows > 0
+      ? PAD * 2 + effectiveHalfRows * halfCellH + Math.max(0, effectiveHalfRows - 1) * GAP
+      : PAD * 2;
+  const extraBottom = editing ? 56 : gridPixelH > containerHeight + 2 ? 12 : 0;
+  const totalH = Math.max(containerHeight, Math.ceil(gridPixelH + extraBottom));
 
   const rectsRef = useRef(rects);
   rectsRef.current = rects;
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
   const localRef = useRef(local);
   localRef.current = local;
+  const gridMetaRef = useRef({ PAD, GAP, halfCellW, halfCellH, totalHalfCols, autoArrange, orientKey });
+  gridMetaRef.current = { PAD, GAP, halfCellW, halfCellH, totalHalfCols, autoArrange, orientKey };
 
-  /* ---- kaydırma + sürüklerken kenarda otomatik kaydırma ---- */
   const scrollRef = useRef(null);
   const viewRef = useRef(null);
   const scrollY = useRef(0);
   const viewTop = useRef(0);
   const metrics = useRef({ H: 0, totalH: 0 });
-  metrics.current = { H, totalH };
+  metrics.current = { H: containerHeight, totalH };
   const dragUpdate = useRef(null);
   const lastSwap = useRef(0);
   const auto = useRef({ dir: 0, timer: null });
+  const scrollEndTimer = useRef(null);
 
   const setAuto = useCallback((dir) => {
     const a = auto.current;
@@ -335,176 +424,597 @@ export default function Home({
       }, 16);
     }
   }, []);
-  useEffect(() => () => clearInterval(auto.current.timer), []);
 
-  const onDragStart = useCallback((id) => {
-    dragRef.current = id;
-    setDragId(id);
-    if (viewRef.current && viewRef.current.measureInWindow) {
-      viewRef.current.measureInWindow((x, y) => {
-        viewTop.current = y;
-      });
-    }
+  useEffect(
+    () => () => {
+      clearInterval(auto.current.timer);
+      clearTimeout(scrollEndTimer.current);
+    },
+    []
+  );
+
+  const snapshotCurrentPositions = useCallback((baseMap, key, currentSlots, excludeId) => {
+    const next = { ...(baseMap || {}) };
+    Object.keys(currentSlots).forEach((wid) => {
+      if (wid === excludeId) return;
+      const sl = currentSlots[wid];
+      if (!sl) return;
+      next[wid] = { ...(next[wid] || {}), [key]: { gx: sl.gx, gy: sl.gy } };
+    });
+    return next;
   }, []);
+
+  const onDragStart = useCallback(
+    (id) => {
+      dragRef.current = id;
+      setDragId(id);
+      if (onWidgetDragChange) onWidgetDragChange(true);
+      const curSlot = slotsRef.current[id];
+      if (curSlot) {
+        const initialGhost = { gx: curSlot.gx, gy: curSlot.gy, gw: curSlot.gw, gh: curSlot.gh, swapId: null, swapTo: null };
+        ghostRef.current = initialGhost;
+        setGhost(initialGhost);
+      }
+      if (viewRef.current && viewRef.current.measureInWindow) {
+        viewRef.current.measureInWindow((x, y) => {
+          viewTop.current = y;
+        });
+      }
+    },
+    [onWidgetDragChange]
+  );
 
   const onDragMove = useCallback(
     (id, cx, cy, moveY) => {
-      // kenara yaklaşınca kaydır
       const top = viewTop.current;
       const h = metrics.current.H;
       if (moveY && moveY < top + 56) setAuto(-1);
       else if (moveY && moveY > top + h - 56) setAuto(1);
       else setAuto(0);
 
-      if (Date.now() - lastSwap.current < 220) return;
+      const meta = gridMetaRef.current;
+      if (meta.autoArrange) {
+        if (Date.now() - lastSwap.current < 200) return;
+        const list = localRef.current;
+        const hit = list.find((o) => {
+          if (o === id) return false;
+          const r = rectsRef.current[o];
+          return r && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h;
+        });
+        if (!hit) return;
+        lastSwap.current = Date.now();
+        setLocal((prev) => {
+          const a = [...prev];
+          const from = a.indexOf(id);
+          const to = a.indexOf(hit);
+          if (from < 0 || to < 0) return prev;
+          a.splice(from, 1);
+          a.splice(to, 0, id);
+          return a;
+        });
+        return;
+      }
+
+      const curSlot = slotsRef.current[id];
+      const curRect = rectsRef.current[id];
+      if (!curSlot || !curRect) return;
+
+      const stepX = meta.halfCellW + meta.GAP;
+      const stepY = meta.halfCellH + meta.GAP;
+      const tlX = cx - curRect.w / 2;
+      const tlY = cy - curRect.h / 2;
+      const rawGx = Math.round((tlX - meta.PAD) / stepX);
+      const rawGy = Math.round((tlY - meta.PAD) / stepY);
+      const clampedGx = Math.max(0, Math.min(meta.totalHalfCols - curSlot.gw, rawGx));
+      const clampedGy = Math.max(0, rawGy);
+
       const list = localRef.current;
-      const hit = list.find((o) => {
-        if (o === id) return false;
-        const r = rectsRef.current[o];
-        return r && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h;
-      });
-      if (!hit) return;
-      lastSwap.current = Date.now();
-      setLocal((prev) => {
-        const a = [...prev];
-        const from = a.indexOf(id);
-        const to = a.indexOf(hit);
-        if (from < 0 || to < 0) return prev;
-        a.splice(from, 1);
-        a.splice(to, 0, id);
-        return a;
-      });
+      const otherSlots = [];
+      let hoveredId = null;
+      for (let i = 0; i < list.length; i++) {
+        const oid = list[i];
+        if (oid === id) continue;
+        const os = slotsRef.current[oid];
+        const or = rectsRef.current[oid];
+        if (os) otherSlots.push({ ...os, id: oid });
+        if (!hoveredId && or && cx >= or.x && cx <= or.x + or.w && cy >= or.y && cy <= or.y + or.h) {
+          hoveredId = oid;
+        }
+      }
+
+      let nextGhost = null;
+
+      if (hoveredId && slotsRef.current[hoveredId]) {
+        const hs = slotsRef.current[hoveredId];
+        if (slotsOverlap(clampedGx, clampedGy, curSlot.gw, curSlot.gh, hs.gx, hs.gy, hs.gw, hs.gh)) {
+          const idSwapGx = Math.max(0, Math.min(meta.totalHalfCols - curSlot.gw, hs.gx));
+          const idSwapGy = hs.gy;
+          const otherSwapGx = Math.max(0, Math.min(meta.totalHalfCols - hs.gw, curSlot.gx));
+          const otherSwapGy = curSlot.gy;
+
+          const selfCollide = slotsOverlap(
+            idSwapGx,
+            idSwapGy,
+            curSlot.gw,
+            curSlot.gh,
+            otherSwapGx,
+            otherSwapGy,
+            hs.gw,
+            hs.gh
+          );
+          if (!selfCollide) {
+            let thirdCollide = false;
+            for (let i = 0; i < otherSlots.length; i++) {
+              const s = otherSlots[i];
+              if (s.id === hoveredId) continue;
+              if (
+                slotsOverlap(idSwapGx, idSwapGy, curSlot.gw, curSlot.gh, s.gx, s.gy, s.gw, s.gh) ||
+                slotsOverlap(otherSwapGx, otherSwapGy, hs.gw, hs.gh, s.gx, s.gy, s.gw, s.gh)
+              ) {
+                thirdCollide = true;
+                break;
+              }
+            }
+            if (!thirdCollide) {
+              nextGhost = {
+                gx: idSwapGx,
+                gy: idSwapGy,
+                gw: curSlot.gw,
+                gh: curSlot.gh,
+                swapId: hoveredId,
+                swapTo: { gx: otherSwapGx, gy: otherSwapGy },
+              };
+            }
+          }
+        }
+      }
+
+      if (!nextGhost) {
+        const chosen = findNearestFreeSlot(
+          otherSlots,
+          clampedGx,
+          clampedGy,
+          curSlot.gw,
+          curSlot.gh,
+          meta.totalHalfCols
+        );
+        nextGhost = {
+          gx: chosen.gx,
+          gy: chosen.gy,
+          gw: curSlot.gw,
+          gh: curSlot.gh,
+          swapId: null,
+          swapTo: null,
+        };
+      }
+
+      const prev = ghostRef.current;
+      ghostRef.current = nextGhost;
+      if (!prev || prev.gx !== nextGhost.gx || prev.gy !== nextGhost.gy || prev.swapId !== nextGhost.swapId) {
+        setGhost(nextGhost);
+      }
     },
     [setAuto]
   );
 
-  const onDragEnd = useCallback(() => {
-    setAuto(0);
-    dragRef.current = null;
-    setDragId(null);
-    onOrderChange(localRef.current);
-  }, [onOrderChange, setAuto]);
+  const onDragEnd = useCallback(
+    (id) => {
+      setAuto(0);
+      const meta = gridMetaRef.current;
+      const g = ghostRef.current;
+      const curSlots = slotsRef.current;
+      let targetRect = rectsRef.current[id];
+
+      if (!meta.autoArrange && g) {
+        targetRect = {
+          x: meta.PAD + g.gx * (meta.halfCellW + meta.GAP),
+          y: meta.PAD + g.gy * (meta.halfCellH + meta.GAP),
+          w: g.gw * meta.halfCellW + (g.gw - 1) * meta.GAP,
+          h: g.gh * meta.halfCellH + (g.gh - 1) * meta.GAP,
+        };
+        update((p) => {
+          const basePos = p.widgetPositions || (p.widgets && p.widgets.positions) || {};
+          const nextPos = snapshotCurrentPositions(basePos, meta.orientKey, curSlots, null);
+          nextPos[id] = { ...(nextPos[id] || {}), [meta.orientKey]: { gx: g.gx, gy: g.gy } };
+          if (g.swapId && g.swapTo) {
+            nextPos[g.swapId] = {
+              ...(nextPos[g.swapId] || {}),
+              [meta.orientKey]: { gx: g.swapTo.gx, gy: g.swapTo.gy },
+            };
+          }
+          return {
+            ...p,
+            widgetPositions: nextPos,
+            widgets: { ...p.widgets, positions: nextPos },
+          };
+        });
+      } else {
+        onOrderChange(localRef.current);
+      }
+
+      dragRef.current = null;
+      ghostRef.current = null;
+      setDragId(null);
+      setGhost(null);
+      if (onWidgetDragChange) onWidgetDragChange(false);
+      return targetRect;
+    },
+    [onOrderChange, setAuto, update, snapshotCurrentPositions, onWidgetDragChange]
+  );
 
   const registerUpdate = useCallback((fn) => {
     dragUpdate.current = fn;
   }, []);
   const scrollGet = useCallback(() => scrollY.current, []);
 
-  /* ---- düzenleme işlemleri ---- */
-  // Ekrana sığan (sütun sayısını aşmayan) boyutlar arasında sırayla gezinir
-  const cycleSize = (id) => {
-    const def = WIDGET_MAP[id];
-    const fits = def.sizes.filter((s) => Number(s.split('x')[0]) <= cols);
-    const cur = sizeOf(id, settings.widgetSizes);
-    const next = fits[(fits.indexOf(`${cur.w}x${cur.h}`) + 1) % fits.length];
-    update((p) => ({ ...p, widgetSizes: { ...p.widgetSizes, [id]: next } }));
-  };
-  const hideWidget = (id) =>
-    update((p) => ({ ...p, widgets: { ...p.widgets, hidden: [...p.widgets.hidden, id] } }));
-  const addWidget = (id) => {
-    update((p) => ({
-      ...p,
-      widgets: {
-        ...p.widgets,
-        order: [...p.widgets.order.filter((x) => x !== id), id], // yeni widget en sona
-        hidden: p.widgets.hidden.filter((x) => x !== id),
-      },
-    }));
-    setAdding(false);
-    setEditing(true);
-    setTimeout(() => scrollRef.current && scrollRef.current.scrollToEnd({ animated: true }), 250);
-  };
+  const maxFullCols = totalHalfCols / 2;
+
+  const cycleSize = useCallback(
+    (id) => {
+      const def = widgetDef(id);
+      const fits = def.sizes.filter((s) => Number(s.split('x')[0]) <= maxFullCols);
+      if (!fits.length) return;
+      const cur = sizeOf(id, settings.widgetSizes);
+      const next = fits[(fits.indexOf(`${cur.w}x${cur.h}`) + 1) % fits.length];
+      const curSlots = slotsRef.current;
+      const meta = gridMetaRef.current;
+      update((p) => {
+        const nextState = { ...p, widgetSizes: { ...p.widgetSizes, [id]: next } };
+        if (!meta.autoArrange) {
+          const basePos = p.widgetPositions || (p.widgets && p.widgets.positions) || {};
+          const nextPos = snapshotCurrentPositions(basePos, meta.orientKey, curSlots, null);
+          nextState.widgetPositions = nextPos;
+          nextState.widgets = { ...p.widgets, positions: nextPos };
+        }
+        return nextState;
+      });
+    },
+    [maxFullCols, settings.widgetSizes, update, snapshotCurrentPositions]
+  );
+
+  const hideWidget = useCallback(
+    (id) => {
+      const curSlots = slotsRef.current;
+      const meta = gridMetaRef.current;
+      setLocal((prev) => prev.filter((x) => x !== id));
+      setOptionsId((cur) => (cur === id ? null : cur));
+      update((p) => {
+        const basePos = p.widgetPositions || (p.widgets && p.widgets.positions) || {};
+        const nextPos = !meta.autoArrange
+          ? snapshotCurrentPositions(basePos, meta.orientKey, curSlots, id)
+          : { ...basePos };
+        if (isShortcutWidget(id) && id !== 'shortcut') {
+          const nextMap = { ...(p.shortcutsMap || {}) };
+          delete nextMap[id];
+          delete nextPos[id];
+          const nextSizes = { ...(p.widgetSizes || {}) };
+          delete nextSizes[id];
+          return {
+            ...p,
+            shortcutsMap: nextMap,
+            widgetSizes: nextSizes,
+            widgetPositions: nextPos,
+            widgets: {
+              ...p.widgets,
+              order: p.widgets.order.filter((x) => x !== id),
+              positions: nextPos,
+            },
+          };
+        }
+        return {
+          ...p,
+          widgetPositions: nextPos,
+          widgets: {
+            ...p.widgets,
+            hidden: [...p.widgets.hidden.filter((x) => x !== id), id],
+            positions: nextPos,
+          },
+        };
+      });
+    },
+    [update, snapshotCurrentPositions]
+  );
+
+  const addWidget = useCallback(
+    (id) => {
+      const curSlots = slotsRef.current;
+      const meta = gridMetaRef.current;
+      update((p) => {
+        const basePos = p.widgetPositions || (p.widgets && p.widgets.positions) || {};
+        const nextPos = !meta.autoArrange
+          ? snapshotCurrentPositions(basePos, meta.orientKey, curSlots, null)
+          : { ...basePos };
+        if (id === 'shortcut' && !p.widgets.hidden.includes('shortcut')) {
+          const newId = `shortcut_${Date.now().toString(36)}`;
+          return {
+            ...p,
+            shortcutsMap: {
+              ...(p.shortcutsMap || {}),
+              [newId]: { type: 'cmd', target: '', cmd: null, label: '', icon: '' },
+            },
+            widgetPositions: nextPos,
+            widgets: {
+              ...p.widgets,
+              order: [...p.widgets.order, newId],
+              positions: nextPos,
+            },
+          };
+        }
+        return {
+          ...p,
+          widgetPositions: nextPos,
+          widgets: {
+            ...p.widgets,
+            order: [...p.widgets.order.filter((x) => x !== id), id],
+            hidden: p.widgets.hidden.filter((x) => x !== id),
+            positions: nextPos,
+          },
+        };
+      });
+      setAdding(false);
+      setEditing(true);
+      clearTimeout(scrollEndTimer.current);
+      scrollEndTimer.current = setTimeout(() => {
+        if (scrollRef.current) scrollRef.current.scrollToEnd({ animated: true });
+      }, 250);
+    },
+    [update, snapshotCurrentPositions]
+  );
 
   const editOverlay = (id) => {
-    const size = sizeOf(id, settings.widgetSizes);
-    const round = { borderRadius: 17 * Math.max(0.15, shape.btn * 2) };
+    const curSize = sizeOf(id, settings.widgetSizes);
+    const tiny = curSize.w <= 0.5 && curSize.h <= 0.5;
+    const round = { borderRadius: classicUi ? 9 : 17 * Math.max(0.15, shape.btn * 2) };
+    const btnSz = tiny ? 26 : 32;
     return (
-      <View style={eo.layer}>
-        <Text style={[eo.name, fontOf(shape)]} numberOfLines={1}>{WIDGET_MAP[id].title}</Text>
-        <Pressable style={[eo.btn, eo.tl, round, { backgroundColor: RED }]} onPress={() => hideWidget(id)} hitSlop={6}>
-          <Ionicons name="close" size={19} color="#fff" />
+      <View style={eo.layer} pointerEvents="box-none">
+        {!tiny && (
+          <Text style={[eo.name, fontOf(shape)]} numberOfLines={1} pointerEvents="none">
+            {widgetDef(id).title}
+          </Text>
+        )}
+        <Pressable
+          style={[eo.btn, eo.tl, round, { width: btnSz, height: btnSz, top: tiny ? 4 : 7, left: tiny ? 4 : 7, backgroundColor: RED }]}
+          onPress={() => hideWidget(id)}
+          hitSlop={6}
+        >
+          <Ionicons name="close" size={tiny ? 15 : 18} color="#fff" />
         </Pressable>
-        <Pressable style={[eo.btn, eo.tr, round, { backgroundColor: ACCENT }]} onPress={() => setOptionsId(id)} hitSlop={6}>
-          <Ionicons name="options" size={18} color={C.onAccent} />
+        <Pressable
+          style={[eo.btn, eo.tr, round, { width: btnSz, height: btnSz, top: tiny ? 4 : 7, right: tiny ? 4 : 7, backgroundColor: ACCENT }]}
+          onPress={() => setOptionsId(id)}
+          hitSlop={6}
+        >
+          <Ionicons name="options" size={tiny ? 14 : 17} color={C.onAccent} />
         </Pressable>
-        <Pressable style={[eo.size, { backgroundColor: ACCENT, borderRadius: Math.min(shape.tile, 16) }]} onPress={() => cycleSize(id)} hitSlop={8}>
-          <Ionicons name="resize" size={15} color={C.onAccent} />
-          <Text style={[eo.sizeText, { color: C.onAccent }]}>{size.w} × {size.h}</Text>
+        <Pressable
+          style={[
+            eo.size,
+            {
+              backgroundColor: ACCENT,
+              borderRadius: Math.min(shape.tile, 11),
+              height: tiny ? 24 : 32,
+              paddingHorizontal: tiny ? 7 : 12,
+              marginTop: tiny ? 26 : 0,
+            },
+          ]}
+          onPress={() => cycleSize(id)}
+          hitSlop={8}
+        >
+          {!tiny && <Ionicons name="resize" size={14} color={C.onAccent} style={{ marginRight: 5 }} />}
+          <Text style={[eo.sizeText, { color: C.onAccent, fontSize: tiny ? 10.5 : 12.5 }]}>
+            {curSize.w}×{curSize.h}
+          </Text>
         </Pressable>
       </View>
     );
   };
 
-  /* ---- widget içerikleri ---- */
-  const themeBits = { C, ACCENT, shape };
-  const common = { st, C, ACCENT, RED, shape, theme: themeBits, now, stats, perf, perfMissing, connected };
+  const themeBits = useMemo(() => ({ C, ACCENT, shape }), [C, ACCENT, shape]);
+
   const renderWidget = (id, r) => {
-    const p = { ...common, w: r.w, h: r.h };
-    const commands = { ...p, onCmd, itemMap, renderIcon, favorites: settings.favorites, recents };
+    const base = {
+      st,
+      C,
+      ACCENT,
+      RED,
+      shape,
+      theme: themeBits,
+      w: r.w,
+      h: r.h,
+      cardWidth: r.w,
+      cardHeight: r.h,
+      wUnits: r.wUnits,
+      hUnits: r.hUnits,
+    };
+    if (isShortcutWidget(id)) {
+      const cfg = id === 'shortcut' ? settings.shortcut : ((settings.shortcutsMap && settings.shortcutsMap[id]) || settings.shortcut);
+      return <Wg.ShortcutWidget {...base} cfg={cfg} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
+    }
     switch (id) {
-      case 'clock': return <ClockWidget {...p} cfg={settings.clock} />;
-      case 'date': return <Wg.DateWidget {...p} />;
-      case 'calendar': return <Wg.CalendarWidget {...p} />;
-      case 'timer': return <Wg.TimerWidget {...p} timer={timer} />;
-      case 'world': return <Wg.WorldWidget {...p} ids={settings.world} />;
-      case 'progress': return <Wg.ProgressWidget {...p} />;
-      case 'countdown': return <Wg.CountdownWidget {...p} cfg={settings.countdown} />;
-      case 'moon': return <Wg.MoonWidget {...p} />;
-      case 'greeting': return <Wg.GreetingWidget {...p} />;
-      case 'weather': return <Wg.WeatherWidget {...p} wx={wx} cfg={settings.weather} />;
-      case 'forecast': return <Wg.ForecastWidget {...p} wx={wx} />;
-      case 'hourly': return <Wg.HourlyWidget {...p} wx={wx} cfg={settings.weather} />;
-      case 'sun': return <Wg.SunWidget {...p} wx={wx} />;
-      case 'wxdetail': return <Wg.WxDetailWidget {...p} wx={wx} />;
-      case 'perf': return <Wg.PerfWidget {...p} hist={hist} cfg={settings.perf} />;
+      case 'clock':
+        return <ClockWidget {...base} cfg={settings.clock} />;
+      case 'date':
+        return <Wg.DateWidget {...base} />;
+      case 'calendar':
+        return <Wg.CalendarWidget {...base} />;
+      case 'timer':
+        return <Wg.TimerWidget {...base} timer={timer} />;
+      case 'world':
+        return <Wg.WorldWidget {...base} ids={settings.world} />;
+      case 'progress':
+        return <Wg.ProgressWidget {...base} />;
+      case 'countdown':
+        return <Wg.CountdownWidget {...base} cfg={settings.countdown} />;
+      case 'moon':
+        return <Wg.MoonWidget {...base} />;
+      case 'greeting':
+        return <Wg.GreetingWidget {...base} stats={stats} connected={connected} />;
+      case 'weather':
+        return <Wg.WeatherWidget {...base} wx={wx} cfg={settings.weather} />;
+      case 'forecast':
+        return <Wg.ForecastWidget {...base} wx={wx} />;
+      case 'hourly':
+        return <Wg.HourlyWidget {...base} wx={wx} cfg={settings.weather} />;
+      case 'sun':
+        return <Wg.SunWidget {...base} wx={wx} />;
+      case 'wxdetail':
+        return <Wg.WxDetailWidget {...base} wx={wx} />;
+      case 'perf':
+        return <Wg.PerfWidget {...base} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} cfg={settings.perf} />;
       case 'cpu':
       case 'ram':
-      case 'gpu': return <Wg.FocusWidget {...p} kind={id} hist={hist} />;
-      case 'network': return <Wg.NetworkWidget {...p} hist={hist} />;
-      case 'storage': return <Wg.StorageWidget {...p} />;
-      case 'battery': return <Wg.BatteryWidget {...p} />;
-      case 'procs': return <Wg.ProcessWidget {...p} />;
-      case 'system': return <Wg.SystemWidget {...p} />;
-      case 'media': return <Wg.MediaWidget {...p} media={media} hasTrack={hasTrack} togglePlay={togglePlay} onCmd={onCmd} />;
-      case 'volume': return <Wg.VolumeWidget {...p} apiUrl={apiUrl} onCmd={onCmd} />;
+      case 'gpu':
+        return <Wg.FocusWidget {...base} kind={id} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} />;
+      case 'network':
+        return <Wg.NetworkWidget {...base} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} />;
+      case 'storage':
+        return <Wg.StorageWidget {...base} stats={stats} perf={perf} />;
+      case 'battery':
+        return <Wg.BatteryWidget {...base} stats={stats} />;
+      case 'procs':
+        return <Wg.ProcessWidget {...base} perf={perf} perfMissing={perfMissing} />;
+      case 'system':
+        return <Wg.SystemWidget {...base} stats={stats} perf={perf} connected={connected} />;
+      case 'media':
+        return <Wg.MediaWidget {...base} media={media} hasTrack={hasTrack} togglePlay={togglePlay} onCmd={onCmd} />;
+      case 'volume':
+        return <Wg.VolumeWidget {...base} serverUrl={serverUrl} onCmd={onCmd} />;
+      case 'shortcut':
+        return <Wg.ShortcutWidget {...base} cfg={settings.shortcut} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
+      case 'clipboard': {
+        const tiny = r.wUnits <= 0.5 && r.hUnits <= 0.5;
+        const wide = r.wUnits >= 2;
+        return (
+          <Pressable
+            onPress={() => onCmd('clipboard_sync', 'Pano Senkron')}
+            style={{
+              flex: 1,
+              flexDirection: wide ? 'row' : 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: tiny ? 0 : wide ? 10 : 6,
+              padding: tiny ? 4 : 10,
+            }}
+          >
+            <View
+              style={{
+                width: tiny ? 28 : 40,
+                height: tiny ? 28 : 40,
+                borderRadius: tiny ? 9 : 12,
+                backgroundColor: `${ACCENT}22`,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {renderIcon(itemMap.clipboard_sync || { id: 'clipboard_sync', icon: 'clipboard-outline' }, tiny ? 16 : 20, ACCENT)}
+            </View>
+            {!tiny && (
+              <View style={{ alignItems: wide ? 'flex-start' : 'center' }}>
+                <Text style={{ color: C.title, fontSize: 13, fontWeight: '700' }} numberOfLines={1}>
+                  Pano Senkron
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        );
+      }
       case 'quick':
       case 'power':
       case 'apps':
       case 'shortcuts':
       case 'recents':
-      case 'youtube': return <Wg.CommandWidget {...commands} kind={id} />;
-      default: return null;
+      case 'youtube':
+        return <Wg.CommandWidget {...base} kind={id} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} favorites={settings.favorites} recents={recents} />;
+      default:
+        return null;
     }
   };
 
-  const toolbar = (label, icon, onPress, primary) => (
+  const renderToolBtn = (label, icon, onPress, primary) => (
     <Pressable
       onPress={onPress}
-      style={[eo.tool, { borderRadius: 21 * Math.max(0.15, shape.btn * 2), backgroundColor: primary ? ACCENT : C.bg, borderColor: primary ? ACCENT : C.line }]}
+      style={[
+        eo.tool,
+        {
+          borderRadius: classicUi ? 10 : 18 * Math.max(0.2, shape.btn * 2),
+          backgroundColor: primary ? ACCENT : C.card,
+          borderColor: primary ? ACCENT : classicUi ? C.hairline : C.line,
+          height: classicUi ? 34 : 38,
+          paddingHorizontal: classicUi ? 12 : 13,
+        },
+      ]}
     >
-      <Ionicons name={icon} size={18} color={primary ? C.onAccent : C.sub} />
-      {label ? <Text style={[eo.toolText, fontOf(shape), { color: primary ? C.onAccent : C.sub }]}>{label}</Text> : null}
+      {icon ? <Ionicons name={icon} size={classicUi ? 15 : 16} color={primary ? C.onAccent : C.text} style={{ marginRight: 5 }} /> : null}
+      <Text style={[eo.toolText, fontOf(shape), { color: primary ? C.onAccent : C.text, fontSize: classicUi ? 12.5 : 13 }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 
+  const onLayout = useCallback((e) => {
+    const nw = Math.round(e.nativeEvent.layout.width);
+    const nh = Math.round(e.nativeEvent.layout.height);
+    setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+  }, []);
+
+  const ghostFrame = useMemo(() => {
+    if (!dragId) return null;
+    if (!autoArrange && ghost) return slotToRect(ghost.gx, ghost.gy, ghost.gw, ghost.gh);
+    if (autoArrange && rects[dragId]) return rects[dragId];
+    return null;
+  }, [dragId, autoArrange, ghost, rects, slotToRect]);
+
+  const barHidden = !editing && Boolean(chromeHidden);
+  const barRight = editBarOffset && typeof editBarOffset.right === 'number' ? editBarOffset.right : 12;
+  const barBottom = editBarOffset && typeof editBarOffset.bottom === 'number' ? editBarOffset.bottom : 12;
+  const editBarAnimStyle =
+    !editing && chromeAnim
+      ? {
+          opacity: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+          transform: [
+            { translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [28, 0], extrapolate: 'clamp' }) },
+            { scale: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1], extrapolate: 'clamp' }) },
+          ],
+        }
+      : null;
+
   return (
-    <View
-      ref={viewRef}
-      style={{ flex: 1 }}
-      onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
-    >
-      {W > 0 && (
+    <View ref={viewRef} style={{ flex: 1 }} onLayout={onLayout}>
+      {containerWidth > 0 && (
         <ScrollView
           ref={scrollRef}
           scrollEnabled={dragId === null}
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
+          onScrollBeginDrag={() => {
+            if (!dragRef.current && onScrollReveal) onScrollReveal();
+          }}
           onScroll={(e) => {
             scrollY.current = e.nativeEvent.contentOffset.y;
             if (dragUpdate.current) dragUpdate.current();
           }}
-          contentContainerStyle={{ height: totalH + 20 }}
+          contentContainerStyle={{ height: totalH }}
         >
+          {ghostFrame && (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: ghostFrame.x,
+                top: ghostFrame.y,
+                width: ghostFrame.w,
+                height: ghostFrame.h,
+                borderRadius: shape.pixel ? 0 : classicUi ? 12 : shape.card,
+                borderWidth: 2,
+                borderStyle: 'dashed',
+                borderColor: ACCENT,
+                backgroundColor: `${ACCENT}24`,
+                zIndex: 1,
+              }}
+            />
+          )}
+
           {local.map((id) => {
             const r = rects[id];
             if (!r) return null;
@@ -529,20 +1039,40 @@ export default function Home({
               </DashWidget>
             );
           })}
-          <Text style={[st.hint, { position: 'absolute', left: 0, right: 0, top: totalH - 22 }]}>
-            {locked
-              ? 'Düzen kilitli — Ayarlar’dan açabilirsin'
-              : editing
-                ? '× kaldır · ayar simgesi seçenekler · alttaki düğme boyut'
-                : 'Widget’ı taşımak için basılı tutup sürükle'}
-          </Text>
+
+          {local.length === 0 && !editing && (
+            <View style={{ flex: 1, height: containerHeight, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 24 }} pointerEvents="none">
+              <Text style={st.hint}>Henüz widget yok — eklemek için Düzenle’ye dokunun</Text>
+            </View>
+          )}
+
+          {editing && (
+            <Text style={[st.hint, { position: 'absolute', left: 12, right: 12, top: Math.max(PAD, gridPixelH + 8) }]} pointerEvents="none">
+              {locked
+                ? 'Düzen kilitli — Ayarlar’dan açabilirsiniz'
+                : autoArrange
+                  ? '× kaldır · ayar simgesi seçenekler · alttaki düğme boyut'
+                  : 'Serbest yerleşim: istediğin konuma sürükle · × kaldır · boyut değiştir'}
+            </Text>
+          )}
         </ScrollView>
       )}
 
-      <View style={eo.bar} pointerEvents="box-none">
-        {(editing || local.length === 0) && toolbar('Widget ekle', 'add', () => setAdding(true))}
-        {toolbar(editing ? 'Bitti' : null, editing ? 'checkmark' : 'create-outline', () => setEditing((v) => !v), editing)}
-      </View>
+      <Animated.View
+        pointerEvents={barHidden ? 'none' : 'box-none'}
+        style={[eo.bar, { right: barRight, bottom: barBottom }, editBarAnimStyle]}
+      >
+        <View pointerEvents={barHidden ? 'none' : 'auto'} style={eo.barRow}>
+          {editing ? (
+            <>
+              {renderToolBtn('+ Ekle', null, () => setAdding(true), false)}
+              {renderToolBtn('Bitti', 'checkmark', () => setEditing(false), true)}
+            </>
+          ) : (
+            renderToolBtn('Düzenle', 'create-outline', () => setEditing(true), false)
+          )}
+        </View>
+      </Animated.View>
 
       {optionsId && (
         <WidgetOptions
@@ -557,17 +1087,35 @@ export default function Home({
       {adding && <AddWidget hidden={settings.widgets.hidden} onAdd={addWidget} onClose={() => setAdding(false)} />}
     </View>
   );
-}
+});
+
+export default Home;
 
 const eo = StyleSheet.create({
-  layer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.66)', justifyContent: 'center', alignItems: 'center' },
-  name: { color: '#fff', fontSize: 13, fontWeight: '700', paddingHorizontal: 44, marginBottom: 10 },
-  btn: { position: 'absolute', top: 8, width: 34, height: 34, justifyContent: 'center', alignItems: 'center' },
-  tl: { left: 8 },
-  tr: { right: 8 },
-  size: { flexDirection: 'row', alignItems: 'center', height: 34, paddingHorizontal: 14 },
-  sizeText: { fontSize: 13, fontWeight: '800', marginLeft: 6 },
-  bar: { position: 'absolute', right: 10, bottom: 8, flexDirection: 'row' },
-  tool: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minWidth: 42, height: 42, paddingHorizontal: 12, borderWidth: 1, marginLeft: 8 },
-  toolText: { fontSize: 13, fontWeight: '700', marginLeft: 5 },
+  layer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.64)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  name: { color: '#fff', fontSize: 12.5, fontWeight: '700', paddingHorizontal: 40, marginBottom: 8 },
+  btn: { position: 'absolute', justifyContent: 'center', alignItems: 'center' },
+  tl: { left: 7 },
+  tr: { right: 7 },
+  size: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  sizeText: { fontWeight: '800' },
+  bar: { position: 'absolute', zIndex: 35, elevation: 12 },
+  barRow: { flexDirection: 'row', alignItems: 'center' },
+  tool: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    marginLeft: 8,
+  },
+  toolText: { fontWeight: '700' },
 });

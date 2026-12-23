@@ -1,23 +1,83 @@
 const express = require('express');
-const { spawn, exec } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
-const { createActions, getStats, startBackground } = require('./actions');
+const {
+  createActions,
+  openTarget,
+  getStats,
+  getClipboard,
+  setClipboard,
+  startBackground,
+  stopBackground,
+} = require('./actions');
+const { createMacroEngine } = require('./macroEngine');
+const perfRouter = require('./perf');
+const audioMixer = require('./audioMixer');
+const { createDeviceStore } = require('./deviceStore');
 
 const app = express();
-app.use(require('./perf'));
 const PORT = 3000;
 const TOKEN = '';
 const SCROLL_UP = 1;
-const actionsMap = createActions({ scrollUp: SCROLL_UP });
-app.use(express.json());
+
+let sysVolState = { level: null, muted: false, at: 0 };
+const actionsMap = createActions({
+  scrollUp: SCROLL_UP,
+  onVolumeChanged: (level) => {
+    sysVolState = { level, muted: level === 0, at: Date.now() };
+  },
+});
+
+const deviceStore = createDeviceStore({
+  sanitizeMacroGraph: (raw) => sanitizeMacroGraph(raw),
+});
+
+function getRequestDeviceId(req) {
+  const raw = req && req.headers ? req.headers['x-device-id'] : '';
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Device-Id, x-device-id');
+  res.setHeader('Access-Control-Expose-Headers', 'X-Profile-Updated-At');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
+app.use(express.json({ limit: '16mb' }));
+app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
 app.use((req, res, next) => {
   if (TOKEN && req.query.t !== TOKEN) return res.status(401).send({ status: 'unauthorized' });
+  const deviceId = getRequestDeviceId(req);
+  if (deviceId) {
+    const touched = deviceStore.touchDevice(deviceId);
+    if (touched && touched.profileUpdatedAt > 0) {
+      res.setHeader('X-Profile-Updated-At', String(touched.profileUpdatedAt));
+    }
+  }
   next();
 });
+
+app.use(perfRouter);
+
+let shuttingDown = false;
+const restartTimers = new Set();
+
+function scheduleRestart(fn, ms) {
+  if (shuttingDown) return;
+  const id = setTimeout(() => {
+    restartTimers.delete(id);
+    if (!shuttingDown) fn();
+  }, ms);
+  restartTimers.add(id);
+}
 
 const MEDIA_PS = String.raw`
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -132,7 +192,7 @@ while ($true) {
   }
   [Console]::Out.WriteLine(($out | ConvertTo-Json -Compress))
   [Console]::Out.Flush()
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 450
 }
 `;
 
@@ -141,6 +201,7 @@ let lastKey = '';
 let artBuf = null;
 let artVer = 0;
 let mediaBuf = '';
+let mediaPs = null;
 const seekHold = { until: 0, pos: 0, at: 0 };
 
 let ytLive = {
@@ -150,7 +211,7 @@ let ytLive = {
   time: 0,
   duration: 0,
   playing: false,
-  updatedAt: 0
+  updatedAt: 0,
 };
 
 let missCount = 0;
@@ -179,11 +240,13 @@ function handleMedia(d) {
 function startMediaWorker() {
   const file = path.join(os.tmpdir(), 'sirinduzdeck-media.ps1');
   fs.writeFileSync(file, MEDIA_PS, 'utf8');
+  mediaBuf = '';
   const ps = spawn(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file],
     { windowsHide: true }
   );
+  mediaPs = ps;
   ps.stdout.setEncoding('utf8');
   ps.stdout.on('data', (chunk) => {
     mediaBuf += chunk;
@@ -194,12 +257,16 @@ function startMediaWorker() {
       if (!line) continue;
       try {
         handleMedia(JSON.parse(line));
-      } catch (e) { }
+      } catch (e) {}
     }
   });
   ps.stderr.setEncoding('utf8');
   ps.stderr.on('data', (e) => console.log('[medya]', e.trim()));
-  ps.on('exit', () => setTimeout(startMediaWorker, 2000));
+  ps.on('error', () => {});
+  ps.on('exit', () => {
+    if (mediaPs === ps) mediaPs = null;
+    scheduleRestart(startMediaWorker, 2000);
+  });
 }
 
 const BRIGHT_PS = String.raw`
@@ -226,20 +293,22 @@ function startBrightnessWorker() {
   const file = path.join(os.tmpdir(), 'sirinduzdeck-brightness.ps1');
   fs.writeFileSync(file, BRIGHT_PS, 'utf8');
   brightPending = 0;
-  brightPs = spawn(
+  const ps = spawn(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file],
     { windowsHide: true }
   );
-  brightPs.stdout.setEncoding('utf8');
-  brightPs.stdout.on('data', (chunk) => {
+  brightPs = ps;
+  ps.stdout.setEncoding('utf8');
+  ps.stdout.on('data', (chunk) => {
     const n = (chunk.match(/ok/g) || []).length;
     brightPending = Math.max(0, brightPending - n);
   });
-  brightPs.stdin.on('error', () => { });
-  brightPs.on('exit', () => {
-    brightPs = null;
-    setTimeout(startBrightnessWorker, 2000);
+  ps.stdin.on('error', () => {});
+  ps.on('error', () => {});
+  ps.on('exit', () => {
+    if (brightPs === ps) brightPs = null;
+    scheduleRestart(startBrightnessWorker, 2000);
   });
 }
 
@@ -255,6 +324,115 @@ function setBrightness(value) {
   brightPending++;
   brightPs.stdin.write(`=${value}\n`);
   return `Parlaklık %${value}`;
+}
+
+const MAX_ICON_DATA_LEN = 5 * 1024 * 1024;
+
+function sanitizeIconValue(val, fallback) {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  if (!trimmed) return fallback;
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(trimmed)) {
+    return trimmed.length <= MAX_ICON_DATA_LEN ? trimmed : fallback;
+  }
+  return trimmed.slice(0, 120);
+}
+
+function sanitizeImageData(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(trimmed) && trimmed.length <= MAX_ICON_DATA_LEN) {
+    return trimmed;
+  }
+  return '';
+}
+
+const MACROS_FILE = path.join(__dirname, 'macros.json');
+let savedMacros = [];
+
+function resolveMacroById(req, macroId) {
+  if (!macroId) return null;
+  const reqDeviceId = getRequestDeviceId(req);
+  const fromDevice = deviceStore.findMacro(reqDeviceId, macroId);
+  if (fromDevice) return fromDevice;
+  return savedMacros.find((m) => m.id === macroId) || null;
+}
+
+const macroEngine = createMacroEngine({
+  actionsMap,
+  openTarget,
+  getClipboard,
+  setClipboard,
+  setBrightness,
+  changeBrightness,
+  getMacros: () => {
+    const byId = new Map();
+    savedMacros.forEach((m) => {
+      if (m && m.id) byId.set(m.id, m);
+    });
+    deviceStore.getAllMacros().forEach((m) => {
+      if (m && m.id) byId.set(m.id, m);
+    });
+    return Array.from(byId.values());
+  },
+});
+
+function sanitizeMacroGraph(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().slice(0, 80);
+  if (!id) return null;
+  const name = String(raw.name || 'Yeni Makro').trim().slice(0, 60) || 'Yeni Makro';
+  const icon = sanitizeIconValue(raw.icon, 'git-network-outline');
+  const customIcon = sanitizeImageData(raw.customIcon);
+  const color = typeof raw.color === 'string' && raw.color.trim() ? raw.color.trim().slice(0, 24) : '#3b82f6';
+  const repeatInfinite = Boolean(raw.repeatInfinite);
+  const rawRepeatDelay = Number(raw.repeatDelayMs);
+  const repeatDelayMs = Number.isFinite(rawRepeatDelay) ? Math.max(15, Math.min(60000, Math.round(rawRepeatDelay))) : 100;
+  const nodes = Array.isArray(raw.nodes)
+    ? raw.nodes
+        .slice(0, 300)
+        .map((n) => {
+          if (!n || typeof n !== 'object') return null;
+          const nid = String(n.id || '').trim().slice(0, 80);
+          const type = String(n.type || '').trim().slice(0, 50);
+          if (!nid || !type) return null;
+          const x = Number.isFinite(Number(n.x)) ? Math.round(Number(n.x)) : 0;
+          const y = Number.isFinite(Number(n.y)) ? Math.round(Number(n.y)) : 0;
+          const params = n.params && typeof n.params === 'object' && !Array.isArray(n.params) ? n.params : {};
+          return { id: nid, type, x, y, params };
+        })
+        .filter(Boolean)
+    : [];
+  const edges = Array.isArray(raw.edges)
+    ? raw.edges
+        .slice(0, 600)
+        .map((e, idx) => {
+          if (!e || typeof e !== 'object') return null;
+          const fromNode = String(e.fromNode || '').trim().slice(0, 80);
+          const toNode = String(e.toNode || '').trim().slice(0, 80);
+          if (!fromNode || !toNode || fromNode === toNode) return null;
+          const fromPin = String(e.fromPin || 'out').trim().slice(0, 30);
+          const toPin = String(e.toPin || 'in').trim().slice(0, 30);
+          const eid = String(e.id || `e_${idx}_${fromNode}_${fromPin}_${toNode}`).trim().slice(0, 120);
+          return { id: eid, fromNode, fromPin, toNode, toPin };
+        })
+        .filter(Boolean)
+    : [];
+  return { id, name, icon, ...(customIcon ? { customIcon } : {}), color, repeatInfinite, repeatDelayMs, nodes, edges };
+}
+
+try {
+  const rawMacros = JSON.parse(fs.readFileSync(MACROS_FILE, 'utf8'));
+  const list = Array.isArray(rawMacros) ? rawMacros : (rawMacros && Array.isArray(rawMacros.macros) ? rawMacros.macros : []);
+  savedMacros = list.map(sanitizeMacroGraph).filter(Boolean);
+} catch (e) {}
+
+function persistMacros(list) {
+  const tmp = MACROS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ macros: list }, null, 2), 'utf8');
+  fs.renameSync(tmp, MACROS_FILE);
+  savedMacros = list;
 }
 
 const SEEK_PS = String.raw`
@@ -290,17 +468,19 @@ let seekPs = null;
 function startSeekWorker() {
   const file = path.join(os.tmpdir(), 'sirinduzdeck-seek.ps1');
   fs.writeFileSync(file, SEEK_PS, 'utf8');
-  seekPs = spawn(
+  const ps = spawn(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file],
     { windowsHide: true }
   );
-  seekPs.stderr.setEncoding('utf8');
-  seekPs.stderr.on('data', (e) => console.log('[seek]', e.trim()));
-  seekPs.stdin.on('error', () => { });
-  seekPs.on('exit', () => {
-    seekPs = null;
-    setTimeout(startSeekWorker, 2000);
+  seekPs = ps;
+  ps.stderr.setEncoding('utf8');
+  ps.stderr.on('data', (e) => console.log('[seek]', e.trim()));
+  ps.stdin.on('error', () => {});
+  ps.on('error', () => {});
+  ps.on('exit', () => {
+    if (seekPs === ps) seekPs = null;
+    scheduleRestart(startSeekWorker, 2000);
   });
 }
 
@@ -317,6 +497,14 @@ app.get('/control', async (req, res) => {
           message = await actionsMap.vol_set(val);
         }
       }
+    } else if (action === 'open_target') {
+      message = await actionsMap.open_target(req.query.target);
+    } else if (action === 'run_macro') {
+      const macroId = String(req.query.macroId || '').trim();
+      const targetMacro = resolveMacroById(req, macroId);
+      if (!targetMacro) return res.status(404).send({ status: 'error', message: 'Makro bulunamadı' });
+      macroEngine.runGraph(targetMacro);
+      message = `${targetMacro.name} başlatıldı`;
     } else if (Object.prototype.hasOwnProperty.call(actionsMap, action)) {
       message = await actionsMap[action]();
     } else {
@@ -336,6 +524,13 @@ app.get('/control', async (req, res) => {
         case 'bright_max':
           message = setBrightness(100);
           break;
+        case 'bright_set': {
+          const bVal = parseInt(req.query.val, 10);
+          if (!isNaN(bVal)) {
+            message = setBrightness(Math.max(0, Math.min(100, bVal)));
+          }
+          break;
+        }
         default:
           console.log('Bilinmeyen komut:', action);
           return res.send({ status: 'unknown', message: 'Komut tanımlı değil' });
@@ -343,10 +538,145 @@ app.get('/control', async (req, res) => {
     }
     if (typeof message === 'string' && message) return res.send({ status: 'success', message });
     res.send({ status: 'success' });
-
   } catch (e) {
     console.error('Komut işleme hatası:', action, e && e.message ? e.message : e);
     res.send({ status: 'error', message: e && e.message ? e.message : 'Komut çalıştırılamadı' });
+  }
+});
+
+app.post('/open-target', async (req, res) => {
+  const target = req.body && req.body.target;
+  try {
+    const message = await actionsMap.open_target(target);
+    res.json({ ok: true, status: 'success', message });
+  } catch (e) {
+    res.status(400).json({ ok: false, status: 'error', message: e && e.message ? e.message : 'Hedef açılamadı' });
+  }
+});
+
+const CLIPBOARD_MEDIA_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.gif', '.mp4', '.mov']);
+const CLIPBOARD_MIME_TYPES = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+  '.rar': 'application/vnd.rar',
+  '.7z': 'application/x-7z-compressed',
+  '.txt': 'text/plain; charset=utf-8',
+  '.json': 'application/json',
+  '.csv': 'text/csv; charset=utf-8',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+};
+let clipboardFileMap = new Map();
+
+app.get('/clipboard', async (req, res) => {
+  try {
+    const data = await getClipboard();
+    if (data.type === 'files') {
+      clipboardFileMap = new Map();
+      const safeFiles = (Array.isArray(data.files) ? data.files : []).map((f, idx) => {
+        const id = `${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 8)}`;
+        const ext = String(f.ext || path.extname(f.name || '')).toLowerCase();
+        clipboardFileMap.set(id, {
+          id,
+          path: f.path,
+          name: f.name,
+          size: f.size,
+          ext,
+        });
+        return {
+          id,
+          name: f.name,
+          size: f.size,
+          ext,
+          isMedia: CLIPBOARD_MEDIA_EXTS.has(ext),
+        };
+      });
+      return res.json({
+        ok: true,
+        type: 'files',
+        files: safeFiles,
+        skippedFolders: Number(data.skippedFolders) || 0,
+      });
+    }
+    res.json({
+      ok: true,
+      type: data.type || 'text',
+      text: typeof data.text === 'string' ? data.text : '',
+      imageBase64: data.imageBase64 || null,
+      mime: data.mime || null,
+    });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: 'PC panosu okunamadı' });
+  }
+});
+
+app.get('/clipboard/file/:id', (req, res) => {
+  const id = String(req.params.id || '');
+  const entry = clipboardFileMap.get(id);
+  if (!entry || !entry.path) {
+    return res.status(404).json({ ok: false, error: 'Dosya bulunamadı' });
+  }
+  try {
+    if (!fs.existsSync(entry.path)) {
+      return res.status(404).json({ ok: false, error: 'Dosya artık mevcut değil' });
+    }
+    const stat = fs.statSync(entry.path);
+    if (!stat.isFile()) {
+      return res.status(404).json({ ok: false, error: 'Geçersiz dosya' });
+    }
+    const ext = (entry.ext || path.extname(entry.name || '')).toLowerCase();
+    const contentType = CLIPBOARD_MIME_TYPES[ext] || 'application/octet-stream';
+    const asciiName = String(entry.name || 'dosya').replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+    const encodedName = encodeURIComponent(entry.name || 'dosya');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedName}`);
+    const stream = fs.createReadStream(entry.path);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(500).json({ ok: false, error: 'Dosya okunamadı' });
+      } else {
+        res.destroy();
+      }
+    });
+    stream.pipe(res);
+  } catch (e) {
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, error: 'Dosya okunamadı' });
+    }
+  }
+});
+
+app.post('/clipboard', async (req, res) => {
+  const body = req.body || {};
+  const hasImage = typeof body.imageBase64 === 'string' && body.imageBase64.length > 0;
+  const hasText = typeof body.text === 'string';
+  if (!hasImage && !hasText) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz pano verisi' });
+  }
+  try {
+    if (hasImage) {
+      await setClipboard({ imageBase64: body.imageBase64 });
+    } else {
+      await setClipboard({ text: body.text });
+    }
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: 'PC panosuna yazılamadı' });
   }
 });
 
@@ -355,22 +685,88 @@ let customTabs = [];
 try {
   const d = JSON.parse(fs.readFileSync(TABS_FILE, 'utf8'));
   if (Array.isArray(d.tabs)) customTabs = d.tabs;
-} catch (e) { }
+} catch (e) {}
 
 app.get('/tabs', (req, res) => {
   res.json({ tabs: customTabs });
 });
 
-app.post('/tabs', (req, res) => {
+app.post('/tabs', express.json({ limit: '16mb' }), (req, res) => {
   const raw = req.body && req.body.tabs;
   if (!Array.isArray(raw)) return res.send({ status: 'error', message: 'Geçersiz veri' });
-  const tabs = raw.slice(0, 60).map((x) => ({
-    id: String((x && x.id) || '').slice(0, 40),
-    title: String((x && x.title) || 'Sekme').slice(0, 40),
-    items: Array.isArray(x && x.items)
-      ? x.items.filter((i) => typeof i === 'string').map((i) => i.slice(0, 60)).slice(0, 300)
-      : [],
-  })).filter((x) => x.id);
+  const tabs = raw
+    .slice(0, 60)
+    .map((x) => {
+      const tabCustomIcon = sanitizeImageData(x && x.customIcon);
+      return {
+        id: String((x && x.id) || '').slice(0, 40),
+        title: String((x && x.title) || 'Sekme').slice(0, 40),
+        icon: sanitizeIconValue(x && x.icon, 'star-outline'),
+        ...(tabCustomIcon ? { customIcon: tabCustomIcon } : {}),
+        items: Array.isArray(x && x.items)
+          ? x.items
+              .map((i) => {
+                if (typeof i === 'string') return i.slice(0, 60);
+                if (i && typeof i === 'object' && i.action === 'open_target') {
+                  const target = typeof i.target === 'string' ? i.target.trim().slice(0, 500) : '';
+                  if (!target) return null;
+                  const id = typeof i.id === 'string' && i.id.trim() ? i.id.trim().slice(0, 60) : 'ot_' + Date.now().toString(36);
+                  const label = typeof i.label === 'string' && i.label.trim() ? i.label.trim().slice(0, 40) : 'Kısayol';
+                  const icon = sanitizeIconValue(i.icon, 'open-outline');
+                  const customIcon = sanitizeImageData(i.customIcon);
+                  const color = typeof i.color === 'string' && i.color.trim() ? i.color.trim().slice(0, 24) : '';
+                  return {
+                    id,
+                    action: 'open_target',
+                    target,
+                    label,
+                    icon,
+                    ...(customIcon ? { customIcon } : {}),
+                    ...(color ? { color } : {}),
+                  };
+                }
+                if (i && typeof i === 'object' && i.action === 'run_macro') {
+                  const macroId = typeof i.macroId === 'string' ? i.macroId.trim().slice(0, 80) : '';
+                  if (!macroId) return null;
+                  const id = typeof i.id === 'string' && i.id.trim() ? i.id.trim().slice(0, 60) : 'mc_' + Date.now().toString(36);
+                  const label = typeof i.label === 'string' && i.label.trim() ? i.label.trim().slice(0, 40) : 'Makro';
+                  const icon = sanitizeIconValue(i.icon, 'git-network-outline');
+                  const customIcon = sanitizeImageData(i.customIcon);
+                  const color = typeof i.color === 'string' && i.color.trim() ? i.color.trim().slice(0, 24) : '';
+                  return {
+                    id,
+                    action: 'run_macro',
+                    macroId,
+                    label,
+                    icon,
+                    ...(customIcon ? { customIcon } : {}),
+                    ...(color ? { color } : {}),
+                  };
+                }
+                if (i && typeof i === 'object' && typeof i.action === 'string' && i.action.trim()) {
+                  const act = i.action.trim().slice(0, 60);
+                  const id = typeof i.id === 'string' && i.id.trim() ? i.id.trim().slice(0, 60) : 'cb_' + Date.now().toString(36);
+                  const label = typeof i.label === 'string' && i.label.trim() ? i.label.trim().slice(0, 40) : '';
+                  const icon = sanitizeIconValue(i.icon, '');
+                  const customIcon = sanitizeImageData(i.customIcon);
+                  const color = typeof i.color === 'string' && i.color.trim() ? i.color.trim().slice(0, 24) : '';
+                  return {
+                    id,
+                    action: act,
+                    ...(label ? { label } : {}),
+                    ...(icon ? { icon } : {}),
+                    ...(customIcon ? { customIcon } : {}),
+                    ...(color ? { color } : {}),
+                  };
+                }
+                return null;
+              })
+              .filter(Boolean)
+              .slice(0, 300)
+          : [],
+      };
+    })
+    .filter((x) => x.id);
   try {
     const tmp = TABS_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ tabs }, null, 2), 'utf8');
@@ -388,7 +784,7 @@ let appSettings = null;
 try {
   const d = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
   if (d && typeof d === 'object' && d.settings && typeof d.settings === 'object') appSettings = d.settings;
-} catch (e) { }
+} catch (e) {}
 
 app.get('/settings', (req, res) => {
   res.json({ settings: appSettings });
@@ -413,15 +809,246 @@ app.post('/settings', (req, res) => {
   }
 });
 
+app.post('/api/devices/register', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const deviceId =
+    typeof body.deviceId === 'string' && body.deviceId.trim() ? body.deviceId.trim() : getRequestDeviceId(req);
+  if (!deviceId) {
+    return res.status(400).json({ ok: false, message: 'Cihaz kimliği eksik' });
+  }
+  const device = deviceStore.registerDevice({
+    deviceId,
+    name: body.name,
+    platform: body.platform,
+    screen: body.screen,
+  });
+  if (!device) {
+    return res.status(400).json({ ok: false, message: 'Geçersiz cihaz kimliği' });
+  }
+  res.json({ ok: true, device });
+});
+
+app.get('/api/devices', (req, res) => {
+  res.json({ devices: deviceStore.listDevices() });
+});
+
+app.get('/api/devices/:id/profile', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id) {
+    return res.status(400).json({ ok: false, message: 'Cihaz kimliği eksik' });
+  }
+  const result = deviceStore.getProfile(id);
+  res.json({
+    deviceId: result.deviceId,
+    updatedAt: result.updatedAt,
+    profile: result.profile,
+  });
+});
+
+app.put('/api/devices/:id/profile', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!id) {
+    return res.status(400).json({ ok: false, message: 'Cihaz kimliği eksik' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const saved = deviceStore.saveProfile(id, {
+    profile: body.profile !== undefined ? body.profile : body,
+    source: body.source,
+  });
+  if (!saved) {
+    return res.status(400).json({ ok: false, message: 'Geçersiz cihaz kimliği' });
+  }
+  res.json(saved);
+});
+
+app.get('/macros', (req, res) => {
+  res.json({ ok: true, macros: savedMacros });
+});
+
+app.post('/macros', express.json({ limit: '16mb' }), (req, res) => {
+  const raw = req.body && req.body.macros;
+  if (!Array.isArray(raw)) {
+    return res.status(400).json({ ok: false, status: 'error', message: 'Geçersiz makro listesi' });
+  }
+  const clean = raw.slice(0, 120).map(sanitizeMacroGraph).filter(Boolean);
+  try {
+    persistMacros(clean);
+    res.json({ ok: true, status: 'success', macros: savedMacros });
+  } catch (e) {
+    res.status(500).json({ ok: false, status: 'error', message: 'Makrolar kaydedilemedi' });
+  }
+});
+
+app.post('/macro/run', (req, res) => {
+  const body = req.body || {};
+  const runOpts = {
+    forceRepeat: Boolean(body.forceRepeat),
+    repeatLoopContinuous: Boolean(body.repeatLoopContinuous),
+  };
+  try {
+    if (body.graph && typeof body.graph === 'object') {
+      const cleanGraph = sanitizeMacroGraph({
+        id: body.graph.id || 'live_test',
+        name: body.graph.name || 'Test Makrosu',
+        icon: body.graph.icon,
+        customIcon: body.graph.customIcon,
+        color: body.graph.color,
+        repeatInfinite: body.graph.repeatInfinite,
+        repeatDelayMs: body.graph.repeatDelayMs,
+        nodes: body.graph.nodes,
+        edges: body.graph.edges,
+      });
+      if (!cleanGraph) {
+        return res.status(400).json({ ok: false, status: 'error', message: 'Geçersiz makro grafiği' });
+      }
+      const out = macroEngine.runGraph(cleanGraph, runOpts);
+      return res.json({ ok: true, status: 'success', runId: out.runId, activeMacroId: cleanGraph.id, running: true, message: `${cleanGraph.name} çalışıyor` });
+    }
+    const macroId = String(body.macroId || '').trim();
+    if (!macroId) {
+      return res.status(400).json({ ok: false, status: 'error', message: 'Makro kimliği eksik' });
+    }
+    const found = resolveMacroById(req, macroId);
+    if (!found) {
+      return res.status(404).json({ ok: false, status: 'error', message: 'Makro bulunamadı' });
+    }
+    const out = macroEngine.runGraph(found, runOpts);
+    return res.json({ ok: true, status: 'success', runId: out.runId, activeMacroId: macroId, running: true, message: `${found.name} başlatıldı` });
+  } catch (e) {
+    return res.status(400).json({
+      ok: false,
+      status: 'error',
+      message: (e && e.message) || 'Makro başlatılamadı',
+    });
+  }
+});
+
+app.post('/macro/toggle', async (req, res) => {
+  const body = req.body || {};
+  const macroId = String(body.macroId || '').trim();
+  if (!macroId) {
+    return res.status(400).json({ ok: false, status: 'error', message: 'Makro kimliği eksik' });
+  }
+  try {
+    const status = macroEngine.getStatus();
+    if (status.running && status.activeMacroId === macroId) {
+      await macroEngine.stop();
+      return res.json({ ok: true, toggled: 'stopped', running: false, activeMacroId: null });
+    }
+    const found = resolveMacroById(req, macroId);
+    if (!found) {
+      return res.status(404).json({ ok: false, status: 'error', message: 'Makro bulunamadı' });
+    }
+    if (status.running) {
+      await macroEngine.stop();
+    }
+    const out = macroEngine.runGraph(found, {
+      forceRepeat: Boolean(body.forceRepeat),
+      repeatLoopContinuous: Boolean(body.repeatLoopContinuous),
+    });
+    return res.json({ ok: true, toggled: 'started', running: true, activeMacroId: macroId, runId: out.runId });
+  } catch (e) {
+    return res.status(500).json({ ok: false, status: 'error', message: (e && e.message) || 'Makro geçişi yapılamadı' });
+  }
+});
+
+app.post('/macro/stop', async (req, res) => {
+  try {
+    await macroEngine.stop();
+    res.json({ ok: true, status: 'success', running: false, activeMacroId: null, message: 'Makro durduruldu' });
+  } catch (e) {
+    res.status(500).json({ ok: false, status: 'error', message: 'Makro durdurulamadı' });
+  }
+});
+
+app.get('/macro/status', (req, res) => {
+  const st = macroEngine.getStatus();
+  res.json({
+    ok: true,
+    running: Boolean(st.running),
+    activeMacroId: st.activeMacroId || null,
+    currentNodeId: st.currentNodeId || null,
+    runId: st.runId || null,
+    stepsExecuted: st.stepsExecuted || 0,
+    lastError: st.lastError || null,
+  });
+});
+
+app.get('/audio/mixer', async (req, res) => {
+  try {
+    const data = await audioMixer.list();
+    res.json(data);
+  } catch (e) {
+    res.status(500).json({ ok: false, message: (e && e.message) || 'Ses mikseri verileri alınamadı' });
+  }
+});
+
+app.post('/audio/mixer/master', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const data = await audioMixer.setMaster({ volume: body.volume, muted: body.muted });
+    res.json(data);
+  } catch (e) {
+    res.status(500).json({ ok: false, message: (e && e.message) || 'Ana ses ayarı güncellenemedi' });
+  }
+});
+
+app.post('/audio/mixer/app', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const data = await audioMixer.setApp({
+      id: body.id,
+      processName: body.processName,
+      volume: body.volume,
+      muted: body.muted,
+    });
+    res.json(data);
+  } catch (e) {
+    res.status(500).json({ ok: false, message: (e && e.message) || 'Uygulama ses ayarı güncellenemedi' });
+  }
+});
+
+app.get('/macro/cursor', async (req, res) => {
+  try {
+    const pos = await macroEngine.getCursorPosition();
+    res.json(pos);
+  } catch (e) {
+    res.status(500).json({ ok: false, message: (e && e.message) || 'Fare konumu okunamadı' });
+  }
+});
+
+app.get('/macro/pixel', async (req, res) => {
+  try {
+    const px = await macroEngine.getPixelColor(req.query.x, req.query.y);
+    res.json(px);
+  } catch (e) {
+    res.status(500).json({ ok: false, message: (e && e.message) || 'Piksel rengi okunamadı' });
+  }
+});
+
+app.get('/macro/active-window', async (req, res) => {
+  try {
+    const aw = await macroEngine.getActiveWindow();
+    res.json(aw);
+  } catch (e) {
+    res.status(500).json({ ok: false, message: (e && e.message) || 'Aktif pencere bilgisi alınamadı' });
+  }
+});
+
+app.get('/macro/catalog', (req, res) => {
+  res.json(macroEngine.getCatalog());
+});
+
 app.get('/stats', (req, res) => {
   res.json(getStats());
 });
 
 app.post('/youtube-sync', (req, res) => {
   const b = req.body || {};
-  const videoId = typeof b.videoId === 'string' && /^[a-zA-Z0-9_-]{6,20}$/.test(b.videoId.trim())
-    ? b.videoId.trim()
-    : null;
+  const videoId =
+    typeof b.videoId === 'string' && /^[a-zA-Z0-9_-]{6,20}$/.test(b.videoId.trim())
+      ? b.videoId.trim()
+      : null;
   const active = Boolean(b.active && videoId);
   const time = Number.isFinite(Number(b.time)) ? Math.max(0, Number(b.time)) : 0;
   const duration = Number.isFinite(Number(b.duration)) ? Math.max(0, Number(b.duration)) : 0;
@@ -432,7 +1059,7 @@ app.post('/youtube-sync', (req, res) => {
     time: Math.round(time * 100) / 100,
     duration: Math.round(duration * 100) / 100,
     playing: Boolean(b.playing),
-    updatedAt: Date.now()
+    updatedAt: Date.now(),
   };
   res.send({ status: 'ok' });
 });
@@ -453,7 +1080,7 @@ function getActiveYoutube() {
     time: Math.round(liveTime * 100) / 100,
     duration: ytLive.duration,
     playing: ytLive.playing,
-    updatedAt: ytLive.updatedAt
+    updatedAt: ytLive.updatedAt,
   };
 }
 
@@ -531,8 +1158,11 @@ app.get('/seek', (req, res) => {
 
 app.get('/artwork', (req, res) => {
   if (!artBuf) return res.sendStatus(404);
+  const etag = `"art-${artVer}"`;
+  if (req.headers['if-none-match'] === etag) return res.sendStatus(304);
   res.type(artBuf[0] === 0x89 ? 'png' : 'jpeg');
-  res.set('Cache-Control', 'no-store');
+  res.set('ETag', etag);
+  res.set('Cache-Control', req.query.v ? 'public, max-age=3600' : 'no-store');
   res.send(artBuf);
 });
 
@@ -552,26 +1182,30 @@ async function getJsonHttps(url, timeout = 5000, headers) {
 
 function getJsonOnce(url, timeout = 7000, headers) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { timeout, headers: headers || { 'User-Agent': 'SirinduzDeckRemote/1.0', Accept: 'application/json' } }, (res) => {
-      if (res.statusCode === 404) {
-        res.resume();
-        return resolve(null);
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        return reject(new Error('HTTP ' + res.statusCode));
-      }
-      let data = '';
-      res.setEncoding('utf8');
-      res.on('data', (c) => (data += c));
-      res.on('end', () => {
-        try {
-          resolve(JSON.parse(data));
-        } catch (e) {
-          reject(e);
+    const req = https.get(
+      url,
+      { timeout, headers: headers || { 'User-Agent': 'SirinduzDeckRemote/1.0', Accept: 'application/json' } },
+      (res) => {
+        if (res.statusCode === 404) {
+          res.resume();
+          return resolve(null);
         }
-      });
-    });
+        if (res.statusCode !== 200) {
+          res.resume();
+          return reject(new Error('HTTP ' + res.statusCode));
+        }
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+    );
     req.on('timeout', () => req.destroy(new Error('zaman aşımı')));
     req.on('error', reject);
   });
@@ -626,6 +1260,7 @@ function isLyricsMatch(title, artist, duration, candidate) {
 }
 
 const lyricsCache = new Map();
+const lyricsInFlight = new Map();
 
 async function findLrclib(title, artist, duration) {
   const qs = (o) =>
@@ -653,7 +1288,7 @@ async function findLrclib(title, artist, duration) {
         ) {
           return parseLrc(rec.syncedLyrics);
         }
-      } catch (e) { }
+      } catch (e) {}
     }
     const list = await getJsonHttps(
       `${base}/search?${qs(artist ? { track_name: t, artist_name: artist } : { q: t })}`
@@ -818,12 +1453,28 @@ app.get('/lyrics', async (req, res) => {
   const duration = parseFloat(req.query.duration) || 0;
   if (!title) return res.json({ status: 'none', lines: [] });
   const key = `${title}|${artist}|${Math.round(duration / 5)}`;
-  if (lyricsCache.has(key)) return res.json(lyricsCache.get(key));
+  if (lyricsCache.has(key)) {
+    const hit = lyricsCache.get(key);
+    lyricsCache.delete(key);
+    lyricsCache.set(key, hit);
+    return res.json(hit);
+  }
   try {
-    const lines = await findLyrics(title, artist, duration);
-    const out = lines.length ? { status: 'ok', lines } : { status: 'none', lines: [] };
-    if (lyricsCache.size > 200) lyricsCache.delete(lyricsCache.keys().next().value);
-    lyricsCache.set(key, out);
+    let task = lyricsInFlight.get(key);
+    if (!task) {
+      task = findLyrics(title, artist, duration)
+        .then((lines) => {
+          const out = lines.length ? { status: 'ok', lines } : { status: 'none', lines: [] };
+          if (lyricsCache.size >= 200) lyricsCache.delete(lyricsCache.keys().next().value);
+          lyricsCache.set(key, out);
+          return out;
+        })
+        .finally(() => {
+          lyricsInFlight.delete(key);
+        });
+      lyricsInFlight.set(key, task);
+    }
+    const out = await task;
     res.json(out);
   } catch (e) {
     console.log('[sozler]', e && e.message ? e.message : e);
@@ -920,11 +1571,11 @@ while ($true) {
     [Console]::Out.WriteLine('E ses okuma hatasi: ' + $err)
     [Console]::Out.Flush()
   }
-  Start-Sleep -Milliseconds 250
+  Start-Sleep -Milliseconds 300
 }
 `;
 
-let sysVolState = { level: null, muted: false, at: 0 };
+let volPs = null;
 let sysVolBuf = '';
 let sysVolFails = 0;
 let sysVolErrLogged = false;
@@ -941,10 +1592,12 @@ function startVolumeReader() {
   if (process.arch === 'ia32' && process.env.PROCESSOR_ARCHITEW6432) {
     psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   }
+  sysVolBuf = '';
   const ps = spawn(psExe, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file], {
     windowsHide: true,
   });
-  ps.on('error', () => { });
+  volPs = ps;
+  ps.on('error', () => {});
   ps.stdout.setEncoding('utf8');
   ps.stdout.on('data', (chunk) => {
     sysVolBuf += chunk;
@@ -965,8 +1618,9 @@ function startVolumeReader() {
   ps.stderr.setEncoding('utf8');
   ps.stderr.on('data', (e) => console.log('[ses-oku]', String(e).trim().slice(0, 300)));
   ps.on('exit', () => {
+    if (volPs === ps) volPs = null;
     if (!gotValue) sysVolFails++;
-    setTimeout(startVolumeReader, 3000);
+    scheduleRestart(startVolumeReader, 3000);
   });
 }
 
@@ -987,6 +1641,10 @@ const SPOTIFY_SCOPES = [
 ].join(' ');
 
 let spotifyAuth = null;
+let tokenRefreshPromise = null;
+const spotifyPlaylistCache = new Map();
+let spotifyPlaylistsListCache = { at: 0, data: null };
+
 try {
   const rawSp = JSON.parse(fs.readFileSync(SPOTIFY_TOKEN_FILE, 'utf8'));
   if (rawSp && typeof rawSp === 'object' && rawSp.refresh_token) {
@@ -1050,7 +1708,7 @@ function spotifyRequest(method, urlStr, bodyObj, basicAuthHeader, bearerToken) {
         });
       }
     );
-    req.on('timeout', () => req.destroy(new Error('zaman asimi')));
+    req.on('timeout', () => req.destroy(new Error('zaman aşımı')));
     req.on('error', reject);
     if (bodyStr) req.write(bodyStr);
     req.end();
@@ -1076,26 +1734,33 @@ async function getSpotifyPlaylistItems(playlistId, token) {
 
 async function getSpotifyToken() {
   if (!spotifyAuth || !spotifyAuth.refresh_token) {
-    throw new Error('Spotify bagli degil. Tarayicida /spotify/auth adresine gir.');
+    throw new Error('Spotify bağlı değil. Tarayıcıda /spotify/auth adresine girin.');
   }
   if (spotifyAuth.access_token && Date.now() < spotifyAuth.expires_at - 30000) {
     return spotifyAuth.access_token;
   }
-  const basic = Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
-  const form = new URLSearchParams({
-    grant_type: 'refresh_token',
-    refresh_token: spotifyAuth.refresh_token,
-  }).toString();
-  const r = await spotifyRequest('POST', 'https://accounts.spotify.com/api/token', form, basic, null);
-  if (r.status !== 200 || !r.data || !r.data.access_token) {
-    throw new Error('Spotify token yenilenemedi');
+  if (!tokenRefreshPromise) {
+    tokenRefreshPromise = (async () => {
+      const basic = Buffer.from(`${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}`).toString('base64');
+      const form = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: spotifyAuth.refresh_token,
+      }).toString();
+      const r = await spotifyRequest('POST', 'https://accounts.spotify.com/api/token', form, basic, null);
+      if (r.status !== 200 || !r.data || !r.data.access_token) {
+        throw new Error('Spotify oturumu yenilenemedi');
+      }
+      saveSpotifyAuth({
+        access_token: r.data.access_token,
+        refresh_token: r.data.refresh_token || spotifyAuth.refresh_token,
+        expires_at: Date.now() + (Number(r.data.expires_in) || 3600) * 1000,
+      });
+      return spotifyAuth.access_token;
+    })().finally(() => {
+      tokenRefreshPromise = null;
+    });
   }
-  saveSpotifyAuth({
-    access_token: r.data.access_token,
-    refresh_token: r.data.refresh_token || spotifyAuth.refresh_token,
-    expires_at: Date.now() + (Number(r.data.expires_in) || 3600) * 1000,
-  });
-  return spotifyAuth.access_token;
+  return tokenRefreshPromise;
 }
 
 app.get('/spotify/status', (req, res) => {
@@ -1125,14 +1790,14 @@ app.get('/spotify/callback', async (req, res) => {
     }).toString();
     const r = await spotifyRequest('POST', 'https://accounts.spotify.com/api/token', form, basic, null);
     if (r.status !== 200 || !r.data || !r.data.access_token) {
-      return res.status(500).send('Token alinamadi.');
+      return res.status(500).send('Oturum bilgisi alınamadı.');
     }
     saveSpotifyAuth({
       access_token: r.data.access_token,
       refresh_token: r.data.refresh_token || (spotifyAuth && spotifyAuth.refresh_token) || '',
       expires_at: Date.now() + (Number(r.data.expires_in) || 3600) * 1000,
     });
-    res.send('Spotify baglantisi tamamlandi. Bu sekmeyi kapatabilirsin.');
+    res.send('Spotify bağlantısı tamamlandı. Bu sekmeyi kapatabilirsiniz.');
   } catch (e) {
     res.status(500).send(`Hata: ${e.message}`);
   }
@@ -1140,10 +1805,13 @@ app.get('/spotify/callback', async (req, res) => {
 
 app.get('/spotify/playlists', async (req, res) => {
   try {
+    if (!req.query.fresh && spotifyPlaylistsListCache.data && Date.now() - spotifyPlaylistsListCache.at < 10000) {
+      return res.json(spotifyPlaylistsListCache.data);
+    }
     const token = await getSpotifyToken();
     const r = await spotifyRequest('GET', 'https://api.spotify.com/v1/me/playlists?limit=50', null, null, token);
     if (r.status !== 200 || !r.data || !Array.isArray(r.data.items)) {
-      const message = (r.data && r.data.error && r.data.error.message) || `Spotify hata (${r.status})`;
+      const message = (r.data && r.data.error && r.data.error.message) || `Spotify hatası (${r.status})`;
       return res.json({ status: 'error', message, playlists: [] });
     }
 
@@ -1157,7 +1825,9 @@ app.get('/spotify/playlists', async (req, res) => {
         artwork:
           (Array.isArray(playlist.images) && playlist.images[0] && playlist.images[0].url) || null,
       }));
-    res.json({ status: 'ok', playlists });
+    const payload = { status: 'ok', playlists };
+    spotifyPlaylistsListCache = { at: Date.now(), data: payload };
+    res.json(payload);
   } catch (e) {
     console.error('[spotify] listeler alınamadı:', e && e.message ? e.message : e);
     res.json({ status: 'error', message: e.message || 'Çalma listeleri alınamadı', playlists: [] });
@@ -1173,7 +1843,7 @@ app.get('/spotify/playlist', async (req, res) => {
     ]);
 
     if (player.status !== 200 && player.status !== 204) {
-      const message = (player.data && player.data.error && player.data.error.message) || `Spotify hata (${player.status})`;
+      const message = (player.data && player.data.error && player.data.error.message) || `Spotify hatası (${player.status})`;
       return res.json({ status: 'error', message, tracks: [] });
     }
 
@@ -1208,8 +1878,12 @@ app.get('/spotify/playlist', async (req, res) => {
       ]);
       if (metadata.status === 200 && metadata.data) contextName = metadata.data.name || contextName;
       if (items.status === 200 && items.data && Array.isArray(items.data.items)) {
-        const artwork = (Array.isArray(metadata.data && metadata.data.images) && metadata.data.images[0] && metadata.data.images[0].url) || null;
-        contextItems = items.data.items.map((track) => ({ ...track, album: track.album || { images: artwork ? [{ url: artwork }] : [] } }));
+        const artwork =
+          (Array.isArray(metadata.data && metadata.data.images) && metadata.data.images[0] && metadata.data.images[0].url) || null;
+        contextItems = items.data.items.map((track) => ({
+          ...track,
+          album: track.album || { images: artwork ? [{ url: artwork }] : [] },
+        }));
       }
     }
 
@@ -1246,29 +1920,22 @@ app.get('/spotify/playlist', async (req, res) => {
   }
 });
 
-
-
 app.post('/spotify/play', async (req, res) => {
   const uri = String((req.body && req.body.uri) || '').trim();
-  const contextUri = req.body && typeof req.body.contextUri === 'string' && req.body.contextUri.trim() ? req.body.contextUri.trim() : null;
+  const contextUri =
+    req.body && typeof req.body.contextUri === 'string' && req.body.contextUri.trim() ? req.body.contextUri.trim() : null;
   const uris = Array.isArray(req.body && req.body.uris)
     ? req.body.uris.map((u) => String(u || '').trim()).filter(Boolean)
     : [];
   const offsetIndex = Number.isInteger(req.body && req.body.offsetIndex) && req.body.offsetIndex >= 0 ? req.body.offsetIndex : 0;
-  if (!uri && !contextUri) return res.send({ status: 'error', message: 'Parca veya liste URI eksik' });
+  if (!uri && !contextUri) return res.send({ status: 'error', message: 'Parça veya liste bilgisi eksik' });
   try {
     const token = await getSpotifyToken();
 
     if (contextUri) {
       const contextBody = { context_uri: contextUri };
       if (uri) contextBody.offset = { position: offsetIndex };
-      let rCtx = await spotifyRequest(
-        'PUT',
-        'https://api.spotify.com/v1/me/player/play',
-        contextBody,
-        null,
-        token
-      );
+      let rCtx = await spotifyRequest('PUT', 'https://api.spotify.com/v1/me/player/play', contextBody, null, token);
       if (rCtx.status !== 204 && rCtx.status !== 200 && uri) {
         rCtx = await spotifyRequest(
           'PUT',
@@ -1281,13 +1948,13 @@ app.post('/spotify/play', async (req, res) => {
       if (rCtx.status === 204 || rCtx.status === 200) {
         return res.send({ status: 'success' });
       }
-      const errMsg = (rCtx.data && rCtx.data.error && rCtx.data.error.message) || `Spotify hata (${rCtx.status})`;
+      const errMsg = (rCtx.data && rCtx.data.error && rCtx.data.error.message) || `Spotify hatası (${rCtx.status})`;
       return res.send({ status: 'error', message: errMsg });
     }
 
     const rDirect = await spotifyRequest('PUT', 'https://api.spotify.com/v1/me/player/play', { uris: [uri].filter(Boolean) }, null, token);
     if (rDirect.status !== 204 && rDirect.status !== 200) {
-      const errMsg = (rDirect.data && rDirect.data.error && rDirect.data.error.message) || `Spotify hata (${rDirect.status})`;
+      const errMsg = (rDirect.data && rDirect.data.error && rDirect.data.error.message) || `Spotify hatası (${rDirect.status})`;
       return res.send({ status: 'error', message: errMsg });
     }
 
@@ -1311,7 +1978,7 @@ app.post('/spotify/play', async (req, res) => {
 
     res.send({ status: 'success' });
   } catch (e) {
-    res.send({ status: 'error', message: e.message || 'Calma baslatilamadi' });
+    res.send({ status: 'error', message: e.message || 'Çalma başlatılamadı' });
   }
 });
 
@@ -1322,15 +1989,9 @@ app.post('/spotify/skip', async (req, res) => {
   }
   try {
     const token = await getSpotifyToken();
-    const r = await spotifyRequest(
-      'POST',
-      `https://api.spotify.com/v1/me/player/${direction}`,
-      null,
-      null,
-      token
-    );
+    const r = await spotifyRequest('POST', `https://api.spotify.com/v1/me/player/${direction}`, null, null, token);
     if (r.status === 204 || r.status === 200) return res.json({ status: 'success' });
-    const message = (r.data && r.data.error && r.data.error.message) || `Spotify hata (${r.status})`;
+    const message = (r.data && r.data.error && r.data.error.message) || `Spotify hatası (${r.status})`;
     return res.json({ status: 'error', message });
   } catch (e) {
     console.error('[spotify] parça geçişi başarısız:', e && e.message ? e.message : e);
@@ -1342,7 +2003,12 @@ app.get('/spotify/playlist/:id/tracks', async (req, res) => {
   try {
     const token = await getSpotifyToken();
     const plId = String(req.params.id || '').trim();
-    if (!plId) return res.json({ status: 'error', message: 'Liste ID eksik', tracks: [] });
+    if (!plId) return res.json({ status: 'error', message: 'Liste kimliği eksik', tracks: [] });
+
+    const cached = spotifyPlaylistCache.get(plId);
+    if (!req.query.fresh && cached && Date.now() - cached.at < 4000) {
+      return res.json(cached.payload);
+    }
 
     const [plMeta, plItems, pb] = await Promise.all([
       spotifyRequest('GET', `https://api.spotify.com/v1/playlists/${encodeURIComponent(plId)}`, null, null, token),
@@ -1350,7 +2016,7 @@ app.get('/spotify/playlist/:id/tracks', async (req, res) => {
       spotifyRequest('GET', 'https://api.spotify.com/v1/me/player', null, null, token),
     ]);
 
-    const contextName = (plMeta.status === 200 && plMeta.data && plMeta.data.name) || 'Calma Listesi';
+    const contextName = (plMeta.status === 200 && plMeta.data && plMeta.data.name) || 'Çalma Listesi';
     const contextUri = (plMeta.status === 200 && plMeta.data && plMeta.data.uri) || `spotify:playlist:${plId}`;
     const currentUri = pb.status === 200 && pb.data && pb.data.item ? pb.data.item.uri : null;
 
@@ -1371,7 +2037,7 @@ app.get('/spotify/playlist/:id/tracks', async (req, res) => {
         if (!track || !track.uri || track.type === 'episode') return null;
         return {
           uri: track.uri,
-          title: track.name || 'Bilinmeyen Parca',
+          title: track.name || 'Bilinmeyen Parça',
           artist: Array.isArray(track.artists) ? track.artists.map((a) => a.name).join(', ') : '',
           duration: Math.round((track.duration_ms || 0) / 1000),
           artwork: (track.album && Array.isArray(track.album.images) && track.album.images[track.album.images.length - 1]?.url) || null,
@@ -1380,10 +2046,7 @@ app.get('/spotify/playlist/:id/tracks', async (req, res) => {
       })
       .filter(Boolean);
 
-    if (
-      !tracks.length &&
-      [403, 404].some((status) => plItems.status === status || plMeta.status === status)
-    ) {
+    if (!tracks.length && [403, 404].some((status) => plItems.status === status || plMeta.status === status)) {
       const spotifyMessage =
         (plItems.data && plItems.data.error && plItems.data.error.message) ||
         (plMeta.data && plMeta.data.error && plMeta.data.error.message) ||
@@ -1391,20 +2054,57 @@ app.get('/spotify/playlist/:id/tracks', async (req, res) => {
       const status = [403, 404].includes(plItems.status) ? plItems.status : plMeta.status;
       return res.json({
         status: 'error',
-        message: `Spotify bu listenin öğelerini API üzerinden göstermiyor (HTTP ${status}). API yalnızca sahibi olduğunuz veya ortak olduğunuz listeleri okuyabilir; Spotify tarafından oluşturulan "This Is" listeleri bu kısıta takılabilir.${spotifyMessage ? ` Spotify yanıtı: ${spotifyMessage}` : ''}`,
+        forbidden: true,
+        contextName,
+        contextUri,
+        currentUri,
+        message: `Spotify bu listenin öğelerini API üzerinden göstermiyor (HTTP ${status}). Yalnızca sahibi olduğunuz veya ortak olduğunuz listeler okunabilir.${spotifyMessage ? ` Spotify yanıtı: ${spotifyMessage}` : ''}`,
         tracks: [],
       });
     }
 
     if (!tracks.length && plItems.status !== 200) {
-      const errMsg = (plItems.data && plItems.data.error && plItems.data.error.message) || `Spotify hata (${plItems.status})`;
+      const errMsg = (plItems.data && plItems.data.error && plItems.data.error.message) || `Spotify hatası (${plItems.status})`;
       return res.json({ status: 'error', message: errMsg, tracks: [] });
     }
 
-    res.json({ status: 'ok', contextName, contextUri, currentUri, tracks });
+    const payload = { status: 'ok', contextName, contextUri, currentUri, tracks };
+    if (spotifyPlaylistCache.size >= 30) spotifyPlaylistCache.delete(spotifyPlaylistCache.keys().next().value);
+    spotifyPlaylistCache.set(plId, { at: Date.now(), payload });
+    res.json(payload);
   } catch (e) {
-    res.json({ status: 'error', message: e.message || 'Liste sarkilari alinamadi', tracks: [] });
+    res.json({ status: 'error', message: e.message || 'Liste şarkıları alınamadı', tracks: [] });
   }
+});
+
+function cleanupWorkers() {
+  shuttingDown = true;
+  restartTimers.forEach((id) => clearTimeout(id));
+  restartTimers.clear();
+  [mediaPs, volPs, brightPs, seekPs].forEach((ps) => {
+    try {
+      if (ps) ps.kill();
+    } catch (e) {}
+  });
+  mediaPs = null;
+  volPs = null;
+  brightPs = null;
+  seekPs = null;
+  macroEngine.cleanup();
+  stopBackground();
+  audioMixer.shutdown();
+  deviceStore.flushSync();
+  if (typeof perfRouter.cleanup === 'function') perfRouter.cleanup();
+}
+
+process.on('exit', cleanupWorkers);
+process.on('SIGINT', () => {
+  cleanupWorkers();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  cleanupWorkers();
+  process.exit(0);
 });
 
 app.listen(PORT, '0.0.0.0', () => {
@@ -1413,5 +2113,5 @@ app.listen(PORT, '0.0.0.0', () => {
   startBrightnessWorker();
   startSeekWorker();
   startBackground();
-  console.log(`Touch Bar sunucusu çalışıyor: ${PORT}`);
+  console.log(`Sirinduz Deck sunucusu çalışıyor: ${PORT}`);
 });

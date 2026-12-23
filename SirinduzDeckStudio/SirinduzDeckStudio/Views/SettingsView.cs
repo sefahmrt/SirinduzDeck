@@ -1,0 +1,455 @@
+﻿using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using SirinduzDeckStudio.Controls;
+using SirinduzDeckStudio.Services;
+
+namespace SirinduzDeckStudio.Views
+{
+    public partial class SettingsView : UserControl
+    {
+        private const string VirtualHost = "studio.local";
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        };
+
+        private readonly Panel _tabBar = new();
+        private readonly RadiusButton _btnTabDevice = new();
+        private readonly RadiusButton _btnTabStudio = new();
+        private readonly Panel _pnlDeviceHost = new();
+        private readonly Panel _pnlStudioHost = new();
+        private readonly Label _lblPlaceholderTitle = new();
+        private readonly Label _lblPlaceholderSub = new();
+
+        private WebView2? _webView;
+        private bool _webReady;
+        private bool _initializing;
+        private string _mappedFolder = string.Empty;
+        private StudioApiClient? _apiClient;
+        private string _serverProjectPath = string.Empty;
+        private int _serverPort = 3000;
+        private DeviceInfo? _activeDevice;
+        private string _activeTab = "device";
+
+        public SettingsView()
+        {
+            InitializeComponent();
+            btnBrowseMobile.Click += (_, _) => BrowseFolder(txtMobilePath);
+            btnBrowseServer.Click += (_, _) => BrowseFolder(txtServerPath);
+            SetupTabs();
+        }
+
+        private void SetupTabs()
+        {
+            List<Control> studioControls = Controls.Cast<Control>().ToList();
+            Controls.Clear();
+            AutoScroll = false;
+
+            _pnlStudioHost.Dock = DockStyle.Fill;
+            _pnlStudioHost.AutoScroll = true;
+            _pnlStudioHost.BackColor = Color.FromArgb(15, 17, 23);
+            _pnlStudioHost.Padding = new Padding(0, 12, 0, 12);
+            foreach (Control c in studioControls)
+            {
+                _pnlStudioHost.Controls.Add(c);
+            }
+
+            _pnlDeviceHost.Dock = DockStyle.Fill;
+            _pnlDeviceHost.BackColor = Color.FromArgb(15, 17, 23);
+
+            _lblPlaceholderTitle.AutoSize = true;
+            _lblPlaceholderTitle.Font = new Font("Segoe UI Semibold", 13F);
+            _lblPlaceholderTitle.ForeColor = Theme.TextPrimary;
+            _lblPlaceholderTitle.Location = new Point(24, 28);
+            _lblPlaceholderTitle.Visible = false;
+
+            _lblPlaceholderSub.AutoSize = true;
+            _lblPlaceholderSub.Font = new Font("Segoe UI", 9.5F);
+            _lblPlaceholderSub.ForeColor = Theme.TextMuted;
+            _lblPlaceholderSub.Location = new Point(24, 58);
+            _lblPlaceholderSub.Visible = false;
+
+            _pnlDeviceHost.Controls.Add(_lblPlaceholderTitle);
+            _pnlDeviceHost.Controls.Add(_lblPlaceholderSub);
+
+            _tabBar.Dock = DockStyle.Top;
+            _tabBar.Height = 46;
+            _tabBar.BackColor = Color.FromArgb(15, 17, 23);
+            _tabBar.Padding = new Padding(0, 0, 0, 8);
+            _tabBar.Paint += (_, e) =>
+            {
+                using Pen p = new(Theme.Border, 1);
+                e.Graphics.DrawLine(p, 0, _tabBar.Height - 1, _tabBar.Width, _tabBar.Height - 1);
+            };
+
+            _btnTabDevice.Text = "Cihaz Ayarları";
+            _btnTabDevice.Size = new Size(146, 34);
+            _btnTabDevice.Location = new Point(0, 2);
+            _btnTabDevice.BorderRadius = 9;
+            _btnTabDevice.BorderColor = Color.Transparent;
+            _btnTabDevice.Font = new Font("Segoe UI Semibold", 9.5F);
+            _btnTabDevice.Cursor = Cursors.Hand;
+            _btnTabDevice.Click += async (_, _) =>
+            {
+                SwitchTab("device");
+                if (_apiClient != null && !string.IsNullOrWhiteSpace(_serverProjectPath))
+                {
+                    await LoadContextAsync(_apiClient, _serverProjectPath, _serverPort, _activeDevice);
+                }
+            };
+
+            _btnTabStudio.Text = "PC Stüdyo";
+            _btnTabStudio.Size = new Size(132, 34);
+            _btnTabStudio.Location = new Point(154, 2);
+            _btnTabStudio.BorderRadius = 9;
+            _btnTabStudio.BorderColor = Color.Transparent;
+            _btnTabStudio.Font = new Font("Segoe UI Semibold", 9.5F);
+            _btnTabStudio.Cursor = Cursors.Hand;
+            _btnTabStudio.Click += (_, _) => SwitchTab("studio");
+
+            _tabBar.Controls.Add(_btnTabDevice);
+            _tabBar.Controls.Add(_btnTabStudio);
+
+            Controls.Add(_pnlDeviceHost);
+            Controls.Add(_pnlStudioHost);
+            Controls.Add(_tabBar);
+
+            SwitchTab("device");
+        }
+
+        private void SwitchTab(string tab)
+        {
+            _activeTab = tab;
+            bool isDevice = tab == "device";
+
+            _pnlDeviceHost.Visible = isDevice;
+            _pnlStudioHost.Visible = !isDevice;
+
+            _btnTabDevice.FillColor = isDevice ? Theme.Blue : Theme.BgSecondary;
+            _btnTabDevice.HoverColor = isDevice ? Theme.BlueHover : Theme.BgSecondaryHover;
+            _btnTabDevice.ForeColor = isDevice ? Theme.TextPrimary : Theme.TextMuted;
+
+            _btnTabStudio.FillColor = !isDevice ? Theme.Blue : Theme.BgSecondary;
+            _btnTabStudio.HoverColor = !isDevice ? Theme.BlueHover : Theme.BgSecondaryHover;
+            _btnTabStudio.ForeColor = !isDevice ? Theme.TextPrimary : Theme.TextMuted;
+        }
+
+        public async Task LoadContextAsync(StudioApiClient apiClient, string serverProjectPath, int serverPort, DeviceInfo? activeDevice)
+        {
+            _apiClient = apiClient;
+            _serverProjectPath = serverProjectPath;
+            _serverPort = serverPort;
+            _activeDevice = activeDevice;
+
+            if (_activeTab != "device")
+            {
+                return;
+            }
+
+            string uiFolder = string.IsNullOrWhiteSpace(serverProjectPath)
+                ? string.Empty
+                : Path.Combine(serverProjectPath, "studio-ui");
+            string entryFile = string.IsNullOrWhiteSpace(uiFolder)
+                ? string.Empty
+                : Path.Combine(uiFolder, "settings-editor.html");
+
+            if (string.IsNullOrWhiteSpace(entryFile) || !File.Exists(entryFile))
+            {
+                ShowPlaceholder(
+                    "Cihaz Ayarları Editörü Hazır Değil",
+                    "SirinduzDeckServer/studio-ui/settings-editor.html bulunamadı.");
+                return;
+            }
+
+            await EnsureWebViewAsync(uiFolder);
+            if (_webReady)
+            {
+                await PushContextToWebAsync();
+            }
+        }
+
+        public async Task UpdateActiveDeviceAsync(DeviceInfo? activeDevice, int serverPort)
+        {
+            _activeDevice = activeDevice;
+            _serverPort = serverPort;
+
+            if (_webReady)
+            {
+                await PushContextToWebAsync();
+            }
+        }
+
+        private async Task EnsureWebViewAsync(string uiFolder)
+        {
+            if (_initializing) return;
+
+            if (_webView != null && _webView.CoreWebView2 != null)
+            {
+                if (!string.Equals(_mappedFolder, uiFolder, StringComparison.OrdinalIgnoreCase))
+                {
+                    _mappedFolder = uiFolder;
+                    _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        VirtualHost,
+                        uiFolder,
+                        CoreWebView2HostResourceAccessKind.Allow);
+                    _webReady = false;
+                    _webView.CoreWebView2.Navigate($"https://{VirtualHost}/settings-editor.html");
+                }
+                ShowWebView();
+                return;
+            }
+
+            _initializing = true;
+            try
+            {
+                _webView = new WebView2
+                {
+                    Dock = DockStyle.Fill,
+                    DefaultBackgroundColor = Color.FromArgb(15, 17, 23)
+                };
+
+                _pnlDeviceHost.Controls.Add(_webView);
+                ShowWebView();
+
+                string userDataDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SirinduzDeckStudio",
+                    "WebView2");
+                Directory.CreateDirectory(userDataDir);
+
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
+                await _webView.EnsureCoreWebView2Async(env);
+
+                _webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                _webView.CoreWebView2.Settings.AreDevToolsEnabled = true;
+                _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+
+                _mappedFolder = uiFolder;
+                _webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    VirtualHost,
+                    uiFolder,
+                    CoreWebView2HostResourceAccessKind.Allow);
+
+                _webView.CoreWebView2.WebMessageReceived += CoreWebView2_WebMessageReceived;
+                _webView.CoreWebView2.Navigate($"https://{VirtualHost}/settings-editor.html");
+            }
+            catch (Exception ex)
+            {
+                ShowPlaceholder("WebView2 Başlatılamadı", ex.Message);
+            }
+            finally
+            {
+                _initializing = false;
+            }
+        }
+
+        private async void CoreWebView2_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(e.WebMessageAsJson);
+                JsonElement root = doc.RootElement;
+                string type = root.TryGetProperty("type", out JsonElement typeProp)
+                    ? typeProp.GetString() ?? string.Empty
+                    : string.Empty;
+
+                if (type == "ready")
+                {
+                    _webReady = true;
+                    await PushContextToWebAsync();
+                }
+                else if (type == "reloadProfile")
+                {
+                    await PushContextToWebAsync();
+                }
+                else if (type == "saveProfile")
+                {
+                    string requestId = root.TryGetProperty("requestId", out JsonElement reqProp)
+                        ? reqProp.GetString() ?? string.Empty
+                        : string.Empty;
+
+                    if (_apiClient == null || _activeDevice == null || !_activeDevice.Online)
+                    {
+                        PostToWeb(new
+                        {
+                            type = "saveResult",
+                            requestId,
+                            ok = false,
+                            error = "Ayarları değiştirmek için telefonun bağlı olması gerekir."
+                        });
+                        return;
+                    }
+
+                    if (!root.TryGetProperty("profile", out JsonElement profileEl))
+                    {
+                        PostToWeb(new { type = "saveResult", requestId, ok = false, error = "Profil verisi eksik." });
+                        return;
+                    }
+
+                    string payload = JsonSerializer.Serialize(new
+                    {
+                        profile = profileEl,
+                        source = "studio"
+                    }, JsonOptions);
+
+                    bool ok = await _apiClient.SaveProfileJsonAsync(_serverPort, _activeDevice.DeviceId, payload);
+                    PostToWeb(new
+                    {
+                        type = "saveResult",
+                        requestId,
+                        ok,
+                        updatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        error = ok ? string.Empty : "Sunucuya kaydedilemedi."
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                PostToWeb(new { type = "bridgeError", message = ex.Message });
+            }
+        }
+
+        private async Task PushContextToWebAsync()
+        {
+            if (!_webReady || _webView?.CoreWebView2 == null) return;
+
+            if (_apiClient == null || _activeDevice == null || !_activeDevice.Online)
+            {
+                PostToWeb(new
+                {
+                    type = "context",
+                    serverPort = _serverPort,
+                    device = _activeDevice,
+                    updatedAt = 0L,
+                    profile = (object?)null
+                });
+                return;
+            }
+
+            try
+            {
+                string? rawJson = await _apiClient.GetProfileJsonAsync(_serverPort, _activeDevice.DeviceId);
+                if (string.IsNullOrWhiteSpace(rawJson))
+                {
+                    PostToWeb(new
+                    {
+                        type = "context",
+                        serverPort = _serverPort,
+                        device = _activeDevice,
+                        updatedAt = 0L,
+                        profile = (object?)null,
+                        error = "Profil alınamadı. Sunucunun açık olduğundan emin olun."
+                    });
+                    return;
+                }
+
+                using JsonDocument doc = JsonDocument.Parse(rawJson);
+                JsonElement root = doc.RootElement;
+                long updatedAt = root.TryGetProperty("updatedAt", out JsonElement updProp) && updProp.ValueKind == JsonValueKind.Number
+                    ? updProp.GetInt64()
+                    : 0L;
+                JsonElement? profile = root.TryGetProperty("profile", out JsonElement profProp)
+                    ? profProp.Clone()
+                    : null;
+
+                PostToWeb(new
+                {
+                    type = "context",
+                    serverPort = _serverPort,
+                    device = _activeDevice,
+                    updatedAt,
+                    profile
+                });
+            }
+            catch (Exception ex)
+            {
+                PostToWeb(new
+                {
+                    type = "context",
+                    serverPort = _serverPort,
+                    device = _activeDevice,
+                    updatedAt = 0L,
+                    profile = (object?)null,
+                    error = ex.Message
+                });
+            }
+        }
+
+        private void PostToWeb(object payload)
+        {
+            if (_webView?.CoreWebView2 == null) return;
+            string json = JsonSerializer.Serialize(payload, JsonOptions);
+            _webView.CoreWebView2.PostWebMessageAsJson(json);
+        }
+
+        private void ShowWebView()
+        {
+            _lblPlaceholderTitle.Visible = false;
+            _lblPlaceholderSub.Visible = false;
+            if (_webView != null)
+            {
+                _webView.Visible = true;
+                _webView.BringToFront();
+            }
+        }
+
+        private void ShowPlaceholder(string title, string subtitle)
+        {
+            if (_webView != null) _webView.Visible = false;
+            _lblPlaceholderTitle.Text = title;
+            _lblPlaceholderSub.Text = subtitle;
+            _lblPlaceholderTitle.Visible = true;
+            _lblPlaceholderSub.Visible = true;
+            _lblPlaceholderTitle.BringToFront();
+            _lblPlaceholderSub.BringToFront();
+        }
+
+        public void LoadFromConfig(AppConfig config)
+        {
+            txtMobilePath.InputText = config.MobileProjectPath;
+            txtServerPath.InputText = config.ServerProjectPath;
+            numServerPort.Value = Math.Clamp(config.ServerPort, (int)numServerPort.Minimum, (int)numServerPort.Maximum);
+            chkDevMode.Checked = config.DeveloperMode;
+            chkAutoStartServer.Checked = config.AutoStartServer;
+            chkMinimizeToTray.Checked = config.MinimizeToTray;
+            chkStartWithWindows.Checked = config.StartWithWindows;
+        }
+
+        public void ApplyToConfig(AppConfig config)
+        {
+            config.MobileProjectPath = txtMobilePath.InputText.Trim();
+            config.ServerProjectPath = txtServerPath.InputText.Trim();
+            config.ServerPort = (int)numServerPort.Value;
+            config.DeveloperMode = chkDevMode.Checked;
+            config.AutoStartServer = chkAutoStartServer.Checked;
+            config.MinimizeToTray = chkMinimizeToTray.Checked;
+            config.StartWithWindows = chkStartWithWindows.Checked;
+        }
+
+        public void ShowSavedMessage(string text)
+        {
+            lblSettingsStatus.Text = text;
+            Task.Delay(2500).ContinueWith(_ =>
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke(() => lblSettingsStatus.Text = string.Empty);
+                }
+            });
+        }
+
+        private static void BrowseFolder(RadiusTextBox target)
+        {
+            using FolderBrowserDialog dlg = new();
+            if (Directory.Exists(target.InputText))
+            {
+                dlg.InitialDirectory = target.InputText;
+            }
+            if (dlg.ShowDialog() == DialogResult.OK)
+            {
+                target.InputText = dlg.SelectedPath;
+            }
+        }
+    }
+}

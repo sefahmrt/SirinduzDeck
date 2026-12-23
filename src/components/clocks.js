@@ -1,9 +1,7 @@
 import React from 'react';
 import { Text, View } from 'react-native';
+import { useClock } from '../utils/clock';
 
-/* ------------------------------------------------------------------ */
-/*  Saat çeşitleri                                                     */
-/* ------------------------------------------------------------------ */
 const pad2 = (n) => String(n).padStart(2, '0');
 
 function readTime(now, cfg) {
@@ -13,7 +11,10 @@ function readTime(now, cfg) {
   const s = d.getSeconds();
   const hh = cfg.h24 ? h : h % 12 || 12;
   return {
-    h, m, s, hh,
+    h,
+    m,
+    s,
+    hh,
     H: cfg.h24 ? pad2(hh) : String(hh),
     M: pad2(m),
     S: pad2(s),
@@ -32,7 +33,6 @@ function Sub({ t, cfg, st }) {
   );
 }
 
-/* ---- analog ---- */
 function Hand({ size, len, width, deg, color, tail = 0 }) {
   return (
     <View
@@ -61,16 +61,23 @@ function Hand({ size, len, width, deg, color, tail = 0 }) {
   );
 }
 
-/* merkezden r uzaklıkta, deg açısında box x box boyutunda konum */
 const polar = (size, r, deg, bw, bh = bw) => {
   const a = (deg * Math.PI) / 180;
-  return { position: 'absolute', left: size / 2 + r * Math.sin(a) - bw / 2, top: size / 2 - r * Math.cos(a) - bh / 2, width: bw, height: bh };
+  return {
+    position: 'absolute',
+    left: size / 2 + r * Math.sin(a) - bw / 2,
+    top: size / 2 - r * Math.cos(a) - bh / 2,
+    width: bw,
+    height: bh,
+  };
 };
 
 const ROMAN = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+const TWELVE = Array.from({ length: 12 }, (_, i) => i);
+const SIXTY = Array.from({ length: 60 }, (_, i) => i);
 
 function Analog({ iw, ih, t, cfg, variant, st, C, ACCENT }) {
-  const D = Math.max(60, Math.min(iw, ih));
+  const D = Math.max(54, Math.min(iw, ih));
   const hourDeg = ((t.h % 12) + t.m / 60) * 30;
   const minDeg = (t.m + t.s / 60) * 6;
   const minimal = variant === 'minimal';
@@ -82,7 +89,7 @@ function Analog({ iw, ih, t, cfg, variant, st, C, ACCENT }) {
         {!minimal && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: D, height: D, borderRadius: D / 2, borderWidth: 2, borderColor: C.line }} />
         )}
-        {Array.from({ length: 12 }).map((_, i) => {
+        {TWELVE.map((i) => {
           if (numbered) {
             return (
               <View key={i} style={[polar(D, D / 2 - fs * 1.15, i * 30, fs * 3, fs * 1.4), { alignItems: 'center', justifyContent: 'center' }]}>
@@ -114,44 +121,42 @@ function Analog({ iw, ih, t, cfg, variant, st, C, ACCENT }) {
   );
 }
 
-/* ---- noktalardan halkalar ---- */
 function Rings({ iw, ih, t, cfg, st, C, ACCENT }) {
-  const D = Math.max(70, Math.min(iw, ih));
-  const ring = (count, value, r, dot, color, key) =>
-    Array.from({ length: count }).map((_, i) => (
+  const D = Math.max(64, Math.min(iw, ih));
+  const ring = (arr, value, r, dot, color, key) =>
+    arr.map((i) => (
       <View
         key={`${key}${i}`}
-        style={[polar(D, r, (i * 360) / count, dot), { borderRadius: dot / 2, backgroundColor: i <= value ? color : C.sub, opacity: i <= value ? 1 : 0.18 }]}
+        style={[polar(D, r, (i * 360) / arr.length, dot), { borderRadius: dot / 2, backgroundColor: i <= value ? color : C.sub, opacity: i <= value ? 1 : 0.18 }]}
       />
     ));
   const hr = t.h % 12;
   return (
     <View style={st.center}>
       <View style={{ width: D, height: D, justifyContent: 'center', alignItems: 'center' }}>
-        {ring(60, t.m, D / 2 - 3, Math.max(2.5, D * 0.028), ACCENT, 'm')}
-        {ring(12, hr === 0 ? 11 : hr - 1, D / 2 - Math.max(11, D * 0.09), Math.max(4, D * 0.05), C.title, 'h')}
-        <Text style={[st.bigNum, { fontSize: D * 0.19, color: C.title }]}>{t.H}:{t.M}</Text>
+        {ring(SIXTY, t.m, D / 2 - 3, Math.max(2.5, D * 0.028), ACCENT, 'm')}
+        {ring(TWELVE, hr === 0 ? 11 : hr - 1, D / 2 - Math.max(11, D * 0.09), Math.max(4, D * 0.05), C.title, 'h')}
+        <Text style={[st.bigNum, { fontSize: Math.max(12, D * 0.19), color: C.title }]}>{t.H}:{t.M}</Text>
         {cfg.seconds ? <Text style={[st.num, { fontSize: Math.max(9, D * 0.09), color: ACCENT }]}>{t.S}</Text> : null}
       </View>
     </View>
   );
 }
 
-/* ---- çevirmeli (flip) ---- */
 function Flip({ iw, ih, t, cfg, st, C, ACCENT }) {
   const parts = cfg.seconds ? [t.H.padStart(2, '0'), t.M, t.S] : [t.H.padStart(2, '0'), t.M];
   const gap = 6;
-  const cw = (iw - gap * (parts.length - 1)) / parts.length;
-  const fs = Math.max(18, Math.min(cw * 0.66, ih * 0.52));
-  const ch = Math.min(ih - (cfg.h24 ? 0 : 20), fs * 1.5);
+  const cw = Math.max(26, (iw - gap * (parts.length - 1)) / parts.length);
+  const fs = Math.max(16, Math.min(cw * 0.64, ih * 0.5));
+  const ch = Math.max(32, Math.min(ih - (cfg.h24 ? 0 : 20), fs * 1.48));
   return (
     <View style={st.center}>
       <View style={{ flexDirection: 'row' }}>
         {parts.map((p, i) => (
-          <View key={i} style={{ width: cw, height: ch, marginLeft: i ? gap : 0, borderRadius: 10, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }}>
-            <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: ch / 2, backgroundColor: 'rgba(255,255,255,0.06)' }} />
-            <Text style={[st.bigNum, { fontSize: fs, color: i === 2 ? ACCENT : C.title }]} numberOfLines={1}>{p}</Text>
-            <View style={{ position: 'absolute', left: 0, right: 0, top: ch / 2 - 1, height: 2, backgroundColor: 'rgba(0,0,0,0.55)' }} />
+          <View key={i} style={{ width: cw, height: ch, marginLeft: i ? gap : 0, borderRadius: 10, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', overflow: 'hidden', borderWidth: 1, borderColor: C.line }}>
+            <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: ch / 2, backgroundColor: C.subtle }} />
+            <Text style={[st.bigNum, { fontSize: fs, color: i === 2 ? ACCENT : C.title }]} numberOfLines={1} adjustsFontSizeToFit>{p}</Text>
+            <View style={{ position: 'absolute', left: 0, right: 0, top: ch / 2 - 1, height: 1.5, backgroundColor: C.line }} />
           </View>
         ))}
       </View>
@@ -160,8 +165,6 @@ function Flip({ iw, ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-/* ---- 7 parçalı LCD ---- */
-//            a  b  c  d  e  f  g
 const SEG = ['1111110', '0110000', '1101101', '1111001', '0110011', '1011011', '1011111', '1110000', '1111111', '1111011'];
 
 function Digit({ n, w, h, on }) {
@@ -185,11 +188,11 @@ function Digit({ n, w, h, on }) {
   );
 }
 
-function Segment({ iw, ih, t, cfg, st, C, ACCENT }) {
+function Segment({ iw, ih, t, cfg, st, ACCENT }) {
   const text = `${t.H.padStart(2, '0')}${t.M}${cfg.seconds ? t.S : ''}`;
   const pairs = text.length / 2;
   const units = text.length + (pairs - 1) * 0.55 + pairs * 0.22;
-  const w = Math.min(iw / units, (ih * 0.78) / 1.8);
+  const w = Math.max(10, Math.min(iw / units, (ih * 0.78) / 1.8));
   const h = w * 1.8;
   const colon = (key) => (
     <View key={key} style={{ width: w * 0.55, height: h, alignItems: 'center', justifyContent: 'center' }}>
@@ -215,7 +218,6 @@ function Segment({ iw, ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-/* ---- nokta matris ---- */
 const FONT = [
   '111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
   '111100111001111', '111100111101111', '111001001001001', '111101111101111', '111101111001111',
@@ -223,7 +225,7 @@ const FONT = [
 
 function Dots({ iw, ih, t, cfg, st, C, ACCENT }) {
   const H = t.H.padStart(2, '0');
-  const cell = Math.min(iw / 18, ih / (cfg.h24 && !cfg.seconds ? 6 : 8));
+  const cell = Math.max(4, Math.min(iw / 18, ih / (cfg.h24 && !cfg.seconds ? 6 : 8)));
   const dot = cell * 0.78;
   const glyph = (ch, color, key) => (
     <View key={key} style={{ width: cell * 3, flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: cell * 0.45 }}>
@@ -252,10 +254,9 @@ function Dots({ iw, ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-/* ---- ikili (BCD) saat ---- */
 function Binary({ iw, ih, t, cfg, st, C, ACCENT }) {
   const digits = `${t.H.padStart(2, '0')}${t.M}${cfg.seconds ? t.S : ''}`.split('').map(Number);
-  const cell = Math.max(8, Math.min(iw / (digits.length + 1), (ih - 20) / 4));
+  const cell = Math.max(8, Math.min(iw / (digits.length + 1), Math.max(20, ih - 20) / 4));
   const dot = cell * 0.72;
   return (
     <View style={st.center}>
@@ -275,7 +276,6 @@ function Binary({ iw, ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-/* ---- yazıyla ---- */
 const ONES = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz'];
 const TENS = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli'];
 export const say = (n) => (n === 0 ? 'sıfır' : [TENS[Math.floor(n / 10)], ONES[n % 10]].filter(Boolean).join(' '));
@@ -284,7 +284,7 @@ const upper = (s) => s.toLocaleUpperCase('tr');
 function Words({ iw, ih, t, cfg, st, C, ACCENT }) {
   const lines = [say(cfg.h24 ? t.h : t.hh), t.m === 0 ? 'tam' : (t.m < 10 ? 'sıfır ' : '') + say(t.m)];
   const longest = Math.max(...lines.map((x) => x.length));
-  const fs = Math.max(13, Math.min(ih * 0.26, (iw / longest) * 1.45));
+  const fs = Math.max(12, Math.min(ih * 0.25, (iw / Math.max(1, longest)) * 1.42));
   return (
     <View style={{ flex: 1, justifyContent: 'center' }}>
       {lines.map((x, i) => (
@@ -297,14 +297,16 @@ function Words({ iw, ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-/* ---- sohbet dili: "üçü çeyrek geçiyor" ---- */
 const ACC = ['', 'biri', 'ikiyi', 'üçü', 'dördü', 'beşi', 'altıyı', 'yediyi', 'sekizi', 'dokuzu', 'onu', 'on biri', 'on ikiyi'];
 const DAT = ['', 'bire', 'ikiye', 'üçe', 'dörde', 'beşe', 'altıya', 'yediye', 'sekize', 'dokuza', 'ona', 'on bire', 'on ikiye'];
 
 export function fuzzyTime(h, m) {
   let r = Math.round(m / 5) * 5;
   let hour = h;
-  if (r === 60) { r = 0; hour += 1; }
+  if (r === 60) {
+    r = 0;
+    hour += 1;
+  }
   const cur = hour % 12 || 12;
   const next = (hour + 1) % 12 || 12;
   if (r === 0) return ['saat tam', say(cur)];
@@ -315,7 +317,7 @@ export function fuzzyTime(h, m) {
 
 function Fuzzy({ iw, ih, t, st, C, ACCENT }) {
   const [a, b] = fuzzyTime(t.h, t.m);
-  const fs = Math.max(13, Math.min(ih * 0.22, (iw / Math.max(a.length, b.length)) * 1.6));
+  const fs = Math.max(12, Math.min(ih * 0.22, (iw / Math.max(1, a.length, b.length)) * 1.55));
   return (
     <View style={st.center}>
       <Text style={[st.bigNum, { fontSize: fs, color: C.title, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit>{a}</Text>
@@ -325,14 +327,13 @@ function Fuzzy({ iw, ih, t, st, C, ACCENT }) {
   );
 }
 
-/* ---- çubuklu ---- */
 function Bars({ ih, t, cfg, st, C, ACCENT }) {
   const rows = [
     ['Saat', t.H, ((t.h % (cfg.h24 ? 24 : 12)) + t.m / 60) / (cfg.h24 ? 24 : 12)],
     ['Dakika', t.M, (t.m + t.s / 60) / 60],
   ];
   if (cfg.seconds) rows.push(['Saniye', t.S, t.s / 60]);
-  const fs = Math.max(15, Math.min(34, (ih / rows.length) * 0.5));
+  const fs = Math.max(14, Math.min(32, (ih / rows.length) * 0.46));
   return (
     <View style={{ flex: 1, justifyContent: 'space-around' }}>
       {rows.map(([label, value, p], i) => (
@@ -350,10 +351,12 @@ function Bars({ ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-export default function ClockWidget({ w, h, now, cfg, st, C, ACCENT }) {
+const ClockWidget = React.memo(function ClockWidget({ w, h, cfg, st, C, ACCENT }) {
+  const mode = cfg.seconds || cfg.style === 'segment' ? 'second' : 'minute';
+  const now = useClock(mode);
   const t = readTime(now, cfg);
-  const iw = w - 34;
-  const ih = h - 34;
+  const iw = Math.max(40, w - 28);
+  const ih = Math.max(40, h - 28);
   const props = { iw, ih, t, cfg, st, C, ACCENT };
 
   switch (cfg.style) {
@@ -379,17 +382,17 @@ export default function ClockWidget({ w, h, now, cfg, st, C, ACCENT }) {
     case 'bars':
       return <Bars {...props} />;
     case 'stacked': {
-      const fs = Math.max(24, Math.min(ih * 0.44, iw / 1.45));
+      const fs = Math.max(22, Math.min(ih * 0.43, iw / 1.48));
       return (
         <View style={st.center}>
-          <Text style={[st.bigNum, { fontSize: fs, lineHeight: fs * 0.98, color: C.title }]}>{t.H}</Text>
-          <Text style={[st.bigNum, { fontSize: fs, lineHeight: fs * 0.98, color: ACCENT }]}>{t.M}</Text>
+          <Text style={[st.bigNum, { fontSize: fs, lineHeight: fs * 0.98, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>{t.H}</Text>
+          <Text style={[st.bigNum, { fontSize: fs, lineHeight: fs * 0.98, color: ACCENT }]} numberOfLines={1} adjustsFontSizeToFit>{t.M}</Text>
           <Sub t={t} cfg={cfg} st={st} />
         </View>
       );
     }
     default: {
-      const fs = Math.max(24, Math.min(ih * 0.46, iw / 2.9));
+      const fs = Math.max(22, Math.min(ih * 0.45, iw / 2.85));
       return (
         <View style={st.center}>
           <Text style={[st.bigNum, { fontSize: fs, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
@@ -402,4 +405,6 @@ export default function ClockWidget({ w, h, now, cfg, st, C, ACCENT }) {
       );
     }
   }
-}
+});
+
+export default ClockWidget;

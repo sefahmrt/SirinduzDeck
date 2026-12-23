@@ -1,25 +1,19 @@
 const robot = require('robotjs');
 const { exec, execFile, spawn } = require('child_process');
-const os = require('os');
 const fs = require('fs');
-const path = require('path');
+const os = require('os');
 const https = require('https');
 const crypto = require('crypto');
 
-/* ------------------------------------------------------------------ */
-/*  Ayarlar                                                             */
-/* ------------------------------------------------------------------ */
-const MOUSE_STEP = 25; // fare yön tuşu başına piksel
-const SCROLL_STEP = 120; // bir tekerlek çentiği (Windows WHEEL_DELTA)
+const MOUSE_STEP = 25;
+const SCROLL_STEP = 120;
+const GB_BYTES = 1073741824;
+const TOTAL_MEM_GB = Math.round((os.totalmem() / GB_BYTES) * 10) / 10;
+const CPU_CORES = os.cpus().length;
+const HOSTNAME = os.hostname();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const two = (n) => String(n).padStart(2, '0');
-
-/* ------------------------------------------------------------------ */
-/*  PowerShell yardımcıları                                             */
-/*  Komutlar -EncodedCommand ile gönderilir → tırnak/kaçış sorunu yok   */
-/* ------------------------------------------------------------------ */
-// PowerShell tek tırnaklı string
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 const PS_HEAD =
@@ -39,7 +33,6 @@ function psArgs(command) {
   ];
 }
 
-// Sonucu beklemeden çalıştırır (uyku, ekran kapatma gibi)
 function psRun(command) {
   const child = execFile('powershell.exe', psArgs(command), { windowsHide: true }, (err, stdout, stderr) => {
     if (err) console.error('PowerShell hatası:', String(stderr || err.message).trim().slice(0, 300));
@@ -47,7 +40,6 @@ function psRun(command) {
   if (child.stdin) child.stdin.end();
 }
 
-// Çıktıyı döndürür; hata olursa reject eder
 function psExec(command, timeout = 15000) {
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -63,7 +55,6 @@ function psExec(command, timeout = 15000) {
   });
 }
 
-// cmd komutu çalıştırıp çıktıyı döndürür
 function execP(cmd, timeout = 10000) {
   return new Promise((resolve, reject) => {
     exec(cmd, { windowsHide: true, encoding: 'utf8', timeout }, (err, stdout, stderr) => {
@@ -77,7 +68,6 @@ function execP(cmd, timeout = 10000) {
   });
 }
 
-// Uygulama / belge / URL açan komut. Açılamazsa telefonda hata bildirimi çıkar.
 const launch = (label, script) => async () => {
   try {
     await psExec(`$ErrorActionPreference='Stop';${script}`, 15000);
@@ -87,17 +77,55 @@ const launch = (label, script) => async () => {
   }
 };
 const start = (label, target, extra = '') => launch(label, `Start-Process ${q(target)} ${extra}`);
-// shell: klasörleri (boşluk içerenler dahil) explorer ile aç
 const shellFolder = (label, shell) =>
   launch(label, `Start-Process 'explorer.exe' -ArgumentList ${q('"' + shell + '"')}`);
-// Önce birini dene, olmazsa diğerini
 const startOr = (label, first, second) =>
   launch(label, `try { Start-Process ${q(first)} } catch { Start-Process ${q(second)} }`);
 
-/* ------------------------------------------------------------------ */
-/*  Klavye / fare yardımcıları                                          */
-/* ------------------------------------------------------------------ */
-// Çoklu tuş kombinasyonu (örn: Ctrl + C). Hata olsa bile tuşlar basılı kalmaz.
+function validateTarget(raw) {
+  if (typeof raw !== 'string') {
+    throw new Error('Geçersiz hedef bilgisi');
+  }
+  const target = raw.trim();
+  if (!target) {
+    throw new Error('Hedef boş olamaz');
+  }
+  if (/[\x00-\x1f\x7f]/.test(target)) {
+    throw new Error('Hedef geçersiz karakterler içeriyor');
+  }
+  const isHttp = /^https?:\/\//i.test(target);
+  if (isHttp) {
+    let parsed;
+    try {
+      parsed = new URL(target);
+    } catch (e) {
+      throw new Error('Geçersiz web adresi (URL)');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Yalnızca http:// veya https:// adresleri açılabilir');
+    }
+    return { target: parsed.href, isUrl: true };
+  }
+  if (/^[a-z][a-z0-9+.-]+:/i.test(target)) {
+    throw new Error('Yalnızca http://, https:// adresleri veya yerel dosya/klasör yolları desteklenir');
+  }
+  if (!fs.existsSync(target)) {
+    throw new Error('Dosya veya klasör bulunamadı');
+  }
+  return { target, isUrl: false };
+}
+
+async function openTarget(raw) {
+  const { target, isUrl } = validateTarget(raw);
+  try {
+    await psExec(`$ErrorActionPreference='Stop';Start-Process -FilePath ${q(target)}`, 15000);
+    return isUrl ? 'Bağlantı açıldı' : 'Açıldı';
+  } catch (e) {
+    console.error('Hedef açılamadı:', e.message.slice(0, 300));
+    throw new Error('Hedef açılamadı');
+  }
+}
+
 function keyCombo(modifiers, key) {
   const pressed = [];
   try {
@@ -116,7 +144,6 @@ const combo = (mods, key) => () => {
 const tap = (key) => () => {
   robot.keyTap(key);
 };
-// VS Code'daki iki aşamalı kısayollar (Ctrl+K, sonra ...)
 const chord = (second) => async () => {
   keyCombo(['control'], 'k');
   await sleep(150);
@@ -146,30 +173,152 @@ const dateTR = (d) => `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullY
 const timeHM = (d) => `${two(d.getHours())}:${two(d.getMinutes())}`;
 const dateISO = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 
-/* ------------------------------------------------------------------ */
-/*  Sistem durumu (CPU / RAM / pil) — App.js'in /stats isteği için      */
-/* ------------------------------------------------------------------ */
+const KEEP_AWAKE_SCRIPT = [
+  "Add-Type -Namespace Win32 -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint esFlags);';",
+  '[void][Win32.Power]::SetThreadExecutionState(0x80000003);',
+  'while ($true) { Start-Sleep -Seconds 30; [void][Win32.Power]::SetThreadExecutionState(0x80000003) }',
+].join(' ');
+
+const MIC_MUTE_PS = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+[ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISDMicEndpointVolume {
+  int RegisterControlChangeNotify(IntPtr p);
+  int UnregisterControlChangeNotify(IntPtr p);
+  int GetChannelCount(out uint n);
+  int SetMasterVolumeLevel(float l, ref Guid g);
+  int SetMasterVolumeLevelScalar(float l, ref Guid g);
+  int GetMasterVolumeLevel(out float l);
+  int GetMasterVolumeLevelScalar(out float l);
+  int SetChannelVolumeLevel(uint c, float l, ref Guid g);
+  int SetChannelVolumeLevelScalar(uint c, float l, ref Guid g);
+  int GetChannelVolumeLevel(uint c, out float l);
+  int GetChannelVolumeLevelScalar(uint c, out float l);
+  int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid g);
+  int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
+}
+
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISDMicDevice {
+  int Activate(ref Guid iid, uint ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+}
+
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ISDMicEnumerator {
+  int EnumAudioEndpoints(int flow, int state, out IntPtr devs);
+  int GetDefaultAudioEndpoint(int flow, int role, out ISDMicDevice dev);
+}
+
+public static class SDMicToggle {
+  [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint ctx, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+  public static int Toggle() {
+    ISDMicEnumerator en = null;
+    try {
+      Guid clsid = new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E");
+      Guid iidEn = typeof(ISDMicEnumerator).GUID;
+      object eo;
+      if (CoCreateInstance(ref clsid, IntPtr.Zero, 23, ref iidEn, out eo) != 0) return -1;
+      en = (ISDMicEnumerator)eo;
+      int targetMute = -1;
+      int[] roles = new int[] { 0, 2 };
+      for (int i = 0; i < roles.Length; i++) {
+        ISDMicDevice dev = null;
+        object o = null;
+        try {
+          if (en.GetDefaultAudioEndpoint(1, roles[i], out dev) != 0 || dev == null) continue;
+          Guid iid = typeof(ISDMicEndpointVolume).GUID;
+          if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) continue;
+          ISDMicEndpointVolume ep = (ISDMicEndpointVolume)o;
+          if (targetMute == -1) {
+            bool cur;
+            if (ep.GetMute(out cur) != 0) continue;
+            targetMute = cur ? 0 : 1;
+          }
+          Guid ctxGuid = Guid.Empty;
+          ep.SetMute(targetMute == 1, ref ctxGuid);
+        } finally {
+          if (o != null) Marshal.ReleaseComObject(o);
+          if (dev != null) Marshal.ReleaseComObject(dev);
+        }
+      }
+      return targetMute;
+    } catch {
+      return -1;
+    } finally {
+      if (en != null) Marshal.ReleaseComObject(en);
+    }
+  }
+}
+'@
+[SDMicToggle]::Toggle()
+`;
+
+async function toggleMicMute() {
+  const out = await psExec(MIC_MUTE_PS, 10000);
+  if (out === '1') return 'Mikrofon sessize alındı';
+  if (out === '0') return 'Mikrofon açıldı';
+  throw new Error('Mikrofon bulunamadı');
+}
+
+let keepAwakePs = null;
+
+function stopKeepAwake() {
+  if (!keepAwakePs) return;
+  try {
+    keepAwakePs.kill();
+  } catch (e) {}
+  keepAwakePs = null;
+}
+
+function toggleKeepAwake() {
+  if (keepAwakePs) {
+    stopKeepAwake();
+    return 'Uyanık tutma kapatıldı';
+  }
+  keepAwakePs = spawn('powershell.exe', psArgs(KEEP_AWAKE_SCRIPT), { windowsHide: true });
+  keepAwakePs.on('error', () => {
+    keepAwakePs = null;
+  });
+  keepAwakePs.on('exit', () => {
+    keepAwakePs = null;
+  });
+  return 'Uyanık tutma açıldı';
+}
+
 let cpuPrev = os.cpus();
 let cpuPct = 0;
 let battery = null;
 let noBattery = false;
-let disk = null; // { used, total, percent } (GB) — sistem sürücüsü
+let disk = null;
+let batteryInFlight = false;
+let diskInFlight = false;
 
 function sampleCpu() {
   const cur = os.cpus();
   let idle = 0;
   let total = 0;
-  cur.forEach((c, i) => {
+  for (let i = 0; i < cur.length; i++) {
+    const c = cur[i];
     const p = cpuPrev[i];
-    if (!p) return;
-    for (const k of Object.keys(c.times)) total += c.times[k] - p.times[k];
+    if (!p) continue;
+    total +=
+      (c.times.user - p.times.user) +
+      (c.times.nice - p.times.nice) +
+      (c.times.sys - p.times.sys) +
+      (c.times.idle - p.times.idle) +
+      (c.times.irq - p.times.irq);
     idle += c.times.idle - p.times.idle;
-  });
+  }
   cpuPrev = cur;
   if (total > 0) cpuPct = Math.max(0, Math.min(100, Math.round(100 * (1 - idle / total))));
 }
 
 async function sampleBattery() {
+  if (batteryInFlight || noBattery) return;
+  batteryInFlight = true;
   try {
     const out = await psExec(
       "$b = Get-CimInstance Win32_Battery | Select-Object -First 1; if ($b) { [string]$b.EstimatedChargeRemaining + '|' + [string]$b.BatteryStatus }"
@@ -180,14 +329,17 @@ async function sampleBattery() {
       battery = { percent: Number(m[1]), charging: [2, 3, 6, 7, 8, 9].includes(status) };
     } else {
       battery = null;
-      noBattery = true; // masaüstü bilgisayar: tekrar tekrar sorma
+      noBattery = true;
     }
   } catch (e) {
-    /* sessizce geç */
+  } finally {
+    batteryInFlight = false;
   }
 }
 
 async function sampleDisk() {
+  if (diskInFlight) return;
+  diskInFlight = true;
   try {
     const out = await psExec(
       "$d = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.DeviceID -eq $env:SystemDrive } | Select-Object -First 1; if ($d) { [string]$d.Size + '|' + [string]$d.FreeSpace }"
@@ -196,33 +348,28 @@ async function sampleDisk() {
     if (m) {
       const t = Number(m[1]);
       const f = Number(m[2]);
-      const gb = (n) => Math.round((n / 1073741824) * 10) / 10;
+      const gb = (n) => Math.round((n / GB_BYTES) * 10) / 10;
       if (t > 0) disk = { used: gb(t - f), total: gb(t), percent: Math.round((100 * (t - f)) / t) };
     }
   } catch (e) {
-    /* sessizce geç */
+  } finally {
+    diskInFlight = false;
   }
 }
 
 function getStats() {
-  const total = os.totalmem();
-  const free = os.freemem();
-  const gb = (n) => Math.round((n / 1073741824) * 10) / 10;
+  const used = os.totalmem() - os.freemem();
   return {
     cpu: cpuPct,
-    ramUsed: gb(total - free),
-    ramTotal: gb(total),
+    ramUsed: Math.round((used / GB_BYTES) * 10) / 10,
+    ramTotal: TOTAL_MEM_GB,
     battery,
     disk,
     uptime: Math.floor(os.uptime()),
-    cores: os.cpus().length,
-    host: os.hostname(),
+    cores: CPU_CORES,
+    host: HOSTNAME,
   };
 }
-
-/* ------------------------------------------------------------------ */
-/*  SES: NirCmd + Gecikme Önleyici (Debounce) Sistem Kontrolü        */
-/* ------------------------------------------------------------------ */
 
 function execQuiet(cmd, timeout = 3000) {
   return new Promise((resolve) => {
@@ -234,7 +381,8 @@ function execQuiet(cmd, timeout = 3000) {
 }
 
 let volRunning = false;
-let volNext = null; // beklerken gelen en son istenen değer
+let volNext = null;
+let volCallback = null;
 
 async function pumpVolume() {
   if (volRunning) return;
@@ -244,9 +392,14 @@ async function pumpVolume() {
       const target = volNext;
       volNext = null;
       await execQuiet(`nircmd.exe setsysvolume ${Math.round((target / 100) * 65535)}`);
+      if (target <= 0) {
+        await execQuiet('nircmd.exe mutesysvolume 1');
+      } else {
+        await execQuiet('nircmd.exe mutesysvolume 0');
+      }
     }
   } finally {
-    volRunning = false; // ne olursa olsun kilit açılır
+    volRunning = false;
   }
 }
 
@@ -259,20 +412,12 @@ async function volumeStep(delta) {
 async function volumeSet(percent) {
   const p = Math.max(0, Math.min(100, Math.round(Number(percent))));
   if (!Number.isFinite(p)) return;
-  volNext = p; // araya girenler atlanır, en sonuncusu mutlaka uygulanır
+  volNext = p;
+  if (typeof volCallback === 'function') volCallback(p);
   pumpVolume();
   return `Ses %${p}`;
-  
 }
 
-function startAudioWorker() {
-  console.log('[ses] NirCmd optimize altyapı hazır.');
-}
-
-
-/* ------------------------------------------------------------------ */
-/*  Bilgi yardımcıları                                                  */
-/* ------------------------------------------------------------------ */
 function localIps() {
   const all = [];
   const nets = os.networkInterfaces();
@@ -299,13 +444,9 @@ function httpsGet(url, timeout = 4000) {
   });
 }
 
-/* ------------------------------------------------------------------ */
-/*  Aksiyon tablosu: id → fonksiyon                                     */
-/*  Fonksiyon bir metin döndürürse telefonda bildirim olarak görünür;   */
-/*  hata fırlatırsa hata mesajı bildirim olur.                          */
-/* ------------------------------------------------------------------ */
 function createActions(ctx = {}) {
   const dirSign = ctx.scrollUp === -1 ? -1 : 1;
+  if (typeof ctx.onVolumeChanged === 'function') volCallback = ctx.onVolumeChanged;
   const scroll = (dir) => () => {
     robot.scrollMouse(0, dir * dirSign * SCROLL_STEP);
   };
@@ -314,7 +455,7 @@ function createActions(ctx = {}) {
   const web = (label, url) => start(label, url);
 
   return {
-    /* --- MEDYA & SES --- */
+    open_target: (target) => openTarget(target),
     play_pause: tap('audio_play'),
     next: tap('audio_next'),
     prev: tap('audio_prev'),
@@ -322,13 +463,13 @@ function createActions(ctx = {}) {
     vol_up: tap('audio_vol_up'),
     vol_down: tap('audio_vol_down'),
     tool_mute: tap('audio_mute'),
+    mic_mute: () => toggleMicMute(),
     vol_up5: () => volumeStep(5),
     vol_down5: () => volumeStep(-5),
     vol_min: () => volumeSet(0),
     vol_max: () => volumeSet(100),
     vol_set: (val) => volumeSet(val),
 
-    /* --- YOUTUBE (tarayıcıda YouTube sekmesi açıkken) --- */
     yt_play: tap('k'),
     yt_seek_back: tap('j'),
     yt_seek_fwd: tap('l'),
@@ -339,7 +480,6 @@ function createActions(ctx = {}) {
     yt_theater: tap('t'),
     yt_mute: tap('m'),
 
-    /* --- SİSTEM GÜÇ --- */
     lock: () => {
       exec('rundll32.exe user32.dll,LockWorkStation', { windowsHide: true });
     },
@@ -387,7 +527,6 @@ function createActions(ctx = {}) {
       }
     },
 
-    /* --- WINDOWS KISAYOLLARI --- */
     start_menu: tap('command'),
     show_desktop: combo(['command'], 'd'),
     task_view: combo(['command'], 'tab'),
@@ -407,7 +546,6 @@ function createActions(ctx = {}) {
     game_bar: combo(['command'], 'g'),
     quick_link: combo(['command'], 'x'),
 
-    /* --- PENCERE YÖNETİMİ --- */
     win_left: combo(['command'], 'left'),
     win_right: combo(['command'], 'right'),
     win_up: combo(['command'], 'up'),
@@ -423,7 +561,6 @@ function createActions(ctx = {}) {
     fullscreen: tap('f11'),
     close_window: combo(['alt'], 'f4'),
 
-    /* --- DÜZENLEME --- */
     copy: combo(['control'], 'c'),
     paste: combo(['control'], 'v'),
     cut: combo(['control'], 'x'),
@@ -441,7 +578,6 @@ function createActions(ctx = {}) {
     italic: combo(['control'], 'i'),
     underline: combo(['control'], 'u'),
 
-    /* --- TEMEL TUŞLAR --- */
     esc: tap('escape'),
     key_enter: tap('enter'),
     key_backspace: tap('backspace'),
@@ -457,7 +593,6 @@ function createActions(ctx = {}) {
     key_pgup: tap('pageup'),
     key_pgdn: tap('pagedown'),
 
-    /* --- TARAYICI --- */
     tab_new: combo(['control'], 't'),
     tab_close: combo(['control'], 'w'),
     tab_reopen: combo(['control', 'shift'], 't'),
@@ -481,7 +616,6 @@ function createActions(ctx = {}) {
     view_source: combo(['control'], 'u'),
     tab_search: combo(['control', 'shift'], 'a'),
 
-    /* --- WEB --- */
     web_google: web('Google', 'https://google.com'),
     web_youtube: web('YouTube', 'https://youtube.com'),
     web_github: web('GitHub', 'https://github.com'),
@@ -491,7 +625,6 @@ function createActions(ctx = {}) {
     web_translate: web('Çeviri', 'https://translate.google.com'),
     web_claude: web('Claude', 'https://claude.ai'),
 
-    /* --- UYGULAMALAR --- */
     app_spotify: start('Spotify', 'spotify:'),
     app_chrome: start('Chrome', 'chrome'),
     app_code: start('VS Code', 'code', '-WindowStyle Hidden'),
@@ -525,17 +658,15 @@ function createActions(ctx = {}) {
     launch_vettakip: start('VetTakip', 'C:\\Projeler\\VetTakip\\bin\\Debug\\VetTakip.exe'),
     launch_unity: start('Unity Hub', 'C:\\Program Files\\Unity Hub\\Unity Hub.exe'),
 
-    /* --- ARAÇLAR --- */
-    tool_shot: combo(['command', 'shift'], 's'), // alan seçerek ekran görüntüsü
-    shot_full: tap('printscreen'), // tüm ekran → panoya
-    shot_window: combo(['alt'], 'printscreen'), // aktif pencere → panoya
-    shot_save: combo(['command'], 'printscreen'), // tüm ekran → Resimler\Ekran Görüntüleri
+    tool_shot: combo(['command', 'shift'], 's'),
+    shot_full: tap('printscreen'),
+    shot_window: combo(['alt'], 'printscreen'),
+    shot_save: combo(['command'], 'printscreen'),
     app_snip: start('Kesme Aracı', 'snippingtool'),
-    screen_record: combo(['command', 'alt'], 'r'), // Xbox Game Bar kaydı aç/kapat
+    screen_record: combo(['command', 'alt'], 'r'),
     osk: start('Ekran Klavyesi', 'osk'),
     narrator: combo(['command', 'control'], 'enter'),
 
-    /* --- KLASÖRLER --- */
     folder_downloads: shellFolder('İndirilenler', 'shell:Downloads'),
     folder_documents: shellFolder('Belgeler', 'shell:Personal'),
     folder_desktop: shellFolder('Masaüstü', 'shell:Desktop'),
@@ -560,7 +691,6 @@ function createActions(ctx = {}) {
       }
     },
 
-    /* --- WINDOWS AYARLARI --- */
     set_display: setting('Ekran ayarları', 'display'),
     set_sound: setting('Ses ayarları', 'sound'),
     set_bluetooth: setting('Bluetooth ayarları', 'bluetooth'),
@@ -584,7 +714,6 @@ function createActions(ctx = {}) {
     set_privacy: setting('Gizlilik ayarları', 'privacy'),
     set_about: setting('Hakkında', 'about'),
 
-    /* --- YÖNETİM ARAÇLARI --- */
     ctl_devmgr: start('Aygıt Yöneticisi', 'devmgmt.msc'),
     ctl_disk: start('Disk Yönetimi', 'diskmgmt.msc'),
     ctl_services: start('Hizmetler', 'services.msc'),
@@ -606,7 +735,6 @@ function createActions(ctx = {}) {
     ctl_sysprops: start('Sistem Özellikleri', 'sysdm.cpl'),
     ctl_regedit: start('Kayıt Defteri', 'regedit'),
 
-    /* --- BİLGİ (sonuç telefonda bildirim olarak görünür) --- */
     info_ip_local: () => {
       const ips = localIps();
       return ips.length ? `Yerel IP: ${ips.join(' | ')}` : 'Yerel IP bulunamadı';
@@ -666,7 +794,7 @@ function createActions(ctx = {}) {
       const s = getStats();
       return `RAM: ${s.ramUsed} / ${s.ramTotal} GB (%${Math.round((100 * s.ramUsed) / s.ramTotal)})`;
     },
-    info_cpu: () => `İşlemci: %${cpuPct} kullanımda (${os.cpus().length} çekirdek)`,
+    info_cpu: () => `İşlemci: %${cpuPct} kullanımda (${CPU_CORES} çekirdek)`,
     info_disk: async () => {
       try {
         const out = await psExec(
@@ -690,12 +818,11 @@ function createActions(ctx = {}) {
       try {
         user = os.userInfo().username;
       } catch (e) {}
-      return `Bilgisayar: ${os.hostname()}${user ? ' (' + user + ')' : ''}`;
+      return `Bilgisayar: ${HOSTNAME}${user ? ' (' + user + ')' : ''}`;
     },
     info_date: () =>
       new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
 
-    /* --- MAKRO (PC'de aktif olan yere yazar) --- */
     type_date: typeNow(() => dateTR(new Date())),
     type_time: typeNow(() => timeHM(new Date())),
     type_datetime: typeNow(() => `${dateTR(new Date())} ${timeHM(new Date())}`),
@@ -703,7 +830,6 @@ function createActions(ctx = {}) {
     type_timestamp: typeNow(() => String(Math.floor(Date.now() / 1000))),
     type_uuid: typeNow(() => crypto.randomUUID()),
 
-    /* --- SUNUM (PowerPoint / PDF / Slides) --- */
     ppt_start: tap('f5'),
     ppt_start_cur: combo(['shift'], 'f5'),
     ppt_prev: tap('left'),
@@ -714,7 +840,6 @@ function createActions(ctx = {}) {
     ppt_white: tap('w'),
     ppt_end: tap('escape'),
 
-    /* --- FARE --- */
     mouse_up: mouse(0, -MOUSE_STEP),
     mouse_down: mouse(0, MOUSE_STEP),
     mouse_left: mouse(-MOUSE_STEP, 0),
@@ -734,53 +859,209 @@ function createActions(ctx = {}) {
     scroll_up: scroll(1),
     scroll_down: scroll(-1),
 
-    /* --- VS CODE --- */
     code_palette: combo(['control', 'shift'], 'p'),
     code_quickopen: combo(['control'], 'p'),
     code_panel: combo(['control'], 'j'),
     code_sidebar: combo(['control'], 'b'),
     code_find_all: combo(['control', 'shift'], 'f'),
     code_format: combo(['shift', 'alt'], 'f'),
-    code_comment: chord(() => keyCombo(['control'], 'c')), // Ctrl+K Ctrl+C
-    code_uncomment: chord(() => keyCombo(['control'], 'u')), // Ctrl+K Ctrl+U
+    code_comment: chord(() => keyCombo(['control'], 'c')),
+    code_uncomment: chord(() => keyCombo(['control'], 'u')),
     code_goto_line: combo(['control'], 'g'),
     code_rename: tap('f2'),
     code_definition: tap('f12'),
     code_run: tap('f5'),
     code_stop: combo(['shift'], 'f5'),
-    code_save_all: chord(() => robot.keyTap('s')), // Ctrl+K S
+    code_save_all: chord(() => robot.keyTap('s')),
     code_line_up: combo(['alt'], 'up'),
     code_line_down: combo(['alt'], 'down'),
     code_dup_down: combo(['shift', 'alt'], 'down'),
     code_del_line: combo(['control', 'shift'], 'k'),
     code_extensions: combo(['control', 'shift'], 'x'),
     code_problems: combo(['control', 'shift'], 'm'),
-    code_zen: chord(() => robot.keyTap('z')), // Ctrl+K Z
+    code_zen: chord(() => robot.keyTap('z')),
   };
 }
 
-/* ------------------------------------------------------------------ */
-/*  Arka plan servisleri (sunucu açılırken bir kez başlatılır)          */
-/* ------------------------------------------------------------------ */
 let bgStarted = false;
+let bgTimers = [];
+
 function startBackground() {
   if (bgStarted) return;
   bgStarted = true;
-  setInterval(sampleCpu, 2000);
+  bgTimers.push(setInterval(sampleCpu, 2000));
   sampleBattery();
   sampleDisk();
-  setInterval(() => {
-    if (!noBattery) sampleBattery();
-  }, 60000);
-  setInterval(sampleDisk, 120000);
-  startAudioWorker();
+  bgTimers.push(
+    setInterval(() => {
+      if (!noBattery) sampleBattery();
+    }, 60000)
+  );
+  bgTimers.push(setInterval(sampleDisk, 120000));
+  console.log('[ses] NirCmd optimize altyapı hazır.');
 }
 
-process.on('exit', () => {
-  try {
-    if (keepAwakePs) keepAwakePs.kill();
-    if (audio.ps) audio.ps.kill();
-  } catch (e) {}
-});
+function stopBackground() {
+  bgTimers.forEach((t) => clearInterval(t));
+  bgTimers = [];
+  bgStarted = false;
+  stopKeepAwake();
+}
 
-module.exports = { createActions, psRun, psExec, getStats, startBackground };
+function psExecSta(command, timeout = 15000) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'powershell.exe',
+      ['-STA', ...psArgs(command)],
+      { windowsHide: true, timeout, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) return reject(new Error(String(stderr || err.message).trim() || 'PowerShell hatası'));
+        resolve(String(stdout).trim());
+      }
+    );
+    if (child.stdin) child.stdin.end();
+  });
+}
+
+async function getClipboard() {
+  const tmpImg = `${os.tmpdir()}\\sirinduzdeck-clip-read-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
+  const tmpFilesJson = `${os.tmpdir()}\\sirinduzdeck-clip-files-${Date.now()}-${Math.random().toString(36).slice(2)}.json`;
+  try {
+    const script = [
+      "$ErrorActionPreference='Stop'",
+      'Add-Type -AssemblyName System.Windows.Forms',
+      'Add-Type -AssemblyName System.Drawing',
+      'if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {',
+      '  $drop = [System.Windows.Forms.Clipboard]::GetFileDropList()',
+      '  $items = New-Object System.Collections.ArrayList',
+      '  $skippedFolders = 0',
+      '  foreach ($p in $drop) {',
+      '    if ([string]::IsNullOrWhiteSpace($p)) { continue }',
+      '    if ([System.IO.Directory]::Exists($p)) { $skippedFolders++; continue }',
+      '    if ([System.IO.File]::Exists($p)) {',
+      '      $fi = New-Object System.IO.FileInfo($p)',
+      '      $null = $items.Add([PSCustomObject]@{ name = $fi.Name; size = [int64]$fi.Length; ext = $fi.Extension.ToLowerInvariant(); path = $fi.FullName })',
+      '    }',
+      '  }',
+      '  $payload = [PSCustomObject]@{ files = @($items); skippedFolders = $skippedFolders } | ConvertTo-Json -Depth 4 -Compress',
+      `  [System.IO.File]::WriteAllText(${q(tmpFilesJson)}, $payload, (New-Object System.Text.UTF8Encoding($false)))`,
+      "  Write-Output '__FILES__'",
+      '  exit 0',
+      '}',
+      'if ([System.Windows.Forms.Clipboard]::ContainsImage()) {',
+      '  $img = [System.Windows.Forms.Clipboard]::GetImage()',
+      '  if ($null -ne $img) {',
+      "    $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }",
+      '    $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)',
+      '    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]80)',
+      `    $img.Save(${q(tmpImg)}, $enc, $ep)`,
+      '    $ep.Dispose()',
+      '    $img.Dispose()',
+      "    Write-Output '__IMG__'",
+      '    exit 0',
+      '  }',
+      '}',
+      '$t = Get-Clipboard -Raw',
+      "if ($null -eq $t) { '' } else { [string]$t }",
+    ].join(';');
+    const out = await psExecSta(script, 15000);
+    if (out === '__FILES__' && fs.existsSync(tmpFilesJson)) {
+      const raw = fs.readFileSync(tmpFilesJson, 'utf8');
+      const parsed = JSON.parse(raw);
+      const rawFiles = Array.isArray(parsed.files) ? parsed.files : (parsed.files ? [parsed.files] : []);
+      const files = rawFiles.map((f) => ({
+        name: String(f.name || ''),
+        size: Number(f.size) || 0,
+        ext: String(f.ext || ''),
+        path: String(f.path || ''),
+      })).filter((f) => f.path && f.name);
+      return {
+        type: 'files',
+        files,
+        skippedFolders: Number(parsed.skippedFolders) || 0,
+        imageBase64: null,
+        mime: null,
+        text: '',
+      };
+    }
+    if (out === '__IMG__' && fs.existsSync(tmpImg)) {
+      const buf = fs.readFileSync(tmpImg);
+      return {
+        type: 'image',
+        imageBase64: buf.toString('base64'),
+        mime: 'image/jpeg',
+        text: '',
+      };
+    }
+    return {
+      type: 'text',
+      text: out,
+      imageBase64: null,
+      mime: null,
+    };
+  } finally {
+    try {
+      if (fs.existsSync(tmpImg)) fs.unlinkSync(tmpImg);
+    } catch (e) {}
+    try {
+      if (fs.existsSync(tmpFilesJson)) fs.unlinkSync(tmpFilesJson);
+    } catch (e) {}
+  }
+}
+
+async function setClipboard(payload) {
+  if (typeof payload === 'object' && payload !== null && typeof payload.imageBase64 === 'string' && payload.imageBase64.length > 0) {
+    const cleanB64 = payload.imageBase64.replace(/^data:image\/[^;]+;base64,/i, '');
+    const buf = Buffer.from(cleanB64, 'base64');
+    const tmpImg = `${os.tmpdir()}\\sirinduzdeck-clip-write-${Date.now()}-${Math.random().toString(36).slice(2)}.img`;
+    try {
+      fs.writeFileSync(tmpImg, buf);
+      const script = [
+        "$ErrorActionPreference='Stop'",
+        'Add-Type -AssemblyName System.Windows.Forms',
+        'Add-Type -AssemblyName System.Drawing',
+        `$raw = [System.Drawing.Image]::FromFile(${q(tmpImg)})`,
+        '$bmp = New-Object System.Drawing.Bitmap($raw)',
+        '$raw.Dispose()',
+        '[System.Windows.Forms.Clipboard]::SetImage($bmp)',
+        '$bmp.Dispose()',
+      ].join(';');
+      await psExecSta(script, 15000);
+    } finally {
+      try {
+        if (fs.existsSync(tmpImg)) fs.unlinkSync(tmpImg);
+      } catch (e) {}
+    }
+    return;
+  }
+  const text = typeof payload === 'string' ? payload : (payload && payload.text);
+  if (typeof text !== 'string') {
+    throw new Error('Geçersiz pano verisi');
+  }
+  const tmpFile = `${os.tmpdir()}\\sirinduzdeck-clip-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`;
+  try {
+    fs.writeFileSync(tmpFile, text, 'utf8');
+    await psExec(
+      `$ErrorActionPreference='Stop';$s = [System.IO.File]::ReadAllText(${q(tmpFile)}, [System.Text.Encoding]::UTF8);Set-Clipboard -Value $s`,
+      10000
+    );
+  } finally {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch (e) {}
+  }
+}
+
+process.on('exit', stopBackground);
+
+module.exports = {
+  createActions,
+  openTarget,
+  psRun,
+  psExec,
+  getStats,
+  getClipboard,
+  setClipboard,
+  startBackground,
+  stopBackground,
+};

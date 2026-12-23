@@ -39,3 +39,19 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Visual Studio / .NET
+.vs/
+**/bin/
+**/obj/
+*.user
+*.suo
+*.tmp
+
+# SirinduzDeck yerel oturum ve cihaz verileri
+SirinduzDeckServer/sirinduzdeck-spotify.json
+SirinduzDeckServer/data/devices.json
+SirinduzDeckServer/macros.json
+SirinduzDeckServer/sirinduzdeck-settings.json
+SirinduzDeckServer/sirinduzdeck-tabs.json
+
