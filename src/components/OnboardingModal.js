@@ -6,11 +6,11 @@ import {
   StyleSheet,
   Text,
   View,
-  useColorScheme,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
+import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
 
 export const ONBOARDING_STORAGE_KEY = 'sirinduzdeck:onboarding_completed_v1';
@@ -98,7 +98,7 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
             {
               width: iconBoxSize,
               height: iconBoxSize,
-              borderRadius: 14,
+              borderRadius: 16,
               backgroundColor: palette.accentSoft,
               borderColor: palette.accentLine,
               marginBottom: isLand ? 0 : 22,
@@ -110,11 +110,11 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
         </View>
 
         <View style={{ flex: isLand ? 1 : 0, alignItems: isLand ? 'flex-start' : 'center', width: isLand ? undefined : '100%' }}>
-          <View style={[styles.stepPill, { backgroundColor: palette.pillBg, borderColor: palette.line }]}>
-            <Text style={[styles.stepText, { color: palette.sub, fontSize: r.fs(11.5, 10.5, 13) }]}>
-              {index + 1} / {total} · {item.badge}
-            </Text>
-          </View>
+            <View style={[styles.stepPill, { backgroundColor: palette.pillBg, borderColor: palette.line }]}>
+              <Text style={[styles.stepText, { color: palette.sub, fontSize: r.fs(11.5, 10.5, 13) }]}>
+                {index + 1} / {total} · {item.badge}
+              </Text>
+            </View>
 
           <Text
             style={[
@@ -152,44 +152,28 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
 });
 
 const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplete }) {
-  const scheme = useColorScheme();
+  const { C, ACCENT } = useTheme();
   const r = useResponsive();
   const listRef = useRef(null);
   const [index, setIndex] = useState(0);
   const indexRef = useRef(0);
   indexRef.current = index;
 
-  const isDark = scheme === 'dark';
   const palette = useMemo(
-    () =>
-      isDark
-        ? {
-            bg: '#111317',
-            card: '#1c1f26',
-            title: '#ffffff',
-            sub: '#94a3b8',
-            line: 'rgba(255,255,255,0.09)',
-            accent: '#0a84ff',
-            accentSoft: 'rgba(10,132,255,0.12)',
-            accentLine: 'rgba(10,132,255,0.28)',
-            pillBg: 'rgba(255,255,255,0.05)',
-            dotOff: 'rgba(255,255,255,0.22)',
-            onAccent: '#ffffff',
-          }
-        : {
-            bg: '#f2f4f7',
-            card: '#ffffff',
-            title: '#0f172a',
-            sub: '#475569',
-            line: 'rgba(15,23,42,0.11)',
-            accent: '#2563eb',
-            accentSoft: 'rgba(37,99,235,0.09)',
-            accentLine: 'rgba(37,99,235,0.24)',
-            pillBg: 'rgba(15,23,42,0.04)',
-            dotOff: 'rgba(15,23,42,0.20)',
-            onAccent: '#ffffff',
-          },
-    [isDark]
+    () => ({
+      bg: C.bg,
+      card: C.card,
+      title: C.title,
+      sub: C.sub,
+      line: C.hairline,
+      accent: ACCENT,
+      accentSoft: C.accentSoft,
+      accentLine: C.hairline,
+      pillBg: C.subtle,
+      dotOff: C.track || C.hairline,
+      onAccent: C.onAccent,
+    }),
+    [C, ACCENT]
   );
 
   const pageW = Math.max(1, r.width - r.insets.left - r.insets.right);
@@ -373,7 +357,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
                 backgroundColor: palette.accent,
                 opacity: pressed ? 0.85 : 1,
                 minWidth: r.isCompact ? 112 : 128,
-                height: r.isShortLandscape ? 42 : 46,
+                height: r.isShortLandscape ? 40 : 44,
               },
             ]}
           >
@@ -439,7 +423,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   card: {
-    borderRadius: 14,
+    borderRadius: 20,
     borderWidth: 1,
   },
   iconWell: {

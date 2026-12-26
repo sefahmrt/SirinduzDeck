@@ -718,7 +718,7 @@ export const LyricsBox = React.memo(function LyricsBox({
         >
           {lines.map((line, lineIdx) => {
             const active = lineIdx === idx;
-            const distance = Math.abs(lineIdx - idx);
+            const passed = lineIdx < idx;
             return (
               <Animated.Text
                 key={`${line.t}-${lineIdx}`}
@@ -746,7 +746,7 @@ export const LyricsBox = React.memo(function LyricsBox({
                     : {
                         fontSize: sideFont,
                         lineHeight: Math.round(sideFont * 1.42),
-                        opacity: distance === 1 ? 0.72 : 0.44,
+                        opacity: passed ? 0.8 : 0.38,
                         fontWeight: '500',
                         marginVertical: 8,
                         textAlign: 'left',
@@ -774,9 +774,9 @@ export const LyricsBox = React.memo(function LyricsBox({
               alignItems: 'center',
               paddingHorizontal: 14,
               paddingVertical: 10,
-              borderRadius: 12,
+              borderRadius: 999,
               borderWidth: 1,
-              borderColor: C.line,
+              borderColor: C.hairline,
               backgroundColor: C.card,
             }}
           >
@@ -814,8 +814,8 @@ const SpotifyTrackRow = React.memo(function SpotifyTrackRow({ item, index, isCur
           ? {
               flexDirection: 'row',
               alignItems: 'center',
-              paddingHorizontal: 12,
-              paddingVertical: 10,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
               backgroundColor: isCur ? C.accentSoft : 'transparent',
               borderBottomWidth: isLast ? 0 : 1,
               borderBottomColor: C.hairline,
@@ -823,9 +823,9 @@ const SpotifyTrackRow = React.memo(function SpotifyTrackRow({ item, index, isCur
           : {
               flexDirection: 'row',
               alignItems: 'center',
-              padding: 9,
+              padding: 10,
               marginBottom: 6,
-              borderRadius: 11,
+              borderRadius: 12,
               backgroundColor: isCur ? C.subtleStrong : C.key,
               borderWidth: isCur ? 1.5 : 1,
               borderColor: isCur ? ACCENT : C.line,
@@ -833,13 +833,13 @@ const SpotifyTrackRow = React.memo(function SpotifyTrackRow({ item, index, isCur
       }
     >
       {item.artwork ? (
-        <Image source={{ uri: item.artwork }} style={{ width: 42, height: 42, borderRadius: 7, backgroundColor: C.card }} />
+        <Image source={{ uri: item.artwork }} style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: C.card }} />
       ) : (
-        <View style={{ width: 42, height: 42, borderRadius: 7, backgroundColor: classicUi ? C.subtle : C.card, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: classicUi ? C.hairline : C.line }}>
+        <View style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: classicUi ? C.subtle : C.card, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: classicUi ? C.hairline : C.line }}>
           <Ionicons name="musical-note" size={18} color={isCur ? ACCENT : C.sub} />
         </View>
       )}
-      <View style={{ flex: 1, marginLeft: 10, marginRight: 8 }}>
+      <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
         <Text style={{ color: isCur ? ACCENT : C.title, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
           {item.title}
         </Text>
@@ -882,7 +882,7 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
 
   const padH = Math.max(12, r.insets.left + 10, r.insets.right + 10);
   const padV = Math.max(12, r.insets.top + 8, r.insets.bottom + 8);
-  const cardRadius = classicUi ? 13 : Math.min(shape.card, 24);
+  const cardRadius = classicUi ? 20 : Math.min(shape.card, 24);
   const borderCol = classicUi ? C.hairline : C.line;
 
   return (
@@ -894,7 +894,7 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', paddingHorizontal: padH, paddingVertical: padV, justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', paddingHorizontal: padH, paddingVertical: padV, justifyContent: 'center', alignItems: 'center' }}>
         <Pressable onPress={onClose} style={StyleSheet.absoluteFillObject} />
         <View
           style={{
@@ -911,33 +911,33 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
         >
           <View
             style={{
+              height: 52,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              paddingHorizontal: 14,
-              paddingVertical: 10,
-              backgroundColor: classicUi ? C.rail : C.card,
+              paddingHorizontal: 16,
+              backgroundColor: C.card,
               borderBottomWidth: 1,
               borderBottomColor: borderCol,
             }}
           >
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 8 }}>
               <Ionicons name="musical-notes" size={18} color={ACCENT} />
-              <Text style={{ color: C.title, fontSize: r.fs(15, 13.5, 17), fontWeight: '700', marginLeft: 8 }} numberOfLines={1}>
+              <Text style={{ color: C.title, fontSize: r.fs(16, 14, 17), fontWeight: '700', marginLeft: 8 }} numberOfLines={1}>
                 {(selectedPlaylist && selectedPlaylist.name) || listData.contextName || 'Liste'}
               </Text>
             </View>
             <Pressable
               onPress={onRefresh}
               hitSlop={8}
-              style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: classicUi ? C.subtle : C.key, borderWidth: 1, borderColor: borderCol, justifyContent: 'center', alignItems: 'center', marginRight: 8 }}
+              style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.subtle, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center', marginRight: 8 }}
             >
               <Ionicons name="refresh" size={16} color={C.sub} />
             </Pressable>
             <Pressable
               onPress={onClose}
               hitSlop={8}
-              style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: classicUi ? C.subtle : C.key, borderWidth: 1, borderColor: borderCol, justifyContent: 'center', alignItems: 'center' }}
+              style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.subtle, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}
             >
               <Ionicons name="close" size={18} color={C.sub} />
             </Pressable>

@@ -41,8 +41,8 @@ const IconPicker = React.memo(function IconPicker({ icon, onPick }) {
           margin: 4,
           borderRadius: 12,
           backgroundColor: C.key,
-          borderWidth: 1.5,
-          borderColor: icon === n ? ACCENT : C.line,
+          borderWidth: icon === n ? 1.5 : 1,
+          borderColor: icon === n ? ACCENT : C.hairline,
           justifyContent: 'center',
           alignItems: 'center',
         }}
@@ -329,7 +329,7 @@ const TabEditor = React.memo(function TabEditor({
             it.customIcon ? (
               <Image
                 source={{ uri: it.customIcon }}
-                style={{ width: 24, height: 24, borderRadius: 6 }}
+                style={{ width: 24, height: 24, borderRadius: 8 }}
                 resizeMode="cover"
               />
             ) : (
@@ -398,8 +398,8 @@ const TabEditor = React.memo(function TabEditor({
       <SafeAreaView style={ed.screen} edges={['top', 'bottom', 'left', 'right']}>
         {macroDraft ? (
           <View style={{ flex: 1 }}>
-            <View style={stackedHead ? { flexDirection: 'column', marginBottom: 10 } : [ed.head, { marginBottom: 10 }]}>
-              <Text style={[ed.hText, { fontSize: 16, fontWeight: '800', color: C.title, flex: stackedHead ? 0 : 1 }]}>
+            <View style={stackedHead ? { flexDirection: 'column', marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: C.hairline } : [ed.head, { minHeight: 52, marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: C.hairline }]}>
+              <Text style={[ed.hText, { fontSize: 16, fontWeight: '700', color: C.title, flex: stackedHead ? 0 : 1 }]}>
                 Makro Çalıştır
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: stackedHead ? 8 : 0 }}>
@@ -446,21 +446,21 @@ const TabEditor = React.memo(function TabEditor({
               </ScrollView>
             ) : (
               <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: C.sub, marginBottom: 6 }}>MAKRO SEÇİN</Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: C.artist, marginBottom: 8 }}>MAKRO SEÇİN</Text>
                 {liveMacros.length === 0 ? (
                   <View
                     style={{
                       padding: 16,
-                      borderRadius: 12,
+                      borderRadius: 16,
                       borderWidth: 1,
-                      borderColor: C.line,
-                      backgroundColor: C.key,
+                      borderColor: C.hairline,
+                      backgroundColor: C.card,
                       marginBottom: 14,
                       alignItems: 'center',
                     }}
                   >
                     <Ionicons name="git-network-outline" size={26} color={ACCENT} />
-                    <Text style={{ color: C.title, fontSize: 13.5, fontWeight: '700', marginTop: 6 }}>
+                    <Text style={{ color: C.title, fontSize: 14, fontWeight: '700', marginTop: 8 }}>
                       Henüz kayıtlı makro bulunmuyor
                     </Text>
                     <Text style={{ color: C.sub, fontSize: 12, textAlign: 'center', marginTop: 4 }}>
@@ -469,7 +469,7 @@ const TabEditor = React.memo(function TabEditor({
                     {onOpenMacroStudio && (
                       <Pressable
                         onPress={onOpenMacroStudio}
-                        style={[ed.hBtn, ed.hBtnPrimary, { marginTop: 10, marginLeft: 0 }]}
+                        style={[ed.hBtn, ed.hBtnPrimary, { marginTop: 12, marginLeft: 0 }]}
                       >
                         <Text style={[ed.hText, { color: C.onAccent }]}>Makro Stüdyosunu Aç</Text>
                       </Pressable>
@@ -487,14 +487,14 @@ const TabEditor = React.memo(function TabEditor({
                           style={{
                             flexDirection: 'row',
                             alignItems: 'center',
-                            paddingHorizontal: 13,
+                            paddingHorizontal: 14,
                             height: 40,
-                            borderRadius: 11,
+                            borderRadius: 12,
                             marginRight: 8,
                             marginBottom: 8,
                             backgroundColor: active ? col : C.key,
-                            borderWidth: 1.5,
-                            borderColor: active ? col : C.line,
+                            borderWidth: active ? 1.5 : 1,
+                            borderColor: active ? col : C.hairline,
                           }}
                         >
                           <Ionicons name={m.icon || 'git-network-outline'} size={17} color={active ? '#ffffff' : col} />
@@ -514,7 +514,7 @@ const TabEditor = React.memo(function TabEditor({
                   </View>
                 )}
 
-                <Text style={{ fontSize: 12, fontWeight: '700', color: C.sub, marginBottom: 6 }}>ETİKET VE SİMGE</Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: C.artist, marginBottom: 8 }}>ETİKET VE SİMGE</Text>
                 <View style={[ed.inputWrap, { flex: 0, marginRight: 0, marginBottom: 10 }]}>
                   <Pressable
                     onPress={() => setMacroIconPicking(true)}
@@ -538,8 +538,8 @@ const TabEditor = React.memo(function TabEditor({
           </View>
         ) : launcherDraft ? (
           <View style={{ flex: 1 }}>
-            <View style={stackedHead ? { flexDirection: 'column', marginBottom: 10 } : [ed.head, { marginBottom: 10 }]}>
-              <Text style={[ed.hText, { fontSize: 16, fontWeight: '800', color: C.title, flex: stackedHead ? 0 : 1 }]}>
+            <View style={stackedHead ? { flexDirection: 'column', marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: C.hairline } : [ed.head, { minHeight: 52, marginBottom: 12, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: C.hairline }]}>
+              <Text style={[ed.hText, { fontSize: 16, fontWeight: '700', color: C.title, flex: stackedHead ? 0 : 1 }]}>
                 Dosya / Klasör / URL Aç
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: stackedHead ? 8 : 0 }}>
@@ -586,7 +586,7 @@ const TabEditor = React.memo(function TabEditor({
               </ScrollView>
             ) : (
               <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: C.sub, marginBottom: 6 }}>ETİKET VE SİMGE</Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: C.artist, marginBottom: 8 }}>ETİKET VE SİMGE</Text>
                 <View style={[ed.inputWrap, { flex: 0, marginRight: 0, marginBottom: 14 }]}>
                   <Pressable
                     onPress={() => setLauncherIconPicking(true)}
@@ -606,7 +606,7 @@ const TabEditor = React.memo(function TabEditor({
                   />
                 </View>
 
-                <Text style={{ fontSize: 12, fontWeight: '700', color: C.sub, marginBottom: 6 }}>HEDEF (DOSYA / KLASÖR / URL)</Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 0.7, color: C.artist, marginBottom: 8 }}>HEDEF (DOSYA / KLASÖR / URL)</Text>
                 <View style={[ed.inputWrap, { flex: 0, marginRight: 0 }]}>
                   <Ionicons name="link-outline" size={20} color={C.sub} />
                   <TextInput

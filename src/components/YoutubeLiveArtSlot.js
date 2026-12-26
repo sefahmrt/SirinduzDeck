@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Image, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Image, StyleSheet } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
+import { Pressable } from './Press';
 
 const INIT_SCRIPT = `
   (function() {
@@ -200,14 +201,15 @@ const YoutubeLiveArtSlot = React.memo(function YoutubeLiveArtSlot({
       </View>
 
       {onToggleFullscreen ? (
-        <TouchableOpacity
+        <Pressable
           style={styles.fsBtn}
           onPress={onToggleFullscreen}
-          activeOpacity={0.8}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={fullscreen ? 'Tam ekrandan çık' : 'Tam ekran aç'}
         >
           <Ionicons name={fullscreen ? 'contract-outline' : 'expand-outline'} size={16} color="#fff" />
-        </TouchableOpacity>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -218,6 +220,7 @@ export default YoutubeLiveArtSlot;
 const styles = StyleSheet.create({
   wrap: {
     overflow: 'hidden',
+    borderRadius: 14,
     backgroundColor: '#000',
     position: 'relative',
   },
@@ -239,10 +242,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 8,
     bottom: 8,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: 'rgba(0,0,0,0.68)',
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    backgroundColor: 'rgba(9,11,15,0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 20,

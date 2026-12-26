@@ -5,12 +5,10 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -19,6 +17,8 @@ import * as Clipboard from 'expo-clipboard';
 import { File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
+import { Pressable } from './Press';
+import { useTheme } from '../themes/theme';
 import { getClipboard, getClipboardFileUrl, setClipboard } from '../utils/api';
 
 function formatFileSize(bytes) {
@@ -55,6 +55,7 @@ function sanitizeFileName(name, fallbackId) {
 export default function ClipboardModal({ visible, onClose, theme }) {
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
+  const ctxTheme = useTheme();
   const [pcType, setPcType] = useState('text');
   const [pcText, setPcText] = useState('');
   const [pcImageBase64, setPcImageBase64] = useState(null);
@@ -68,16 +69,20 @@ export default function ClipboardModal({ visible, onClose, theme }) {
   const [savingGallery, setSavingGallery] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  const ctxC = (ctxTheme && ctxTheme.C) || {};
   const c = theme || {};
-  const bg = c.card || c.surface || '#18181b';
-  const surface = c.cardAlt || c.surface2 || c.bg || '#09090b';
-  const border = c.border || 'rgba(255,255,255,0.12)';
-  const text = c.text || '#f4f4f5';
-  const muted = c.muted || c.sub || '#a1a1aa';
-  const accent = c.accent || '#3b82f6';
-  const accentText = c.accentText || '#ffffff';
-  const okColor = c.ok || c.green || '#22c55e';
-  const errColor = c.danger || c.red || '#ef4444';
+  const bg = ctxC.card || c.card || c.surface || '#151922';
+  const surface = ctxC.bg || c.cardAlt || c.surface2 || c.bg || '#090b0f';
+  const inputBg = ctxC.key || bg;
+  const subtleBg = ctxC.subtle || 'rgba(255,255,255,0.055)';
+  const border = ctxC.hairline || c.border || 'rgba(255,255,255,0.08)';
+  const text = ctxC.title || ctxC.text || c.text || '#f5f7fb';
+  const bodyText = ctxC.text || c.text || '#e4e8f0';
+  const muted = ctxC.sub || c.muted || c.sub || '#9ba3b4';
+  const accent = (ctxTheme && ctxTheme.ACCENT) || c.accent || '#3b82f6';
+  const accentText = ctxC.onAccent || c.accentText || '#ffffff';
+  const okColor = ctxC.green || c.ok || c.green || '#30d158';
+  const errColor = (ctxTheme && ctxTheme.RED) || c.danger || c.red || '#ff453a';
 
   const showFeedback = useCallback((msg, type = 'ok') => {
     setFeedback({ msg, type });
@@ -330,13 +335,13 @@ export default function ClipboardModal({ visible, onClose, theme }) {
               <Ionicons name="clipboard-outline" size={20} color={accent} />
               <Text style={[styles.title, { color: text }]}>Pano Senkronizasyonu</Text>
             </View>
-            <TouchableOpacity
+            <Pressable
               onPress={onClose}
-              style={[styles.closeBtn, { borderColor: border }]}
+              style={[styles.closeBtn, { backgroundColor: subtleBg, borderColor: border }]}
               hitSlop={8}
             >
               <Ionicons name="close" size={18} color={muted} />
-            </TouchableOpacity>
+            </Pressable>
           </View>
 
           <ScrollView
@@ -375,7 +380,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
               <View style={[styles.section, { backgroundColor: surface, borderColor: border }]}>
                 <Text style={[styles.sectionTitle, { color: text }]}>Telefondan PC'ye</Text>
 
-                <TouchableOpacity
+                <Pressable
                   onPress={handleSendPhoneClipboard}
                   disabled={sending}
                   style={[styles.primaryBtn, { backgroundColor: accent, opacity: sending ? 0.65 : 1 }]}
@@ -384,7 +389,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                   <Text style={[styles.primaryBtnText, { color: accentText }]}>
                     Telefon Panosunu PC'ye Gönder
                   </Text>
-                </TouchableOpacity>
+                </Pressable>
 
                 <TextInput
                   value={inputText}
@@ -396,46 +401,47 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                   textAlignVertical="top"
                   style={[
                     styles.input,
-                    { color: text, borderColor: border, backgroundColor: bg },
+                    { color: text, borderColor: border, backgroundColor: inputBg },
                   ]}
                 />
 
-                <TouchableOpacity
+                <Pressable
                   onPress={handleSendCustomText}
                   disabled={sending || !inputText.trim()}
                   style={[
                     styles.secondaryBtn,
                     {
-                      borderColor: accent,
+                      backgroundColor: subtleBg,
+                      borderColor: border,
                       opacity: sending || !inputText.trim() ? 0.5 : 1,
                     },
                   ]}
                 >
                   <Ionicons name="send-outline" size={15} color={accent} />
                   <Text style={[styles.secondaryBtnText, { color: accent }]}>Gönder</Text>
-                </TouchableOpacity>
+                </Pressable>
               </View>
 
               <View style={[styles.section, { backgroundColor: surface, borderColor: border }]}>
                 <View style={styles.sectionHeader}>
                   <Text style={[styles.sectionTitle, { color: text }]}>PC'den Telefona</Text>
-                  <TouchableOpacity
+                  <Pressable
                     onPress={fetchPcClipboard}
                     disabled={loadingPc}
-                    style={[styles.iconChip, { borderColor: border }]}
+                    style={[styles.iconChip, { backgroundColor: subtleBg, borderColor: border }]}
                   >
                     {loadingPc ? (
                       <ActivityIndicator size="small" color={accent} />
                     ) : (
                       <>
-                        <Ionicons name="refresh-outline" size={14} color={text} />
-                        <Text style={[styles.iconChipText, { color: text }]}>Yenile</Text>
+                        <Ionicons name="refresh-outline" size={14} color={bodyText} />
+                        <Text style={[styles.iconChipText, { color: bodyText }]}>Yenile</Text>
                       </>
                     )}
-                  </TouchableOpacity>
+                  </Pressable>
                 </View>
 
-                <View style={[styles.pcBox, { backgroundColor: bg, borderColor: border }]}>
+                <View style={[styles.pcBox, { backgroundColor: inputBg, borderColor: border }]}>
                   {loadingPc ? (
                     <Text style={[styles.pcText, { color: muted }]}>PC panosu yükleniyor...</Text>
                   ) : pcType === 'files' ? (
@@ -479,7 +485,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                                   </View>
                                 </View>
                                 <View style={styles.fileActions}>
-                                  <TouchableOpacity
+                                  <Pressable
                                     onPress={() => handleShareFile(file)}
                                     disabled={isBusy}
                                     style={[
@@ -503,15 +509,15 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                                         </Text>
                                       </>
                                     )}
-                                  </TouchableOpacity>
+                                  </Pressable>
                                   {file.isMedia ? (
-                                    <TouchableOpacity
+                                    <Pressable
                                       onPress={() => handleSaveFileToGallery(file)}
                                       disabled={isBusy}
                                       style={[
                                         styles.fileBtn,
                                         {
-                                          backgroundColor: surface,
+                                          backgroundColor: subtleBg,
                                           borderWidth: 1,
                                           borderColor: border,
                                           opacity: isBusy ? 0.6 : 1,
@@ -522,16 +528,16 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                                         <ActivityIndicator size="small" color={accent} />
                                       ) : (
                                         <>
-                                          <Ionicons name="download-outline" size={13} color={text} />
+                                          <Ionicons name="download-outline" size={13} color={bodyText} />
                                           <Text
-                                            style={[styles.fileBtnText, { color: text }]}
+                                            style={[styles.fileBtnText, { color: bodyText }]}
                                             numberOfLines={1}
                                           >
                                             Galeriye Kaydet
                                           </Text>
                                         </>
                                       )}
-                                    </TouchableOpacity>
+                                    </Pressable>
                                   ) : null}
                                 </View>
                               </View>
@@ -573,7 +579,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
 
                 {pcType === 'files' ? null : pcType === 'image' && pcImageBase64 ? (
                   <View style={styles.btnRow}>
-                    <TouchableOpacity
+                    <Pressable
                       onPress={handleCopyToPhone}
                       disabled={!hasPcContent || loadingPc || savingGallery}
                       style={[
@@ -589,15 +595,15 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                       <Text style={[styles.primaryBtnText, { color: accentText }]} numberOfLines={1}>
                         Telefona Kopyala
                       </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
+                    </Pressable>
+                    <Pressable
                       onPress={handleSaveToGallery}
                       disabled={!hasPcContent || loadingPc || savingGallery}
                       style={[
                         styles.secondaryBtn,
                         styles.flexBtn,
                         {
-                          backgroundColor: bg,
+                          backgroundColor: subtleBg,
                           borderColor: border,
                           opacity: !hasPcContent || loadingPc || savingGallery ? 0.5 : 1,
                         },
@@ -607,16 +613,16 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                         <ActivityIndicator size="small" color={accent} />
                       ) : (
                         <>
-                          <Ionicons name="download-outline" size={16} color={text} />
-                          <Text style={[styles.secondaryBtnText, { color: text }]} numberOfLines={1}>
+                          <Ionicons name="download-outline" size={16} color={bodyText} />
+                          <Text style={[styles.secondaryBtnText, { color: bodyText }]} numberOfLines={1}>
                             Galeriye Kaydet
                           </Text>
                         </>
                       )}
-                    </TouchableOpacity>
+                    </Pressable>
                   </View>
                 ) : (
-                  <TouchableOpacity
+                  <Pressable
                     onPress={handleCopyToPhone}
                     disabled={!hasPcContent || loadingPc}
                     style={[
@@ -631,7 +637,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                     <Text style={[styles.primaryBtnText, { color: accentText }]}>
                       Telefona Kopyala
                     </Text>
-                  </TouchableOpacity>
+                  </Pressable>
                 )}
               </View>
             </View>
@@ -645,22 +651,22 @@ export default function ClipboardModal({ visible, onClose, theme }) {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.62)',
+    backgroundColor: 'rgba(0,0,0,0.56)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 12,
   },
   card: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     overflow: 'hidden',
   },
   header: {
+    height: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 12,
     borderBottomWidth: 1,
   },
   titleRow: {
@@ -673,8 +679,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   closeBtn: {
-    width: 32,
-    height: 32,
+    width: 34,
+    height: 34,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
@@ -689,7 +695,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
@@ -707,7 +713,7 @@ const styles = StyleSheet.create({
   section: {
     flex: 1,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 12,
     gap: 10,
   },
@@ -722,12 +728,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   primaryBtn: {
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    borderRadius: 10,
-    paddingVertical: 10,
+    borderRadius: 12,
+    paddingVertical: 9,
     paddingHorizontal: 12,
   },
   primaryBtnText: {
@@ -735,13 +742,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   secondaryBtn: {
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 12,
   },
   secondaryBtnText: {
@@ -758,9 +766,9 @@ const styles = StyleSheet.create({
   },
   input: {
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 13,
     minHeight: 72,
   },
@@ -769,9 +777,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 32,
     minWidth: 68,
     justifyContent: 'center',
   },
@@ -781,7 +789,7 @@ const styles = StyleSheet.create({
   },
   pcBox: {
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 10,
     minHeight: 84,
     maxHeight: 170,
@@ -792,7 +800,7 @@ const styles = StyleSheet.create({
   },
   pcImageWrap: {
     width: '100%',
-    borderRadius: 8,
+    borderRadius: 10,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
@@ -837,12 +845,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   fileBtn: {
+    minHeight: 34,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 10,
   },
   fileBtnText: {
     fontSize: 12,

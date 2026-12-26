@@ -239,7 +239,7 @@ const SettingsPage = React.memo(function SettingsPage({
   settings, update, connected, stats, serverUrl, onResetAll, showToast, onOpenOnboarding,
   macrosCount = 0, onOpenMacroStudio, onStopMacro,
 }) {
-  const { C, ACCENT, RED, shape, classicUi } = useTheme();
+  const { C, ACCENT, RED, shape, classicUi, isLight } = useTheme();
   const scheme = useColorScheme();
   const r = useResponsive();
   const slim = r.width < 680;
@@ -247,7 +247,7 @@ const SettingsPage = React.memo(function SettingsPage({
   const px = !!(shape && shape.pixel);
   const sp = !!(shape && shape.skin === 'spider');
   const kit = !!(shape && isKit(shape.skin));
-  const R = (n) => (px ? 0 : classicUi ? Math.min(n, 12) : n);
+  const R = (n) => (px ? 0 : n);
   const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
 
   const [hex, setHex] = useState(settings.customAccent || '');
@@ -285,30 +285,40 @@ const SettingsPage = React.memo(function SettingsPage({
   const st = useMemo(
     () =>
       StyleSheet.create({
-        scroll: { padding: classicUi ? 14 : r.isCompact ? 10 : 12, paddingBottom: 32 },
-        groupWrap: { marginBottom: 16 },
+        scroll: { padding: classicUi ? 16 : r.isCompact ? 10 : 12, paddingBottom: 32 },
+        groupWrap: { marginBottom: 18 },
         groupHeader: {
           flexDirection: 'row',
           alignItems: 'center',
           marginLeft: 4,
-          marginBottom: 7,
+          marginBottom: 8,
         },
         groupHeaderText: {
           color: C.artist,
-          fontSize: r.fs(11.5, 10.5, 13),
+          fontSize: r.fs(11, 10.5, 12.5),
           fontWeight: '700',
           letterSpacing: 0.7,
+          textTransform: 'uppercase',
           marginLeft: 6,
         },
         card: {
           backgroundColor: C.card,
-          borderRadius: R(18),
+          borderRadius: classicUi ? 16 : R(18),
           borderWidth: 1,
           borderColor: classicUi ? C.hairline : C.line,
-          paddingHorizontal: classicUi ? 14 : r.isCompact ? 13 : 16,
+          paddingHorizontal: classicUi ? 16 : r.isCompact ? 13 : 16,
           paddingTop: classicUi ? 4 : 12,
           paddingBottom: classicUi ? 4 : 6,
           marginBottom: classicUi ? 0 : 12,
+          ...(classicUi && isLight
+            ? {
+                shadowColor: '#0F172A',
+                shadowOpacity: 0.04,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+                elevation: 1,
+              }
+            : null),
           ...(px ? { borderWidth: 3, borderTopWidth: 7, borderTopColor: '#5aa02c', borderLeftColor: '#8a5a33', borderRightColor: '#3a2412', borderBottomColor: '#24150a' } : null),
           ...(sp ? { borderWidth: 2, borderColor: '#02040c', borderTopWidth: 4, borderTopColor: '#e8222f', borderBottomWidth: 3, borderBottomColor: '#1d46c8' } : null),
         },
@@ -322,17 +332,18 @@ const SettingsPage = React.memo(function SettingsPage({
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          paddingVertical: classicUi ? 11 : 10,
-          borderTopWidth: StyleSheet.hairlineWidth,
+          minHeight: classicUi ? 48 : undefined,
+          paddingVertical: classicUi ? 12 : 10,
+          borderTopWidth: classicUi ? 1 : StyleSheet.hairlineWidth,
           borderTopColor: classicUi ? C.hairline : C.line,
         },
         rowFirst: { borderTopWidth: 0 },
         rowCol: {
-          paddingVertical: classicUi ? 11 : 10,
-          borderTopWidth: StyleSheet.hairlineWidth,
+          paddingVertical: classicUi ? 12 : 10,
+          borderTopWidth: classicUi ? 1 : StyleSheet.hairlineWidth,
           borderTopColor: classicUi ? C.hairline : C.line,
         },
-        label: { ...F, color: C.text, fontSize: r.fs(14.5, 13, 16), fontWeight: '600' },
+        label: { ...F, color: C.text, fontSize: r.fs(14, 13, 15.5), fontWeight: '600' },
         sub: { ...F, color: C.artist, fontSize: r.fs(12, 11, 13.5), lineHeight: Math.round(r.fs(12, 11, 13.5) * 1.38), marginTop: 2 },
         seg: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1 },
         segItem: {
@@ -369,7 +380,7 @@ const SettingsPage = React.memo(function SettingsPage({
         themeTile: {
           width: 96,
           height: 66,
-          borderRadius: R(11),
+          borderRadius: R(12),
           marginRight: 8,
           borderWidth: 1.5,
           overflow: 'hidden',
@@ -392,8 +403,8 @@ const SettingsPage = React.memo(function SettingsPage({
         input: {
           flex: 1,
           height: 42,
-          borderRadius: R(10),
-          backgroundColor: classicUi ? C.bg : C.key,
+          borderRadius: R(12),
+          backgroundColor: C.key,
           borderWidth: 1,
           borderColor: classicUi ? C.hairline : C.line,
           color: C.text,
@@ -403,7 +414,7 @@ const SettingsPage = React.memo(function SettingsPage({
         btn: {
           minHeight: 40,
           paddingHorizontal: 15,
-          borderRadius: R(10),
+          borderRadius: R(12),
           justifyContent: 'center',
           alignItems: 'center',
           marginLeft: 8,
@@ -412,17 +423,17 @@ const SettingsPage = React.memo(function SettingsPage({
           borderColor: classicUi ? C.hairline : C.line,
         },
         btnPrimary: { backgroundColor: ACCENT, borderColor: ACCENT },
-        btnDanger: { backgroundColor: 'rgba(220,38,38,0.14)', borderColor: 'rgba(220,38,38,0.35)' },
+        btnDanger: { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)' },
         btnText: { ...F, color: C.text, fontSize: r.fs(13.5, 12.5, 15), fontWeight: '700' },
-        cityRow: { paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: classicUi ? C.hairline : C.line },
+        cityRow: { paddingVertical: 12, borderTopWidth: classicUi ? 1 : StyleSheet.hairlineWidth, borderTopColor: classicUi ? C.hairline : C.line },
         dot: { width: 9, height: 9, borderRadius: R(5), marginRight: 8 },
         chipWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4, paddingBottom: 10 },
         chip: {
           flexDirection: 'row',
           alignItems: 'center',
           minHeight: 36,
-          paddingHorizontal: 11,
-          borderRadius: R(10),
+          paddingHorizontal: 12,
+          borderRadius: classicUi ? 999 : R(10),
           marginRight: 6,
           marginBottom: 6,
           backgroundColor: C.subtle,
@@ -430,34 +441,34 @@ const SettingsPage = React.memo(function SettingsPage({
           borderColor: C.hairline,
         },
         chipOn: { backgroundColor: ACCENT, borderColor: ACCENT },
-        profWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 8, paddingBottom: 6 },
+        profWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 10, paddingBottom: 8 },
         profTile: {
           width: slim ? '100%' : '48.5%',
-          minHeight: 70,
+          minHeight: 72,
           flexDirection: 'row',
           alignItems: 'center',
           paddingHorizontal: 12,
-          paddingVertical: 9,
-          borderRadius: R(11),
+          paddingVertical: 10,
+          borderRadius: classicUi ? 14 : R(11),
           borderWidth: 1,
           borderColor: classicUi ? C.hairline : C.line,
           backgroundColor: classicUi ? C.bg : C.subtle,
           marginRight: slim ? 0 : '1.5%',
-          marginBottom: 8,
+          marginBottom: 10,
         },
         profTileOn: { borderColor: ACCENT, borderWidth: 1.5, backgroundColor: classicUi ? C.accentSoft : C.subtleStrong },
-        profIcon: { width: 36, height: 36, borderRadius: R(10), justifyContent: 'center', alignItems: 'center', backgroundColor: classicUi ? C.card : C.key, marginRight: 10, borderWidth: classicUi ? 1 : 0, borderColor: C.hairline },
+        profIcon: { width: 38, height: 38, borderRadius: classicUi ? 10 : R(10), justifyContent: 'center', alignItems: 'center', backgroundColor: classicUi ? C.card : C.key, marginRight: 10, borderWidth: classicUi ? 1 : 0, borderColor: C.hairline },
         profTitle: { ...F, color: C.title, fontSize: r.fs(14, 13, 15.5), lineHeight: 18, fontWeight: '700', flexShrink: 1 },
         profDesc: { ...F, color: C.artist, fontSize: r.fs(11.5, 10.5, 13), lineHeight: 15, marginTop: 2, flexShrink: 1 },
         profSel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5, marginTop: 3 },
         tabBar: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: classicUi ? C.hairline : C.line, backgroundColor: C.rail },
-        tabBarIn: { paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center' },
+        tabBarIn: { paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center' },
         tabBtn: {
           flexDirection: 'row',
           alignItems: 'center',
           height: 36,
-          paddingHorizontal: 13,
-          borderRadius: R(10),
+          paddingHorizontal: 14,
+          borderRadius: classicUi ? 999 : R(10),
           marginRight: 8,
           backgroundColor: C.subtle,
           borderWidth: classicUi ? 1 : 0,
@@ -467,7 +478,7 @@ const SettingsPage = React.memo(function SettingsPage({
         tabText: { ...F, color: C.sub, fontSize: r.fs(12.5, 11.5, 14), fontWeight: '700', marginLeft: 7 },
         chipText: { ...F, color: C.text, fontSize: r.fs(12.5, 11.5, 14), fontWeight: '600', marginLeft: 6 },
       }),
-    [C, ACCENT, px, sp, classicUi, slim, r]
+    [C, ACCENT, px, sp, classicUi, isLight, slim, r]
   );
 
   const set = useCallback((k, v) => update((p) => ({ ...p, [k]: v })), [update]);
@@ -807,7 +818,7 @@ const SettingsPage = React.memo(function SettingsPage({
                     style={{
                       width: 42,
                       height: 42,
-                      borderRadius: R(10),
+                      borderRadius: R(12),
                       marginLeft: 8,
                       backgroundColor: isHex(baseHex.startsWith('#') ? baseHex : '#' + baseHex)
                         ? (baseHex.startsWith('#') ? baseHex : '#' + baseHex)
@@ -863,7 +874,7 @@ const SettingsPage = React.memo(function SettingsPage({
                     style={{
                       width: 42,
                       height: 42,
-                      borderRadius: R(10),
+                      borderRadius: R(12),
                       marginLeft: 8,
                       backgroundColor: isHex(hex.startsWith('#') ? hex : '#' + hex) ? (hex.startsWith('#') ? hex : '#' + hex) : C.key,
                       borderWidth: 1,

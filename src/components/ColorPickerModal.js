@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, PanResponder, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
 import { useTheme, isHex } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
@@ -165,7 +166,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
   if (!visible) return null;
 
   const border = classicUi ? C.hairline : C.line;
-  const radius = classicUi ? 13 : 18;
+  const radius = classicUi ? 20 : 18;
   const padH = Math.max(14, r.insets.left + 12, r.insets.right + 12);
   const padV = Math.max(14, r.insets.top + 8, r.insets.bottom + 8);
   const wide = r.isLandscape && r.width >= 620;
@@ -216,14 +217,19 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
       <View style={[styles.dim, { paddingHorizontal: padH, paddingVertical: padV }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[styles.card, { maxWidth: maxW, maxHeight: r.height - padV * 2, borderRadius: radius, borderColor: border, backgroundColor: C.card }]}>
-          <Text style={[styles.title, { color: C.title, fontSize: r.fs(17, 15, 20) }]}>Özel Renk</Text>
-          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={[styles.header, { borderBottomColor: border }]}>
+            <Text style={[styles.title, { color: C.title, fontSize: r.fs(16, 15, 19) }]}>Özel Renk</Text>
+            <Pressable onPress={onClose} hitSlop={8} style={[styles.closeBtn, { backgroundColor: C.subtle, borderColor: border }]}>
+              <Ionicons name="close" size={18} color={C.sub} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={wide ? { flexDirection: 'row' } : null}>
               {preview}
               {sliders}
             </View>
           </ScrollView>
-          <View style={styles.actions}>
+          <View style={[styles.actions, { borderTopColor: border }]}>
             <Pressable onPress={onClose} style={[styles.btn, { borderColor: border, backgroundColor: C.subtle }]}>
               <Text style={[styles.btnText, { color: C.text }]}>Vazgeç</Text>
             </Pressable>
@@ -238,12 +244,15 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
 });
 
 const styles = StyleSheet.create({
-  dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', justifyContent: 'center', alignItems: 'center' },
-  card: { width: '100%', borderWidth: 1, padding: 16 },
-  title: { fontWeight: '800', marginBottom: 12 },
-  preview: { borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  previewText: { fontSize: 15, fontWeight: '800', letterSpacing: 1 },
-  input: { height: 42, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 0, marginBottom: 10 },
+  dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', alignItems: 'center' },
+  card: { width: '100%', borderWidth: 1, overflow: 'hidden' },
+  header: { height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderBottomWidth: 1 },
+  title: { fontWeight: '700' },
+  closeBtn: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  body: { padding: 16 },
+  preview: { borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  previewText: { fontSize: 15, fontWeight: '700', letterSpacing: 1, fontVariant: ['tabular-nums'] },
+  input: { height: 42, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 0, marginBottom: 10 },
   savedRow: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6 },
   savedDot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, marginRight: 8, marginBottom: 8 },
   sliderBlock: { marginBottom: 12 },
@@ -253,9 +262,9 @@ const styles = StyleSheet.create({
   sliderTouch: { height: 36, justifyContent: 'center' },
   sliderTrack: { height: 16, borderRadius: 8, borderWidth: 1, overflow: 'hidden', flexDirection: 'row' },
   thumb: { position: 'absolute', top: 5, width: THUMB, height: THUMB, borderRadius: THUMB / 2, borderWidth: 3 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10 },
-  btn: { minWidth: 92, height: 42, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  btnText: { fontSize: 14, fontWeight: '700' },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1 },
+  btn: { minWidth: 92, height: 40, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  btnText: { fontSize: 13.5, fontWeight: '700' },
 });
 
 export default ColorPickerModal;

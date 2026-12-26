@@ -28,8 +28,8 @@ import { WidgetOptions, AddWidget } from '../components/WidgetEditor';
 import * as Haptics from 'expo-haptics';
 
 const wxCache = {};
-const GRID_GAP = 8;
-const GRID_PAD = 10;
+const GRID_GAP = 10;
+const GRID_PAD = 12;
 
 const slotsOverlap = (ax, ay, aw, ah, bx, by, bw, bh) =>
   ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
@@ -275,33 +275,33 @@ const Home = React.memo(function Home({
     return StyleSheet.create(scaleFonts({
       card: {
         backgroundColor: C.card,
-        ...surface(appTheme, classicUi ? 12 : shape.card),
-        padding: classicUi ? 13 : 12,
+        ...surface(appTheme, classicUi ? 16 : shape.card),
+        padding: classicUi ? 14 : 12,
         overflow: 'hidden',
       },
       center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
       rowC: { flexDirection: 'row', alignItems: 'center' },
-      bigNum: text({ fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: false }),
-      num: text({ fontWeight: '700', includeFontPadding: false }),
-      kicker: text({ fontSize: 11, fontWeight: '700', letterSpacing: 0.8 }),
-      subText: text({ color: C.sub, fontSize: 13, fontWeight: '600' }),
-      tinyText: text({ color: C.artist, fontSize: 11.5, fontWeight: '600' }),
-      tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 3, textAlign: 'center' }),
-      tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600' }),
-      clockSub: text({ color: C.sub, fontSize: 15, fontWeight: '700', letterSpacing: 1.5, marginTop: 4 }),
-      trackTitle: text({ fontSize: 19, fontWeight: '700' }),
-      barHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 3 },
-      barLabel: text({ color: C.sub, fontSize: 11.5, fontWeight: '700', flexShrink: 1, marginRight: 6 }),
+      bigNum: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.4, includeFontPadding: false }),
+      num: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: false }),
+      kicker: text({ color: C.artist, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.7 }),
+      subText: text({ color: C.sub, fontSize: 12.5, fontWeight: '500', fontVariant: ['tabular-nums'] }),
+      tinyText: text({ color: C.artist, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'] }),
+      tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 4, textAlign: 'center' }),
+      tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600', letterSpacing: 0.2 }),
+      clockSub: text({ color: C.sub, fontSize: 14, fontWeight: '600', letterSpacing: 1.4, marginTop: 4 }),
+      trackTitle: text({ color: C.title, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 }),
+      barHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+      barLabel: text({ color: C.sub, fontSize: 11.5, fontWeight: '600', flexShrink: 1, marginRight: 6 }),
       barText: text({ color: C.title, fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] }),
       barTrack: {
-        height: Math.min(shape.track, 8),
-        borderRadius: shape.card === 0 ? 0 : 4,
+        height: classicUi ? 5 : Math.min(shape.track, 8),
+        borderRadius: shape.card === 0 ? 0 : 999,
         backgroundColor: C.track,
         overflow: 'hidden',
       },
       calHead: text({ flex: 1, textAlign: 'center', color: C.artist, fontSize: 10, fontWeight: '700' }),
-      calNum: text({ color: C.text, fontWeight: '600', includeFontPadding: false }),
-      hint: text({ color: C.dim, fontSize: 11.5, textAlign: 'center' }),
+      calNum: text({ color: C.text, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }),
+      hint: text({ color: C.dim, fontSize: 11.5, fontWeight: '500', textAlign: 'center' }),
     }, uiScale));
   }, [appTheme, C, shape, classicUi, uiScale]);
 
@@ -764,45 +764,58 @@ const Home = React.memo(function Home({
   const editOverlay = (id) => {
     const curSize = sizeOf(id, settings.widgetSizes);
     const tiny = curSize.w <= 0.5 && curSize.h <= 0.5;
-    const round = { borderRadius: classicUi ? 9 : 17 * Math.max(0.15, shape.btn * 2) };
-    const btnSz = tiny ? 26 : 32;
+    const btnSz = tiny ? 24 : 29;
+    const round = { borderRadius: classicUi ? btnSz / 2 : btnSz * Math.max(0.15, shape.btn) };
+    const cardRadius = shape.pixel ? 0 : classicUi ? 16 : shape.card;
     return (
-      <View style={eo.layer} pointerEvents="box-none">
+      <View
+        style={[
+          eo.layer,
+          {
+            borderRadius: cardRadius,
+            borderWidth: 1,
+            borderColor: ACCENT,
+          },
+        ]}
+        pointerEvents="box-none"
+      >
         {!tiny && (
           <Text style={[eo.name, fontOf(shape)]} numberOfLines={1} pointerEvents="none">
             {widgetDef(id).title}
           </Text>
         )}
         <Pressable
-          style={[eo.btn, eo.tl, round, { width: btnSz, height: btnSz, top: tiny ? 4 : 7, left: tiny ? 4 : 7, backgroundColor: RED }]}
+          style={[eo.btn, eo.tl, round, { width: btnSz, height: btnSz, top: tiny ? 4 : 8, left: tiny ? 4 : 8, backgroundColor: RED }]}
           onPress={() => hideWidget(id)}
-          hitSlop={6}
+          hitSlop={8}
         >
-          <Ionicons name="close" size={tiny ? 15 : 18} color="#fff" />
+          <Ionicons name="close" size={tiny ? 14 : 16} color="#fff" />
         </Pressable>
         <Pressable
-          style={[eo.btn, eo.tr, round, { width: btnSz, height: btnSz, top: tiny ? 4 : 7, right: tiny ? 4 : 7, backgroundColor: ACCENT }]}
+          style={[eo.btn, eo.tr, round, { width: btnSz, height: btnSz, top: tiny ? 4 : 8, right: tiny ? 4 : 8, backgroundColor: ACCENT }]}
           onPress={() => setOptionsId(id)}
-          hitSlop={6}
+          hitSlop={8}
         >
-          <Ionicons name="options" size={tiny ? 14 : 17} color={C.onAccent} />
+          <Ionicons name="options" size={tiny ? 13 : 15} color={C.onAccent} />
         </Pressable>
         <Pressable
           style={[
             eo.size,
             {
-              backgroundColor: ACCENT,
-              borderRadius: Math.min(shape.tile, 11),
-              height: tiny ? 24 : 32,
-              paddingHorizontal: tiny ? 7 : 12,
-              marginTop: tiny ? 26 : 0,
+              backgroundColor: 'rgba(255,255,255,0.16)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.28)',
+              borderRadius: 999,
+              height: tiny ? 22 : 28,
+              paddingHorizontal: tiny ? 7 : 11,
+              marginTop: tiny ? 24 : 0,
             },
           ]}
           onPress={() => cycleSize(id)}
           hitSlop={8}
         >
-          {!tiny && <Ionicons name="resize" size={14} color={C.onAccent} style={{ marginRight: 5 }} />}
-          <Text style={[eo.sizeText, { color: C.onAccent, fontSize: tiny ? 10.5 : 12.5 }]}>
+          {!tiny && <Ionicons name="resize" size={12.5} color="#fff" style={{ marginRight: 5 }} />}
+          <Text style={[eo.sizeText, { color: '#fff', fontSize: tiny ? 10 : 12, fontVariant: ['tabular-nums'] }]}>
             {curSize.w}×{curSize.h}
           </Text>
         </Pressable>
@@ -902,7 +915,7 @@ const Home = React.memo(function Home({
                 width: tiny ? 28 : 40,
                 height: tiny ? 28 : 40,
                 borderRadius: tiny ? 9 : 12,
-                backgroundColor: `${ACCENT}22`,
+                backgroundColor: C.accentSoft || `${ACCENT}22`,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
@@ -937,16 +950,16 @@ const Home = React.memo(function Home({
       style={[
         eo.tool,
         {
-          borderRadius: classicUi ? 10 : 18 * Math.max(0.2, shape.btn * 2),
+          borderRadius: 999,
           backgroundColor: primary ? ACCENT : C.card,
           borderColor: primary ? ACCENT : classicUi ? C.hairline : C.line,
-          height: classicUi ? 34 : 38,
-          paddingHorizontal: classicUi ? 12 : 13,
+          height: 38,
+          paddingHorizontal: 14,
         },
       ]}
     >
-      {icon ? <Ionicons name={icon} size={classicUi ? 15 : 16} color={primary ? C.onAccent : C.text} style={{ marginRight: 5 }} /> : null}
-      <Text style={[eo.toolText, fontOf(shape), { color: primary ? C.onAccent : C.text, fontSize: classicUi ? 12.5 : 13 }]}>
+      {icon ? <Ionicons name={icon} size={15} color={primary ? C.onAccent : C.text} style={{ marginRight: 6 }} /> : null}
+      <Text style={[eo.toolText, fontOf(shape), { color: primary ? C.onAccent : C.text, fontSize: 12.5 }]}>
         {label}
       </Text>
     </Pressable>
@@ -1005,11 +1018,11 @@ const Home = React.memo(function Home({
                 top: ghostFrame.y,
                 width: ghostFrame.w,
                 height: ghostFrame.h,
-                borderRadius: shape.pixel ? 0 : classicUi ? 12 : shape.card,
-                borderWidth: 2,
+                borderRadius: shape.pixel ? 0 : classicUi ? 16 : shape.card,
+                borderWidth: 1.5,
                 borderStyle: 'dashed',
                 borderColor: ACCENT,
-                backgroundColor: `${ACCENT}24`,
+                backgroundColor: C.accentSoft || `${ACCENT}24`,
                 zIndex: 1,
               }}
             />
@@ -1098,24 +1111,23 @@ const eo = StyleSheet.create({
     right: 0,
     top: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.64)',
+    backgroundColor: 'rgba(9,11,15,0.58)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  name: { color: '#fff', fontSize: 12.5, fontWeight: '700', paddingHorizontal: 40, marginBottom: 8 },
+  name: { color: '#fff', fontSize: 11.5, fontWeight: '600', letterSpacing: 0.1, paddingHorizontal: 40, marginBottom: 8 },
   btn: { position: 'absolute', justifyContent: 'center', alignItems: 'center' },
-  tl: { left: 7 },
-  tr: { right: 7 },
+  tl: { left: 8 },
+  tr: { right: 8 },
   size: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  sizeText: { fontWeight: '800' },
+  sizeText: { fontWeight: '700' },
   bar: { position: 'absolute', zIndex: 35, elevation: 12 },
-  barRow: { flexDirection: 'row', alignItems: 'center' },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   tool: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    marginLeft: 8,
   },
-  toolText: { fontWeight: '700' },
+  toolText: { fontWeight: '600', letterSpacing: -0.1 },
 });

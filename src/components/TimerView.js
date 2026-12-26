@@ -35,28 +35,63 @@ const TimerView = React.memo(function TimerView({ timer, setMode, toggleTimer, r
   const secondaryBtn = stacked ? 58 : r.isShortLandscape ? 54 : 62;
 
   return (
-    <View style={[s.timer, stacked && { flexDirection: 'column', justifyContent: 'space-around', alignItems: 'center', paddingVertical: 20 }]}>
+    <View
+      style={[
+        s.timer,
+        {
+          borderRadius: 18,
+          paddingHorizontal: stacked ? 20 : 24,
+          paddingVertical: stacked ? 24 : 20,
+        },
+        stacked && { flexDirection: 'column', justifyContent: 'center', alignItems: 'center' },
+      ]}
+    >
       <View style={[s.timerLeft, stacked && { flex: 0, width: '100%', alignItems: 'center' }]}>
         <Text
-          style={[s.timerText, { fontSize: timeFont, textAlign: stacked ? 'center' : 'left' }]}
+          style={[
+            s.timerText,
+            {
+              fontSize: timeFont,
+              fontWeight: '300',
+              letterSpacing: -0.8,
+              fontVariant: ['tabular-nums'],
+              textAlign: stacked ? 'center' : 'left',
+            },
+          ]}
           numberOfLines={1}
           adjustsFontSizeToFit
         >
           {fmtHMS(shown)}
         </Text>
-        <Text style={[s.timerSub, stacked && { textAlign: 'center', marginTop: 4 }]}>
+        <Text style={[s.timerSub, { marginTop: 6, textAlign: stacked ? 'center' : 'left' }]}>
           {timer.mode === 'stopwatch' ? 'Kronometre' : `${Math.round(timer.target / 60)} dk geri sayım`}
         </Text>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, marginTop: stacked ? 20 : 14, maxWidth: '100%' }}
-          contentContainerStyle={{ paddingHorizontal: 2 }}
+          style={{ flexGrow: 0, marginTop: stacked ? 22 : 16, maxWidth: '100%' }}
+          contentContainerStyle={{ paddingHorizontal: 2, alignItems: 'center', gap: 8 }}
         >
           {TIMER_MODES.map((m) => {
             const active = timer.mode === m.mode && (m.mode === 'stopwatch' || Math.round(timer.target / 60) === m.min);
             return (
-              <Pressable key={m.id} onPress={() => setMode(m.mode, m.min)} style={[s.modeChip, active && s.modeChipActive]}>
+              <Pressable
+                key={m.id}
+                onPress={() => setMode(m.mode, m.min)}
+                style={[
+                  s.modeChip,
+                  {
+                    height: 36,
+                    borderRadius: 999,
+                    paddingHorizontal: 14,
+                    marginRight: 0,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  },
+                  active && s.modeChipActive,
+                ]}
+              >
                 <Ionicons name={m.icon} size={17} color={active ? C.onAccent : C.sub} />
                 <Text style={[s.modeChipText, active && { color: C.onAccent }]}>{m.label}</Text>
               </Pressable>
@@ -71,7 +106,7 @@ const TimerView = React.memo(function TimerView({ timer, setMode, toggleTimer, r
           stacked && {
             flexDirection: 'row',
             marginLeft: 0,
-            marginTop: 22,
+            marginTop: 26,
             justifyContent: 'center',
             alignItems: 'center',
           },
@@ -87,7 +122,7 @@ const TimerView = React.memo(function TimerView({ timer, setMode, toggleTimer, r
           item={{ id: 'tm_reset', label: '', icon: 'refresh', run: resetTimer }}
           onAction={onAction}
           size={secondaryBtn}
-          style={stacked ? { marginLeft: 18 } : { marginTop: 12 }}
+          style={stacked ? { marginLeft: 18 } : { marginTop: 14 }}
         />
       </View>
     </View>

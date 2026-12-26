@@ -245,7 +245,7 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
         <AppGlyph
           iconInfo={iconInfo}
           appIcon={app.icon}
-          size={22}
+          size={24}
           color={app.muted ? C.dim : iconInfo ? iconInfo.color : FALLBACK_ICON.color}
           muted={app.muted}
         />
@@ -580,10 +580,11 @@ export default function AudioMixerBar({
 
   const capsuleStyle = useMemo(
     () => ({
-      backgroundColor: classicUi ? C.bg : C.card,
-      ...surface(theme, Math.min(shape.card, classicUi ? 11 : 20)),
+      backgroundColor: C.card,
+      ...surface(theme, Math.min(shape.card, classicUi ? 16 : 20)),
+      ...(classicUi ? { borderWidth: 1, borderColor: C.hairline } : null),
     }),
-    [theme, classicUi, C.bg, C.card, shape.card]
+    [theme, classicUi, C.card, C.hairline, shape.card]
   );
 
   const slideOffset = useMemo(
@@ -844,7 +845,7 @@ const styles = StyleSheet.create({
   vertTrackBg: {
     width: TRACK_VERT_BAR,
     height: '100%',
-    borderRadius: 3,
+    borderRadius: 999,
     overflow: 'hidden',
     justifyContent: 'flex-end',
     position: 'absolute',
@@ -854,7 +855,7 @@ const styles = StyleSheet.create({
   },
   vertTrackFill: {
     width: '100%',
-    borderRadius: 3,
+    borderRadius: 999,
     position: 'absolute',
     bottom: 0,
   },
@@ -921,13 +922,13 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   horTrackBg: {
-    height: 4,
-    borderRadius: 2,
+    height: 5,
+    borderRadius: 999,
     overflow: 'hidden',
   },
   horTrackFill: {
     height: '100%',
-    borderRadius: 2,
+    borderRadius: 999,
   },
   horThumb: {
     position: 'absolute',

@@ -15,12 +15,14 @@ import IconImagePicker from './IconImagePicker';
 const Sheet = React.memo(function Sheet({ title, onClose, children }) {
   const theme = useTheme();
   const r = useResponsive();
-  const { C, ACCENT, shape } = theme;
+  const { C, ACCENT, shape, classicUi } = theme;
   const font = fontOf(shape);
   const padH = Math.max(14, r.insets.left + 12, r.insets.right + 12);
   const padV = Math.max(14, r.insets.top + 8, r.insets.bottom + 8);
   const maxW = r.isLandscape ? Math.min(r.width - padH * 2, 680) : Math.min(r.width - padH * 2, 520);
   const maxH = r.height - padV * 2;
+  const radius = classicUi ? 20 : Math.min(shape.card, 24);
+  const border = classicUi ? C.hairline : C.line;
 
   return (
     <Modal
@@ -33,17 +35,17 @@ const Sheet = React.memo(function Sheet({ title, onClose, children }) {
     >
       <View style={[es.dim, { paddingHorizontal: padH, paddingVertical: padV }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[es.sheet, surface(theme, Math.min(shape.card, 24)), { backgroundColor: C.bg, maxWidth: maxW, maxHeight: maxH }]}>
+        <View style={[es.sheet, surface(theme, radius), { backgroundColor: classicUi ? C.card : C.bg, borderColor: border, borderWidth: 1, maxWidth: maxW, maxHeight: maxH }]}>
           {shape.skin === 'spider' ? <SpiderTexture kind="card" seed="sheet" w={640} h={400} /> : null}
           {isKit(shape.skin) ? <SkinTexture kind="sheet" w={640} h={400} /> : null}
           {shape.pixel ? <PixelTexture kind="wood" seed="sheet" w={640} h={400} /> : null}
-          <View style={[es.head, { borderBottomColor: C.line }]}>
-            <Text style={[es.title, font, { color: C.title, fontSize: r.fs(17, 15, 20) }]} numberOfLines={1}>{title}</Text>
-            <Pressable onPress={onClose} hitSlop={6} style={[es.done, { backgroundColor: ACCENT, borderRadius: Math.min(shape.tile, 14) }]}>
+          <View style={[es.head, { borderBottomColor: border }]}>
+            <Text style={[es.title, font, { color: C.title, fontSize: r.fs(16, 15, 19) }]} numberOfLines={1}>{title}</Text>
+            <Pressable onPress={onClose} hitSlop={6} style={[es.done, { backgroundColor: ACCENT, borderRadius: classicUi ? 12 : Math.min(shape.tile, 14) }]}>
               <Text style={[es.doneText, font, { color: C.onAccent }]}>Tamam</Text>
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={{ paddingBottom: 16 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ScrollView contentContainerStyle={{ paddingBottom: 16, paddingHorizontal: 16 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
         </View>
@@ -53,7 +55,7 @@ const Sheet = React.memo(function Sheet({ title, onClose, children }) {
 });
 
 const Chip = React.memo(function Chip({ label, on, onPress, badge, icon }) {
-  const { C, ACCENT, shape } = useTheme();
+  const { C, ACCENT, shape, classicUi } = useTheme();
   const color = on ? C.onAccent : C.text;
   return (
     <Pressable
@@ -61,10 +63,10 @@ const Chip = React.memo(function Chip({ label, on, onPress, badge, icon }) {
       style={[
         es.chip,
         {
-          borderRadius: Math.min(shape.tile, 14),
+          borderRadius: classicUi ? 999 : Math.min(shape.tile, 14),
           backgroundColor: on ? ACCENT : C.subtle,
-          borderWidth: shape.fx === 'classic' ? 1 : 0,
-          borderColor: on ? ACCENT : C.line,
+          borderWidth: classicUi || shape.fx === 'classic' ? 1 : 0,
+          borderColor: on ? ACCENT : (classicUi ? C.hairline : C.line),
         },
       ]}
     >
@@ -81,7 +83,7 @@ function Section({ title, hint, children }) {
       <View style={{ marginTop: 14 }}>
         <Text style={[es.section, { color: C.artist, marginLeft: 2 }]}>{title}</Text>
         {hint ? <Text style={[es.hint, { color: C.artist, marginLeft: 2 }]}>{hint}</Text> : null}
-        <View style={[es.wrap, { marginTop: 8, padding: 10, paddingBottom: 2, borderRadius: 12, borderWidth: 1, borderColor: C.hairline, backgroundColor: C.card }]}>
+        <View style={[es.wrap, { marginTop: 8, padding: 12, paddingBottom: 4, borderRadius: 16, borderWidth: 1, borderColor: C.hairline, backgroundColor: C.subtle }]}>
           {children}
         </View>
       </View>
@@ -450,19 +452,19 @@ export const AddWidget = React.memo(function AddWidget({ hidden, onAdd, onClose 
 });
 
 const es = StyleSheet.create({
-  dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', justifyContent: 'center', alignItems: 'center' },
-  sheet: { width: '100%', paddingHorizontal: 16, paddingTop: 12, overflow: 'hidden' },
-  head: { flexDirection: 'row', alignItems: 'center', paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { flex: 1, fontWeight: '800', marginRight: 8 },
-  done: { paddingHorizontal: 18, height: 38, justifyContent: 'center' },
-  doneText: { fontSize: 13.5, fontWeight: '700' },
-  section: { fontSize: 11.5, fontWeight: '800', letterSpacing: 0.8 },
+  dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', alignItems: 'center' },
+  sheet: { width: '100%', overflow: 'hidden' },
+  head: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, borderBottomWidth: 1 },
+  title: { flex: 1, fontWeight: '700', marginRight: 8 },
+  done: { paddingHorizontal: 16, height: 34, justifyContent: 'center' },
+  doneText: { fontSize: 13, fontWeight: '700' },
+  section: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7 },
   hint: { fontSize: 11.5, marginTop: 2 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 },
   chip: { flexDirection: 'row', alignItems: 'center', minHeight: 38, paddingHorizontal: 13, marginRight: 8, marginBottom: 8 },
   chipText: { fontSize: 13, fontWeight: '600' },
-  orderRow: { flexDirection: 'row', alignItems: 'center', marginRight: 8, marginBottom: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
+  orderRow: { flexDirection: 'row', alignItems: 'center', marginRight: 8, marginBottom: 8, borderRadius: 12, borderWidth: 1 },
   arrow: { width: 34, height: 36, justifyContent: 'center', alignItems: 'center' },
-  input: { flexGrow: 1, minWidth: 160, height: 42, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, marginRight: 8, marginBottom: 8, paddingVertical: 0 },
-  switchRow: { width: '100%', flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8 },
+  input: { flexGrow: 1, minWidth: 160, height: 42, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, marginRight: 8, marginBottom: 8, paddingVertical: 0 },
+  switchRow: { width: '100%', flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },
 });

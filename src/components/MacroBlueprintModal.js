@@ -2126,7 +2126,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
       <View style={{ flex: 1, marginRight: 8, marginBottom: 8 }}>
         <Text style={[st.fieldLabel, { color: C.sub }]}>{label}</Text>
         <TextInput
-          style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+          style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
           value={String(val ?? '')}
           onChangeText={(txt) => {
             const clean = txt.replace(/[^0-9-]/g, '');
@@ -2147,7 +2147,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           st.optChip,
           {
             backgroundColor: active ? ACCENT : C.subtle,
-            borderColor: active ? ACCENT : C.line,
+            borderColor: active ? ACCENT : C.hairline,
           },
         ]}
       >
@@ -2183,7 +2183,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <>
               <Text style={[st.fieldLabel, { color: C.sub }]}>PENCERE BAŞLIĞI İÇERMELİ</Text>
               <TextInput
-                style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                 value={String(p.value ?? '')}
                 onChangeText={(v) => updateNodeParams({ value: v })}
                 placeholder="Örn: Chrome, Discord, Valorant"
@@ -2195,7 +2195,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <>
               <Text style={[st.fieldLabel, { color: C.sub }]}>ÇALIŞAN SÜREÇ ADI (.EXE)</Text>
               <TextInput
-                style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                 value={String(p.value ?? '')}
                 onChangeText={(v) => updateNodeParams({ value: v })}
                 placeholder="Örn: chrome.exe, spotify.exe"
@@ -2209,7 +2209,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <>
               {captureBtn('PC Konum & Rengi Yakala', 'pixel')}
               {capturedNote ? <Text style={[st.capturedNote, { color: ACCENT }]}>{capturedNote}</Text> : null}
-              <View style={[st.colorRow, { backgroundColor: C.subtle, borderColor: C.line }]}>
+              <View style={[st.colorRow, { backgroundColor: C.subtle, borderColor: C.hairline }]}>
                 <View
                   style={[
                     st.colorSwatch,
@@ -2217,14 +2217,14 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                       backgroundColor: /^#[0-9a-fA-F]{6}$/.test(String(p.colorHex || ''))
                         ? p.colorHex
                         : '#000000',
-                      borderColor: C.line,
+                      borderColor: C.hairline,
                     },
                   ]}
                 />
                 <View style={{ flex: 1 }}>
                   <Text style={[st.fieldLabel, { color: C.sub, marginBottom: 4 }]}>HEX RENK</Text>
                   <TextInput
-                    style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                    style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                     value={String(p.colorHex ?? '#000000')}
                     onChangeText={(v) => updateNodeParams({ colorHex: v })}
                     placeholder="#RRGGBB"
@@ -2246,7 +2246,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <>
               <Text style={[st.fieldLabel, { color: C.sub }]}>PANODA ARANACAK METİN</Text>
               <TextInput
-                style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                 value={String(p.value ?? '')}
                 onChangeText={(v) => updateNodeParams({ value: v })}
                 placeholder="Aranan metin…"
@@ -2258,7 +2258,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <>
               <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞİŞKEN ADI</Text>
               <TextInput
-                style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 8 }]}
+                style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 8 }]}
                 value={String(p.varName ?? '')}
                 onChangeText={(v) => updateNodeParams({ varName: v })}
                 placeholder="sayac"
@@ -2274,7 +2274,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               </View>
               <Text style={[st.fieldLabel, { color: C.sub }]}>KARŞILAŞTIRILAN DEĞER</Text>
               <TextInput
-                style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                 value={String(p.value ?? '')}
                 onChangeText={(v) => updateNodeParams({ value: v })}
                 placeholder="Örn: 5 veya true"
@@ -2287,7 +2287,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={[st.fieldLabel, { color: C.sub }]}>BAŞLANGIÇ (SS:DD)</Text>
                 <TextInput
-                  style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                  style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                   value={String(p.startTime ?? '09:00')}
                   onChangeText={(v) => updateNodeParams({ startTime: v })}
                   placeholder="09:00"
@@ -2297,7 +2297,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               <View style={{ flex: 1 }}>
                 <Text style={[st.fieldLabel, { color: C.sub }]}>BİTİŞ (SS:DD)</Text>
                 <TextInput
-                  style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                  style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                   value={String(p.endTime ?? '18:00')}
                   onChangeText={(v) => updateNodeParams({ endTime: v })}
                   placeholder="18:00"
@@ -2344,7 +2344,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞİŞKEN ADI</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 10 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 10 }]}
               value={String(p.name ?? '')}
               onChangeText={(v) => updateNodeParams({ name: v })}
               placeholder="sayac"
@@ -2362,7 +2362,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               <>
                 <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞER</Text>
                 <TextInput
-                  style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                  style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                   value={String(p.value ?? '')}
                   onChangeText={(v) => updateNodeParams({ value: v })}
                   placeholder="Örn: 1, 0, merhaba"
@@ -2400,7 +2400,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                       st.pickRow,
                       {
                         backgroundColor: selected ? ACCENT + '22' : C.subtle,
-                        borderColor: selected ? ACCENT : C.line,
+                        borderColor: selected ? ACCENT : C.hairline,
                       },
                     ]}
                   >
@@ -2445,7 +2445,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         });
         return (
           <>
-            <View style={[st.searchBox, { backgroundColor: C.key, borderColor: C.line }]}>
+            <View style={[st.searchBox, { backgroundColor: C.key, borderColor: C.hairline }]}>
               <Ionicons name="search-outline" size={16} color={C.sub} />
               <TextInput
                 style={[st.searchInput, { color: C.title }]}
@@ -2515,7 +2515,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 st.input,
                 {
                   color: C.title,
-                  borderColor: C.line,
+                  borderColor: C.hairline,
                   backgroundColor: C.key,
                   height: 82,
                   textAlignVertical: 'top',
@@ -2543,7 +2543,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>ODAKLANILACAK PENCERE BAŞLIĞI</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
               value={String(p.title ?? '')}
               onChangeText={(v) => updateNodeParams({ title: v })}
               placeholder="Örn: Visual Studio Code, Chrome"
@@ -2563,7 +2563,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             </View>
             <Text style={[st.fieldLabel, { color: C.sub }]}>PENCERE BAŞLIĞI (BOŞ = AKTİF PENCERE)</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
               value={String(p.title ?? '')}
               onChangeText={(v) => updateNodeParams({ title: v })}
               placeholder="Opsiyonel başlık filtresi"
@@ -2577,7 +2577,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>KAPATILACAK SÜREÇ ADI (.EXE)</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
               value={String(p.processName ?? '')}
               onChangeText={(v) => updateNodeParams({ processName: v })}
               placeholder="Örn: notepad.exe"
@@ -2593,7 +2593,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>KAYIT YOLU (BOŞ = VARSAYILAN)</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
               value={String(p.path ?? '')}
               onChangeText={(v) => updateNodeParams({ path: v })}
               placeholder="Örn: C:\Users\...\Pictures\ekran.png"
@@ -2617,7 +2617,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>BİLDİRİM BAŞLIĞI</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 8 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 8 }]}
               value={String(p.title ?? '')}
               onChangeText={(v) => updateNodeParams({ title: v })}
               placeholder="SirinduzDeck"
@@ -2625,7 +2625,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             />
             <Text style={[st.fieldLabel, { color: C.sub }]}>MESAJ</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
               value={String(p.message ?? '')}
               onChangeText={(v) => updateNodeParams({ message: v })}
               placeholder="Bildirim metni…"
@@ -2645,7 +2645,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             </View>
             <Text style={[st.fieldLabel, { color: C.sub }]}>ADRES (URL)</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 8 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 8 }]}
               value={String(p.url ?? '')}
               onChangeText={(v) => updateNodeParams({ url: v })}
               placeholder="https://ornek.com/api"
@@ -2661,7 +2661,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     st.input,
                     {
                       color: C.title,
-                      borderColor: C.line,
+                      borderColor: C.hairline,
                       backgroundColor: C.key,
                       height: 76,
                       textAlignVertical: 'top',
@@ -2686,7 +2686,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>CMD / POWERSHELL KOMUTU</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 10 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 10 }]}
               value={String(p.command ?? '')}
               onChangeText={(v) => updateNodeParams({ command: v })}
               placeholder="Örn: echo Merhaba"
@@ -2748,7 +2748,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <View
               style={[
                 st.switchRow,
-                { backgroundColor: C.subtle, borderColor: p.infinite ? ACCENT : C.line },
+                { backgroundColor: C.subtle, borderColor: p.infinite ? ACCENT : C.hairline },
               ]}
             >
               <View style={{ flex: 1, marginRight: 10 }}>
@@ -2909,7 +2909,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>TUŞ VEYA KOMBİNASYON</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 10 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 10 }]}
               value={String(p.keys ?? '')}
               onChangeText={(v) => updateNodeParams({ keys: v })}
               placeholder="Örn: Ctrl+Shift+S, Alt+Tab, F5, Enter"
@@ -2929,7 +2929,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>BASILI TUTULACAK TUŞ</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 10 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 10 }]}
               value={String(p.key ?? '')}
               onChangeText={(v) => updateNodeParams({ key: v })}
               placeholder="Örn: Shift, Ctrl, W, Space"
@@ -2949,7 +2949,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>BIRAKILACAK TUŞ (TÜMÜ İÇİN "all")</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key, marginBottom: 10 }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 10 }]}
               value={String(p.key ?? '')}
               onChangeText={(v) => updateNodeParams({ key: v })}
               placeholder="all veya Shift, W, Ctrl"
@@ -2975,7 +2975,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 st.input,
                 {
                   color: C.title,
-                  borderColor: C.line,
+                  borderColor: C.hairline,
                   backgroundColor: C.key,
                   height: 86,
                   textAlignVertical: 'top',
@@ -2998,7 +2998,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>DOSYA / KLASÖR YOLU VEYA WEB ADRESİ</Text>
             <TextInput
-              style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+              style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
               value={String(p.target ?? '')}
               onChangeText={(v) => updateNodeParams({ target: v })}
               placeholder="https://youtube.com veya C:\Projeler"
@@ -3063,7 +3063,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 st.input,
                 {
                   color: C.title,
-                  borderColor: C.line,
+                  borderColor: C.hairline,
                   backgroundColor: C.key,
                   height: 82,
                   textAlignVertical: 'top',
@@ -3102,7 +3102,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
     return (
       <View style={{ flex: 1 }}>
-        <View style={[st.topBar, { borderBottomColor: C.line, backgroundColor: C.card || C.bg }]}>
+        <View style={[st.topBar, { borderBottomColor: C.hairline, backgroundColor: C.rail || C.card || C.bg }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
             <View style={[st.brandBadge, { backgroundColor: ACCENT + '22' }]}>
               <Ionicons name="git-network-outline" size={20} color={ACCENT} />
@@ -3121,10 +3121,10 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             {runState.running && (
               <Pressable
                 onPress={handleEmergencyStop}
-                style={[st.toolBtn, { backgroundColor: RED, borderColor: RED, marginRight: 6 }]}
+                style={[st.toolBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)', marginRight: 6 }]}
               >
-                <Ionicons name="hand-left" size={14} color="#ffffff" />
-                <Text style={[st.toolBtnText, { color: '#ffffff' }]}>Acil Durdur</Text>
+                <Ionicons name="hand-left" size={14} color={RED} />
+                <Text style={[st.toolBtnText, { color: RED }]}>Acil Durdur</Text>
               </Pressable>
             )}
             <Pressable
@@ -3136,9 +3136,9 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             </Pressable>
             <Pressable
               onPress={onClose}
-              style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.line }]}
+              style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}
             >
-              <Ionicons name="close" size={20} color={C.title} />
+              <Ionicons name="close" size={19} color={C.title} />
             </Pressable>
           </View>
         </View>
@@ -3149,7 +3149,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           </Text>
 
           {list.length === 0 ? (
-            <View style={[st.emptyCard, { backgroundColor: C.card || C.key, borderColor: C.line }]}>
+            <View style={[st.emptyCard, { backgroundColor: C.card || C.key, borderColor: C.hairline }]}>
               <Ionicons name="git-network-outline" size={34} color={ACCENT} />
               <Text style={{ color: C.title, fontSize: 15, fontWeight: '700', marginTop: 8 }}>
                 Henüz kayıtlı bir makronuz yok
@@ -3175,7 +3175,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     st.macroRow,
                     {
                       backgroundColor: C.card || C.key,
-                      borderColor: isActive ? '#22c55e' : C.line,
+                      borderColor: isActive ? '#22c55e' : C.hairline,
                       flexDirection: compact ? 'column' : 'row',
                       alignItems: compact ? 'stretch' : 'center',
                     },
@@ -3240,7 +3240,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
                     <Pressable
                       onPress={() => openMacroInEditor(m)}
-                      style={[st.rowBtn, { backgroundColor: C.subtle, borderColor: C.line }]}
+                      style={[st.rowBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}
                     >
                       <Ionicons name="create-outline" size={15} color={C.title} />
                       <Text style={[st.rowBtnText, { color: C.title }]}>Düzenle</Text>
@@ -3248,14 +3248,14 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
                     <Pressable
                       onPress={() => handleDuplicateSaved(m)}
-                      style={[st.rowIconBtn, { backgroundColor: C.subtle, borderColor: C.line }]}
+                      style={[st.rowIconBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}
                     >
                       <Ionicons name="copy-outline" size={16} color={C.text} />
                     </Pressable>
 
                     <Pressable
                       onPress={() => handleDeleteSaved(m)}
-                      style={[st.rowIconBtn, { backgroundColor: 'rgba(220,38,38,0.14)', borderColor: 'rgba(220,38,38,0.35)' }]}
+                      style={[st.rowIconBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)' }]}
                     >
                       <Ionicons name="trash-outline" size={16} color={RED} />
                     </Pressable>
@@ -3271,7 +3271,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               st.macroRow,
               {
                 backgroundColor: C.card || C.key,
-                borderColor: tplOpen ? ACCENT : C.line,
+                borderColor: tplOpen ? ACCENT : C.hairline,
                 marginTop: 18,
                 flexDirection: 'row',
                 alignItems: 'center',
@@ -3308,11 +3308,11 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     style={{
                       paddingHorizontal: 12,
                       paddingVertical: 7,
-                      borderRadius: 16,
+                      borderRadius: 999,
                       borderWidth: 1,
                       marginRight: 8,
                       backgroundColor: on ? ACCENT : C.subtle,
-                      borderColor: on ? ACCENT : C.line,
+                      borderColor: on ? ACCENT : C.hairline,
                     }}
                   >
                     <Text style={{ color: on ? C.onAccent : C.title, fontSize: 12, fontWeight: '700' }}>{g}</Text>
@@ -3329,7 +3329,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 st.macroRow,
                 {
                   backgroundColor: C.card || C.key,
-                  borderColor: C.line,
+                  borderColor: C.hairline,
                   flexDirection: compact ? 'column' : 'row',
                   alignItems: compact ? 'stretch' : 'center',
                 },
@@ -3346,7 +3346,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                       style={{
                         paddingHorizontal: 8,
                         paddingVertical: 2,
-                        borderRadius: 10,
+                        borderRadius: 999,
                         borderWidth: 1,
                         backgroundColor: tpl.color + '22',
                         borderColor: tpl.color,
@@ -3359,11 +3359,11 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                         style={{
                           paddingHorizontal: 7,
                           paddingVertical: 2,
-                          borderRadius: 10,
+                          borderRadius: 999,
                           borderWidth: 1,
                           marginLeft: 6,
                           backgroundColor: C.subtle,
-                          borderColor: C.line,
+                          borderColor: C.hairline,
                         }}
                       >
                         <Text style={{ color: C.sub, fontSize: 10, fontWeight: '700' }}>∞ Toggle</Text>
@@ -3420,8 +3420,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           style={[
             st.editorHeader,
             {
-              borderBottomColor: C.line,
-              backgroundColor: C.card || C.bg,
+              borderBottomColor: C.hairline,
+              backgroundColor: C.rail || C.card || C.bg,
               flexDirection: compactToolbar ? 'column' : 'row',
               alignItems: compactToolbar ? 'stretch' : 'center',
             },
@@ -3433,9 +3433,9 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 setConnectFrom(null);
                 setViewMode('library');
               }}
-              style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.line, marginRight: 8 }]}
+              style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.hairline, marginRight: 8 }]}
             >
-              <Ionicons name="arrow-back" size={19} color={C.title} />
+              <Ionicons name="arrow-back" size={18} color={C.title} />
             </Pressable>
 
             <Pressable
@@ -3461,7 +3461,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 st.nameInput,
                 {
                   color: C.title,
-                  borderColor: C.line,
+                  borderColor: C.hairline,
                   backgroundColor: C.key,
                 },
               ]}
@@ -3491,10 +3491,10 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
             <Pressable
               onPress={handleEmergencyStop}
-              style={[st.toolBtn, { backgroundColor: RED, borderColor: RED, marginLeft: 6 }]}
+              style={[st.toolBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)', marginLeft: 6 }]}
             >
-              <Ionicons name="hand-left" size={14} color="#ffffff" />
-              <Text style={[st.toolBtnText, { color: '#ffffff' }]}>Acil Durdur</Text>
+              <Ionicons name="hand-left" size={14} color={RED} />
+              <Text style={[st.toolBtnText, { color: RED }]}>Acil Durdur</Text>
             </Pressable>
 
             <Pressable
@@ -3682,17 +3682,17 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         {drawerOpen && (
           <View style={st.sheetOverlay}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawerOpen(false)} />
-            <View style={[st.sheetCard, { backgroundColor: C.bg, borderColor: C.line }]}>
-              <View style={[st.sheetHead, { borderBottomColor: C.line }]}>
-                <Text style={{ color: C.title, fontSize: 16, fontWeight: '800', flex: 1 }}>
+            <View style={[st.sheetCard, { backgroundColor: C.card, borderColor: C.hairline }]}>
+              <View style={[st.sheetHead, { borderBottomColor: C.hairline }]}>
+                <Text style={{ color: C.title, fontSize: 16, fontWeight: '700', flex: 1 }}>
                   Tuvale Düğüm Ekle
                 </Text>
-                <Pressable onPress={() => setDrawerOpen(false)} style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.line }]}>
+                <Pressable onPress={() => setDrawerOpen(false)} style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}>
                   <Ionicons name="close" size={18} color={C.title} />
                 </Pressable>
               </View>
 
-              <View style={[st.searchBox, { backgroundColor: C.key, borderColor: C.line, marginTop: 10 }]}>
+              <View style={[st.searchBox, { backgroundColor: C.key, borderColor: C.hairline, marginTop: 10 }]}>
                 <Ionicons name="search-outline" size={16} color={C.sub} />
                 <TextInput
                   style={[st.searchInput, { color: C.title }]}
@@ -3720,7 +3720,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                           st.catTab,
                           {
                             backgroundColor: active ? cat.color : C.subtle,
-                            borderColor: active ? cat.color : C.line,
+                            borderColor: active ? cat.color : C.hairline,
                           },
                         ]}
                       >
@@ -3748,8 +3748,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                         style={[
                           st.drawerNodeItem,
                           {
-                            backgroundColor: C.card || C.key,
-                            borderColor: C.line,
+                            backgroundColor: C.key,
+                            borderColor: C.hairline,
                             width: r.width > 560 ? '48.8%' : '100%',
                           },
                         ]}
@@ -3776,8 +3776,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         {inspectorNode && (
           <View style={st.sheetOverlay}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setInspectorNodeId(null)} />
-            <View style={[st.sheetCard, { backgroundColor: C.bg, borderColor: C.line }]}>
-              <View style={[st.sheetHead, { borderBottomColor: C.line }]}>
+            <View style={[st.sheetCard, { backgroundColor: C.card, borderColor: C.hairline }]}>
+              <View style={[st.sheetHead, { borderBottomColor: C.hairline }]}>
                 <View
                   style={[
                     st.drawerNodeBadge,
@@ -3790,7 +3790,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     color="#ffffff"
                   />
                 </View>
-                <Text style={{ color: C.title, fontSize: 16, fontWeight: '800', flex: 1 }} numberOfLines={1}>
+                <Text style={{ color: C.title, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>
                   {(NODE_DEFS[inspectorNode.type] || NODE_DEFS.delay).title} Ayarları
                 </Text>
                 <Pressable
@@ -3805,17 +3805,17 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 {renderInspectorFields()}
 
                 {inspectorNode.type !== 'start' && (
-                  <View style={[st.inspectorFooter, { borderTopColor: C.line }]}>
+                  <View style={[st.inspectorFooter, { borderTopColor: C.hairline }]}>
                     <Pressable
                       onPress={duplicateInspectorNode}
-                      style={[st.rowBtn, { backgroundColor: C.subtle, borderColor: C.line }]}
+                      style={[st.rowBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}
                     >
                       <Ionicons name="copy-outline" size={15} color={C.title} />
                       <Text style={[st.rowBtnText, { color: C.title }]}>Düğümü Kopyala</Text>
                     </Pressable>
                     <Pressable
                       onPress={deleteInspectorNode}
-                      style={[st.rowBtn, { backgroundColor: 'rgba(220,38,38,0.14)', borderColor: 'rgba(220,38,38,0.4)' }]}
+                      style={[st.rowBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)' }]}
                     >
                       <Ionicons name="trash-outline" size={15} color={RED} />
                       <Text style={[st.rowBtnText, { color: RED }]}>Düğümü Sil</Text>
@@ -3830,9 +3830,9 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         {metaSheetOpen && (
           <View style={st.sheetOverlay}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setMetaSheetOpen(false)} />
-            <View style={[st.sheetCard, { backgroundColor: C.bg, borderColor: C.line }]}>
-              <View style={[st.sheetHead, { borderBottomColor: C.line }]}>
-                <Text style={{ color: C.title, fontSize: 16, fontWeight: '800', flex: 1 }}>
+            <View style={[st.sheetCard, { backgroundColor: C.card, borderColor: C.hairline }]}>
+              <View style={[st.sheetHead, { borderBottomColor: C.hairline }]}>
+                <Text style={{ color: C.title, fontSize: 16, fontWeight: '700', flex: 1 }}>
                   Makro Özellikleri
                 </Text>
                 <Pressable
@@ -3847,7 +3847,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 <View
                   style={[
                     st.switchRow,
-                    { backgroundColor: C.subtle, borderColor: draft.repeatInfinite ? ACCENT : C.line },
+                    { backgroundColor: C.subtle, borderColor: draft.repeatInfinite ? ACCENT : C.hairline },
                   ]}
                 >
                   <View style={{ flex: 1, marginRight: 10 }}>
@@ -3871,7 +3871,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                   <View style={{ marginBottom: 12 }}>
                     <Text style={[st.fieldLabel, { color: C.sub }]}>TEKRAR ARALIĞI (MS)</Text>
                     <TextInput
-                      style={[st.input, { color: C.title, borderColor: C.line, backgroundColor: C.key }]}
+                      style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
                       value={String(draft.repeatDelayMs ?? 100)}
                       onChangeText={(txt) => {
                         const clean = txt.replace(/[^0-9]/g, '');
@@ -3963,20 +3963,22 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 52,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 8,
     borderBottomWidth: 1,
   },
   editorHeader: {
+    minHeight: 52,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderBottomWidth: 1,
     justifyContent: 'space-between',
   },
   brandBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3985,7 +3987,7 @@ const st = StyleSheet.create({
     alignItems: 'center',
     height: 36,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
   },
   toolBtnText: {
@@ -3994,16 +3996,16 @@ const st = StyleSheet.create({
     marginLeft: 5,
   },
   iconBtn: {
-    width: 36,
-    height: 36,
+    width: 34,
+    height: 34,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   metaBtn: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: 10,
     borderWidth: 1.5,
     alignItems: 'center',
@@ -4013,9 +4015,9 @@ const st = StyleSheet.create({
   nameInput: {
     flex: 1,
     height: 38,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     fontSize: 14,
     fontWeight: '700',
     paddingVertical: 0,
@@ -4027,14 +4029,14 @@ const st = StyleSheet.create({
     marginBottom: 8,
   },
   emptyCard: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   macroRow: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 12,
     marginBottom: 10,
@@ -4085,9 +4087,9 @@ const st = StyleSheet.create({
   rowBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 34,
-    paddingHorizontal: 11,
-    borderRadius: 9,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 12,
     borderWidth: 1,
     marginLeft: 6,
   },
@@ -4099,7 +4101,7 @@ const st = StyleSheet.create({
   rowIconBtn: {
     width: 34,
     height: 34,
-    borderRadius: 9,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -4107,7 +4109,7 @@ const st = StyleSheet.create({
   },
   canvasViewport: {
     flex: 1,
-    backgroundColor: '#0c111b',
+    backgroundColor: '#0B101A',
     overflow: 'hidden',
   },
   nodeCard: {
@@ -4196,10 +4198,10 @@ const st = StyleSheet.create({
   zoomGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(15,23,42,0.9)',
-    borderRadius: 11,
+    backgroundColor: 'rgba(15,23,42,0.92)',
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(148,163,184,0.28)',
+    borderColor: 'rgba(148,163,184,0.22)',
     padding: 3,
     marginBottom: 4,
   },
@@ -4209,44 +4211,45 @@ const st = StyleSheet.create({
     justifyContent: 'center',
     height: 32,
     minWidth: 32,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingHorizontal: 6,
   },
   addNodeFab: {
     flexDirection: 'row',
     alignItems: 'center',
     height: 40,
-    paddingHorizontal: 15,
-    borderRadius: 12,
+    paddingHorizontal: 16,
+    borderRadius: 999,
     marginBottom: 4,
     elevation: 5,
   },
   sheetOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.62)',
+    backgroundColor: 'rgba(0,0,0,0.56)',
     justifyContent: 'flex-end',
     padding: 10,
   },
   sheetCard: {
     maxHeight: '84%',
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     paddingHorizontal: 14,
-    paddingTop: 12,
+    paddingTop: 0,
     paddingBottom: 8,
+    overflow: 'hidden',
   },
   sheetHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    height: 52,
+    borderBottomWidth: 1,
   },
   catTab: {
     flexDirection: 'row',
     alignItems: 'center',
     height: 36,
     paddingHorizontal: 13,
-    borderRadius: 10,
+    borderRadius: 999,
     borderWidth: 1,
     marginRight: 8,
   },
@@ -4254,7 +4257,7 @@ const st = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 10,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     marginBottom: 8,
   },
@@ -4274,7 +4277,7 @@ const st = StyleSheet.create({
   input: {
     height: 42,
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 12,
     fontSize: 14,
     paddingVertical: 0,
@@ -4287,7 +4290,7 @@ const st = StyleSheet.create({
   optChip: {
     height: 35,
     paddingHorizontal: 12,
-    borderRadius: 9,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -4299,7 +4302,7 @@ const st = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     height: 42,
-    borderRadius: 10,
+    borderRadius: 12,
     paddingHorizontal: 14,
     marginBottom: 6,
   },
@@ -4332,10 +4335,10 @@ const st = StyleSheet.create({
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 40,
-    borderRadius: 10,
+    height: 42,
+    borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     marginBottom: 6,
   },
   searchInput: {

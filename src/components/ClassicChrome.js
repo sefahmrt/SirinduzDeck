@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
 import { useTheme } from '../themes/theme';
@@ -31,7 +31,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
           height: barH,
           backgroundColor: C.rail,
           borderBottomColor: C.hairline,
-          paddingHorizontal: compact ? 14 : 18,
+          paddingHorizontal: compact ? 14 : 16,
         },
       ]}
     >
@@ -47,13 +47,13 @@ export const ClassicHeader = React.memo(function ClassicHeader({
             <Ionicons name="chevron-back" size={24} color={ACCENT} />
           </Pressable>
         ) : null}
-        <Text style={[cs.headerTitle, { color: C.title, fontSize: r.fs(19, 16, 22) }]} numberOfLines={1}>
+        <Text style={[cs.headerTitle, { color: C.title, fontSize: r.fs(19, 16, 21) }]} numberOfLines={1}>
           {title}
         </Text>
       </View>
 
       <View style={cs.headerRight}>
-        <View style={cs.statusInline}>
+        <View style={[cs.statusPill, { backgroundColor: C.subtle, borderColor: C.hairline }]}>
           <View style={[cs.statusDot, { backgroundColor: connected ? C.green : RED }]} />
           <Text style={[cs.statusText, { color: C.sub }]} numberOfLines={1}>
             {connected ? 'Bağlı' : 'Çevrimdışı'}
@@ -62,12 +62,18 @@ export const ClassicHeader = React.memo(function ClassicHeader({
 
         <Pressable
           onPress={onSearch}
-          hitSlop={10}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Komut ara"
-          style={cs.plainIconBtn}
+          style={[
+            cs.searchIconBtn,
+            {
+              backgroundColor: searchActive ? C.accentSoft : C.subtle,
+              borderColor: searchActive ? ACCENT : C.hairline,
+            },
+          ]}
         >
-          <Ionicons name="search-outline" size={22} color={searchActive ? ACCENT : C.text} />
+          <Ionicons name="search-outline" size={20} color={searchActive ? ACCENT : C.text} />
         </Pressable>
       </View>
     </View>
@@ -91,13 +97,15 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             accessibilityState={{ selected: active }}
             style={cs.bottomTab}
           >
-            <Ionicons name={active ? t.iconOn : t.icon} size={r.ic(24)} color={active ? ACCENT : C.sub} />
+            <View style={[cs.bottomIconPill, active && { backgroundColor: C.accentSoft }]}>
+              <Ionicons name={active ? t.iconOn : t.icon} size={r.ic(21)} color={active ? ACCENT : C.sub} />
+            </View>
             <Text
               style={[
                 cs.bottomLabel,
                 {
                   color: active ? ACCENT : C.sub,
-                  fontSize: r.fs(10.5, 9.5, 12),
+                  fontSize: r.fs(10.5, 9.5, 11.5),
                   fontWeight: active ? '700' : '500',
                 },
               ]}
@@ -116,8 +124,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   pageKey, railPages, railLabels, onToggleLabels, onSelect, onNewTab,
 }) {
   const { C, ACCENT } = useTheme();
-  const r = useResponsive();
-  const sideW = railLabels ? (r.width >= 780 ? 204 : 176) : 64;
+  const sideW = railLabels ? 196 : 64;
 
   const { core, controls, custom } = useMemo(() => {
     const coreKeys = ['home', 'media', 'search', 'time', 'prefs'];
@@ -151,7 +158,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       >
         <Ionicons
           name={active && item.iconOn ? item.iconOn : item.icon}
-          size={20}
+          size={19}
           color={active ? ACCENT : C.sub}
         />
         {railLabels ? (
@@ -247,8 +254,8 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
           style={[
             cs.catPill,
             {
-              backgroundColor: active ? ACCENT : C.card,
-              borderColor: active ? ACCENT : C.hairline,
+              backgroundColor: active ? ACCENT : isNew ? C.accentSoft : C.card,
+              borderColor: active ? ACCENT : isNew ? 'transparent' : C.hairline,
             },
           ]}
         >
@@ -293,13 +300,13 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
 export const ClassicControlsHub = React.memo(function ClassicControlsHub({
   categories, onSelect, onSearch, onNewTab,
 }) {
-  const { C, ACCENT } = useTheme();
+  const { C, ACCENT, isLight } = useTheme();
   const r = useResponsive();
   const builtIn = useMemo(() => categories.filter((c) => !c.custom), [categories]);
   const custom = useMemo(() => categories.filter((c) => c.custom), [categories]);
   const cols = r.width >= 640 ? 3 : 2;
   const gap = 10;
-  const pad = 14;
+  const pad = r.isCompact ? 14 : 16;
   const cardBasis = cols === 3 ? '31.5%' : '48.2%';
 
   const renderCard = (cat) => (
@@ -308,6 +315,7 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
       onPress={() => onSelect(cat.key)}
       style={({ pressed }) => [
         cs.hubCard,
+        isLight && cs.lightCardShadow,
         {
           width: cardBasis,
           backgroundColor: C.card,
@@ -317,7 +325,7 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
       ]}
     >
       <View style={[cs.hubIconBox, { backgroundColor: C.accentSoft }]}>
-        <Ionicons name={cat.icon} size={21} color={ACCENT} />
+        <Ionicons name={cat.icon} size={20} color={ACCENT} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[cs.hubCardTitle, { color: C.title, fontSize: r.fs(14, 13, 15.5) }]} numberOfLines={1}>
@@ -340,11 +348,11 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
         onPress={onSearch}
         style={[
           cs.hubSearch,
-          { backgroundColor: C.card, borderColor: C.hairline },
+          { backgroundColor: C.key, borderColor: C.hairline },
         ]}
       >
         <Ionicons name="search-outline" size={18} color={C.sub} />
-        <Text style={[cs.hubSearchText, { color: C.dim, fontSize: r.fs(14.5, 13.5, 16) }]} numberOfLines={1}>
+        <Text style={[cs.hubSearchText, { color: C.dim, fontSize: r.fs(14, 13, 15.5) }]} numberOfLines={1}>
           Tüm komutlarda ara…
         </Text>
       </Pressable>
@@ -364,10 +372,10 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
       ) : (
         <Pressable
           onPress={onNewTab}
-          style={[cs.hubEmptyRow, { backgroundColor: C.card, borderColor: C.hairline }]}
+          style={[cs.hubEmptyRow, isLight && cs.lightCardShadow, { backgroundColor: C.card, borderColor: C.hairline }]}
         >
           <View style={[cs.hubIconBox, { backgroundColor: C.accentSoft }]}>
-            <Ionicons name="add-outline" size={22} color={ACCENT} />
+            <Ionicons name="add-outline" size={21} color={ACCENT} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[cs.hubCardTitle, { color: C.title }]}>Özel sekme oluştur</Text>
@@ -409,20 +417,26 @@ const cs = StyleSheet.create({
     marginRight: 8,
     marginLeft: -4,
   },
-  statusInline: {
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 14,
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginRight: 8,
   },
-  plainIconBtn: {
-    width: 36,
-    height: 36,
+  searchIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerTitle: {
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
     flexShrink: 1,
   },
   statusDot: {
@@ -438,26 +452,33 @@ const cs = StyleSheet.create({
   },
   bottomBar: {
     flexDirection: 'row',
+    alignItems: 'center',
+    height: 58,
     borderTopWidth: 1,
-    paddingTop: 4,
-    paddingBottom: Platform.OS === 'ios' ? 4 : 6,
-    paddingHorizontal: 4,
+    paddingHorizontal: 6,
   },
   bottomTab: {
     flex: 1,
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 52,
     position: 'relative',
   },
+  bottomIconPill: {
+    width: 48,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bottomLabel: {
-    marginTop: 2,
+    marginTop: 3,
   },
   sidebar: {
     borderRightWidth: 1,
   },
   sideHead: {
-    height: 44,
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
@@ -471,9 +492,9 @@ const cs = StyleSheet.create({
     marginRight: 8,
   },
   sideToggleBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 9,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -488,7 +509,7 @@ const cs = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.7,
     marginLeft: 10,
-    marginBottom: 4,
+    marginBottom: 6,
   },
   sideDivider: {
     height: 1,
@@ -498,17 +519,17 @@ const cs = StyleSheet.create({
   sideRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 38,
+    height: 40,
     paddingHorizontal: 10,
-    borderRadius: 10,
-    marginBottom: 3,
+    borderRadius: 11,
+    marginBottom: 4,
     borderWidth: 1,
     borderColor: 'transparent',
     position: 'relative',
     overflow: 'hidden',
   },
   sideRowText: {
-    fontSize: 13,
+    fontSize: 13.5,
     marginLeft: 10,
     flex: 1,
   },
@@ -516,7 +537,7 @@ const cs = StyleSheet.create({
     borderBottomWidth: 1,
   },
   catStripContent: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     alignItems: 'center',
   },
@@ -525,9 +546,9 @@ const cs = StyleSheet.create({
     alignItems: 'center',
     height: 34,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 999,
     borderWidth: 1,
-    marginRight: 7,
+    marginRight: 8,
   },
   catPillText: {
     fontSize: 12.5,
@@ -538,7 +559,7 @@ const cs = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     height: 44,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 14,
     marginBottom: 16,
@@ -554,7 +575,7 @@ const cs = StyleSheet.create({
     marginBottom: 8,
   },
   hubSecTitle: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.7,
     marginLeft: 2,
@@ -579,29 +600,39 @@ const cs = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 14,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     marginBottom: 2,
   },
   hubEmptyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
+    padding: 14,
+    borderRadius: 14,
     borderWidth: 1,
+  },
+  lightCardShadow: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   hubIconBox: {
     width: 38,
     height: 38,
-    borderRadius: 10,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
   },
   hubCardTitle: {
     fontWeight: '600',
+    letterSpacing: -0.1,
   },
   hubCardSub: {
     marginTop: 2,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
 });

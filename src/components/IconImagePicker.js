@@ -176,7 +176,7 @@ export const IconImagePicker = React.memo(function IconImagePicker({
     }
   };
 
-  const radius = Math.min(shape && shape.tile ? shape.tile : 12, 14);
+  const border = classicUi ? C.hairline : C.line;
   const onAccentColor = classicUi ? C.accentFg : C.onAccent;
 
   return (
@@ -186,8 +186,8 @@ export const IconImagePicker = React.memo(function IconImagePicker({
           st.imageRow,
           {
             backgroundColor: C.subtle,
-            borderColor: classicUi ? C.hairline : C.line,
-            borderRadius: radius,
+            borderColor: border,
+            borderRadius: 14,
           },
         ]}
       >
@@ -196,8 +196,8 @@ export const IconImagePicker = React.memo(function IconImagePicker({
             st.previewBox,
             {
               backgroundColor: C.key,
-              borderColor: customIcon ? ACCENT : C.line,
-              borderRadius: Math.min(radius, 12),
+              borderColor: customIcon ? ACCENT : border,
+              borderRadius: 12,
             },
           ]}
         >
@@ -210,7 +210,7 @@ export const IconImagePicker = React.memo(function IconImagePicker({
         <View style={st.imageActions}>
           <Pressable
             onPress={pickImage}
-            style={[st.imgBtn, { backgroundColor: ACCENT, borderRadius: Math.min(radius, 10) }]}
+            style={[st.imgBtn, { backgroundColor: ACCENT, borderRadius: 12 }]}
           >
             <Ionicons name="image-outline" size={15} color={onAccentColor} />
             <Text style={[st.imgBtnText, font, { color: onAccentColor }]}>Galeriden Resim Seç</Text>
@@ -222,13 +222,13 @@ export const IconImagePicker = React.memo(function IconImagePicker({
                 st.imgBtn,
                 st.removeBtn,
                 {
-                  borderColor: RED || '#ef4444',
-                  borderRadius: Math.min(radius, 10),
+                  borderColor: RED || '#ff453a',
+                  borderRadius: 12,
                 },
               ]}
             >
-              <Ionicons name="trash-outline" size={14} color={RED || '#ef4444'} />
-              <Text style={[st.imgBtnText, font, { color: RED || '#ef4444' }]}>Resmi Kaldır</Text>
+              <Ionicons name="trash-outline" size={14} color={RED || '#ff453a'} />
+              <Text style={[st.imgBtnText, font, { color: RED || '#ff453a' }]}>Resmi Kaldır</Text>
             </Pressable>
           ) : null}
         </View>
@@ -250,8 +250,8 @@ export const IconImagePicker = React.memo(function IconImagePicker({
                 st.catPill,
                 {
                   backgroundColor: on ? ACCENT : C.subtle,
-                  borderColor: on ? ACCENT : C.line,
-                  borderRadius: Math.min(radius, 12),
+                  borderColor: on ? ACCENT : border,
+                  borderRadius: 999,
                 },
               ]}
             >
@@ -271,8 +271,8 @@ export const IconImagePicker = React.memo(function IconImagePicker({
             st.defaultChip,
             {
               backgroundColor: !icon && !customIcon ? ACCENT : C.subtle,
-              borderColor: !icon && !customIcon ? ACCENT : C.line,
-              borderRadius: Math.min(radius, 10),
+              borderColor: !icon && !customIcon ? ACCENT : border,
+              borderRadius: 12,
             },
           ]}
         >
@@ -299,8 +299,8 @@ export const IconImagePicker = React.memo(function IconImagePicker({
                 st.iconCell,
                 {
                   backgroundColor: on ? ACCENT : C.key,
-                  borderColor: on ? ACCENT : C.line,
-                  borderRadius: Math.min(radius, 10),
+                  borderColor: on ? ACCENT : border,
+                  borderRadius: 12,
                 },
               ]}
             >
@@ -336,13 +336,13 @@ const st = StyleSheet.create({
   imgBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 36,
+    height: 38,
     paddingHorizontal: 12,
     marginRight: 8,
     marginVertical: 2,
   },
   removeBtn: {
-    backgroundColor: 'rgba(239,68,68,0.12)',
+    backgroundColor: 'rgba(255,69,58,0.14)',
     borderWidth: 1,
   },
   imgBtnText: { fontSize: 12.5, fontWeight: '700', marginLeft: 6 },

@@ -2157,7 +2157,7 @@ function AppInner({
           borderRadius: 16,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: active ? ACCENT : C.key,
+          backgroundColor: active ? ACCENT : C.card,
           borderWidth: 1,
           borderColor: active ? ACCENT : C.line,
         }}
@@ -2175,7 +2175,7 @@ function AppInner({
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: C.rail,
+    backgroundColor: C.card,
     borderWidth: 1,
     borderColor: C.line,
     justifyContent: 'center',
@@ -2404,8 +2404,8 @@ function AppInner({
             width: BUBBLE_SZ,
             height: BUBBLE_SZ,
             borderRadius: BUBBLE_SZ / 2,
-            backgroundColor: hovered || active ? ACCENT : C.rail,
-            borderWidth: 1.5,
+            backgroundColor: hovered || active ? ACCENT : C.card,
+            borderWidth: 1,
             borderColor: hovered || active ? ACCENT : C.line,
             justifyContent: 'center',
             alignItems: 'center',
@@ -2475,7 +2475,7 @@ function AppInner({
 
       return (
         <View
-          style={{ flex: 1, padding: 12 }}
+          style={{ flex: 1, padding: 14 }}
           onLayout={(e) => {
             const nh = Math.round(e.nativeEvent.layout.height);
             if (nh > 0 && nh !== npH) setNpH(nh);
@@ -2485,15 +2485,15 @@ function AppInner({
             style={{
               flex: 1,
               backgroundColor: C.card,
-              borderRadius: 13,
+              borderRadius: 16,
               borderWidth: 1,
               borderColor: C.hairline,
-              padding: 14,
+              padding: 16,
               alignItems: 'center',
               justifyContent: ytFullscreen ? 'center' : 'space-between',
             }}
           >
-            <View style={{ width: ytW, height: ytH, borderRadius: 11, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
+            <View style={{ width: ytW, height: ytH, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
               <YoutubeLiveArtSlot
                 mediaInfo={media}
                 width={ytW}
@@ -2505,13 +2505,13 @@ function AppInner({
             </View>
             {!ytFullscreen && (
               <View style={{ width: '100%', maxWidth: 520, alignItems: 'center' }}>
-                <Text style={[s.trackTitle, { fontSize: r.fs(18, 15, 21), textAlign: 'center', marginBottom: 2 }]} numberOfLines={1}>
+                <Text style={[s.trackTitle, { fontSize: r.fs(19, 16, 22), fontWeight: '700', letterSpacing: -0.3, textAlign: 'center', marginBottom: 2 }]} numberOfLines={1}>
                   {media.title}
                 </Text>
-                <Text style={[s.trackArtist, { fontSize: r.fs(13, 12, 15), textAlign: 'center' }]} numberOfLines={1}>
+                <Text style={[s.trackArtist, { fontSize: r.fs(13.5, 12, 15), textAlign: 'center' }]} numberOfLines={1}>
                   {media.artist}
                 </Text>
-                <View style={{ width: '100%', marginTop: 4 }}>
+                <View style={{ width: '100%', marginTop: 6 }}>
                   <MediaProgress
                     position={media.position}
                     duration={media.duration}
@@ -2521,16 +2521,16 @@ function AppInner({
                     onSeek={seekTo}
                   />
                 </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 4 }}>
-                  <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={44} style={s.npBtn} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 6 }}>
+                  <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={48} style={s.npBtn} />
                   <RoundBtn
                     item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
                     onAction={onAction}
-                    size={58}
+                    size={64}
                     primary
                     style={{ marginHorizontal: 18 }}
                   />
-                  <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={44} style={s.npBtn} />
+                  <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={48} style={s.npBtn} />
                 </View>
                 <View style={{ width: '100%', marginTop: 10 }}>
                   <VolumeSlider horizontal serverUrl={serverUrl} />
@@ -2545,7 +2545,7 @@ function AppInner({
     const landSplit = !hVol;
     return (
       <View
-        style={{ flex: 1, padding: 12 }}
+        style={{ flex: 1, padding: 14 }}
         onLayout={(e) => {
           const nh = Math.round(e.nativeEvent.layout.height);
           if (nh > 0 && nh !== npH) setNpH(nh);
@@ -2555,11 +2555,11 @@ function AppInner({
           style={{
             flex: 1,
             backgroundColor: C.card,
-            borderRadius: 13,
+            borderRadius: 16,
             borderWidth: 1,
             borderColor: C.hairline,
-            paddingHorizontal: r.isShortLandscape ? 12 : 16,
-            paddingVertical: landSplit ? landPadV : r.isShortLandscape ? 12 : 16,
+            paddingHorizontal: r.isShortLandscape ? 14 : 18,
+            paddingVertical: landSplit ? landPadV : r.isShortLandscape ? 14 : 18,
             flexDirection: landSplit ? 'row' : 'column',
             alignItems: 'center',
             justifyContent: landSplit ? 'center' : 'space-between',
@@ -2573,7 +2573,7 @@ function AppInner({
               alignSelf: landSplit ? 'stretch' : undefined,
             }}
           >
-            <Animated.View style={{ width: artSize, height: artSize, borderRadius: 13, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
+            <Animated.View style={{ width: artSize, height: artSize, borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
               {media.artwork ? (
                 <Animated.Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
               ) : (
@@ -2609,14 +2609,14 @@ function AppInner({
               <View style={{ flex: 1, minWidth: 0 }}>
                 <MarqueeText
                   text={media.title}
-                  style={[s.trackTitle, { fontSize: r.fs(landSplit ? 22 : 21, 17, 26), marginBottom: 2 }]}
+                  style={[s.trackTitle, { fontSize: r.fs(landSplit ? 22 : 21, 17, 25), fontWeight: '700', letterSpacing: -0.3, marginBottom: 2 }]}
                   speed={38}
                   gap={40}
                   align={landSplit || isSpotifyPlaying ? 'left' : 'center'}
                 />
                 <MarqueeText
                   text={media.artist}
-                  style={[s.trackArtist, { fontSize: r.fs(landSplit ? 14.5 : 14.5, 13, 17) }]}
+                  style={[s.trackArtist, { fontSize: r.fs(14, 13, 16) }]}
                   speed={34}
                   gap={36}
                   align={landSplit || isSpotifyPlaying ? 'left' : 'center'}
@@ -2630,8 +2630,8 @@ function AppInner({
                     flexDirection: 'row',
                     alignItems: 'center',
                     height: 36,
-                    paddingHorizontal: 11,
-                    borderRadius: 10,
+                    paddingHorizontal: 13,
+                    borderRadius: 999,
                     backgroundColor: C.subtle,
                     borderWidth: 1,
                     borderColor: C.hairline,
@@ -2639,12 +2639,12 @@ function AppInner({
                   }}
                 >
                   <Ionicons name="list" size={16} color={ACCENT} />
-                  <Text style={{ color: C.title, fontSize: 12, fontWeight: '600', marginLeft: 5 }}>Liste</Text>
+                  <Text style={{ color: C.title, fontSize: 12, fontWeight: '600', marginLeft: 6 }}>Liste</Text>
                 </Pressable>
               ) : null}
             </View>
 
-            <View style={{ marginTop: r.isShortLandscape ? 6 : 12, marginBottom: r.isShortLandscape ? 4 : 8 }}>
+            <View style={{ marginTop: r.isShortLandscape ? 8 : 12, marginBottom: r.isShortLandscape ? 4 : 8 }}>
               <MediaProgress
                 position={media.position}
                 duration={media.duration}
@@ -2655,16 +2655,16 @@ function AppInner({
               />
             </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 2 : 6 }}>
-              <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={landSplit ? 46 : 50} style={s.npBtn} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 4 : 8 }}>
+              <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={48} style={s.npBtn} />
               <RoundBtn
                 item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
                 onAction={onAction}
-                size={landSplit ? 60 : 66}
+                size={64}
                 primary
                 style={{ marginHorizontal: 20 }}
               />
-              <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={landSplit ? 46 : 50} style={s.npBtn} />
+              <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={48} style={s.npBtn} />
             </View>
 
             <View style={{ marginTop: r.isShortLandscape ? 6 : 10 }}>
@@ -3255,9 +3255,9 @@ function AppInner({
               right: fsBarRight,
               bottom: fsBottomSafe,
               height: fsBarH,
-              borderRadius: classicUi ? 13 : 22,
+              borderRadius: 18,
               borderWidth: 1,
-              borderColor: classicUi ? C.hairline : C.line,
+              borderColor: C.hairline,
               backgroundColor: C.card,
               paddingHorizontal: 14,
               paddingVertical: 10,
@@ -3357,7 +3357,7 @@ function AppInner({
         paddingLeft: 16,
         paddingRight: 6,
         height: 44,
-        borderRadius: classicUi ? 11 : 22,
+        borderRadius: classicUi ? 14 : 20,
         backgroundColor: C.card,
         borderWidth: 1,
         borderColor: classicUi ? C.hairline : C.line,
@@ -3371,7 +3371,7 @@ function AppInner({
       <Pressable
         onPress={undoRemove}
         hitSlop={8}
-        style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 12, height: 32, paddingHorizontal: 11, borderRadius: classicUi ? 8 : 16, backgroundColor: ACCENT }}
+        style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 12, height: 32, paddingHorizontal: 12, borderRadius: classicUi ? 10 : 16, backgroundColor: ACCENT }}
       >
         <Ionicons name="arrow-undo" size={14} color={C.onAccent} />
         <Text style={{ color: C.onAccent, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>Geri al</Text>
@@ -3383,23 +3383,23 @@ function AppInner({
     const miniStrip = showMini ? (
       <View
         style={{
-          height: 58,
+          height: 62,
           marginHorizontal: 12,
           marginBottom: 8,
           paddingHorizontal: 10,
           flexDirection: 'row',
           alignItems: 'center',
           backgroundColor: C.card,
-          borderRadius: 12,
+          borderRadius: 16,
           borderWidth: 1,
           borderColor: C.hairline,
         }}
       >
         <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
           {media.artwork ? (
-            <Image source={{ uri: media.artwork }} style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: C.key }} />
+            <Image source={{ uri: media.artwork }} style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: C.key }} />
           ) : (
-            <View style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: C.key, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}>
+            <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: C.key, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}>
               <Ionicons name={placeholderIcon(media, false)} size={22} color={ACCENT} />
             </View>
           )}
@@ -3823,7 +3823,7 @@ function AppInner({
               <Animated.View
                 pointerEvents={chromePE}
                 style={[
-                  { position: 'absolute', alignSelf: 'center', bottom: 0, width: 96, height: 28, borderTopLeftRadius: 12, borderTopRightRadius: 12, backgroundColor: C.rail, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 },
+                  { position: 'absolute', alignSelf: 'center', bottom: 0, width: 96, height: 28, borderTopLeftRadius: 16, borderTopRightRadius: 16, backgroundColor: C.card, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, justifyContent: 'center', alignItems: 'center', zIndex: 30 },
                   overlayHomeChrome && chromeBottomStyle,
                 ]}
               >
@@ -3939,7 +3939,7 @@ function AppInner({
                               ],
                             }}
                           >
-                            <Pressable onPress={() => popGo(q.key)} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: MW - 80, minHeight: 46, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 23, backgroundColor: active ? ACCENT : C.rail, borderWidth: 1, borderColor: active ? ACCENT : C.line }}>
+                            <Pressable onPress={() => popGo(q.key)} style={{ flexDirection: 'row', alignItems: 'center', maxWidth: MW - 80, minHeight: 46, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 18, backgroundColor: active ? ACCENT : C.card, borderWidth: 1, borderColor: active ? ACCENT : C.line }}>
                               <Ionicons name={q.icon} size={22} color={active ? C.onAccent : C.sub} />
                               <Text style={{ flexShrink: 1, marginLeft: 10, fontSize: 14, fontWeight: '700', color: active ? C.onAccent : C.text }}>{q.title}</Text>
                             </Pressable>
@@ -3965,7 +3965,7 @@ function AppInner({
               </Animated.View>
             )}
             {menuOpen && lp === 'bottom_sheet' && (
-              <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '72%', zIndex: 60, backgroundColor: C.rail, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, padding: 10 }, fx(320, 1)]}>
+              <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '72%', zIndex: 60, backgroundColor: C.rail, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1, borderBottomWidth: 0, borderColor: C.line, padding: 12 }, fx(320, 1)]}>
                 <Pressable onPress={() => setMenuOpen(false)} style={{ alignItems: 'center', paddingBottom: 8 }}>
                   <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: C.sub, opacity: 0.6 }} />
                 </Pressable>
@@ -3975,12 +3975,12 @@ function AppInner({
               </Animated.View>
             )}
             {menuOpen && lp === 'header_bar' && (
-              <Animated.View style={[{ position: 'absolute', left: 8, top: 4, width: Math.min(260, MW - 16), maxHeight: '92%', zIndex: 60, backgroundColor: C.rail, borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 6 }, fx(-14, 0.96)]}>
+              <Animated.View style={[{ position: 'absolute', left: 8, top: 4, width: Math.min(260, MW - 16), maxHeight: '92%', zIndex: 60, backgroundColor: C.card, borderRadius: 18, borderWidth: 1, borderColor: C.line, padding: 8 }, fx(-14, 0.96)]}>
                 <ScrollView>
                   {popList.map((p) => {
                     const active = p.key === pageKey;
                     return (
-                      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: active ? ACCENT : 'transparent' }}>
+                      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: active ? ACCENT : 'transparent' }}>
                         <Ionicons name={p.icon} size={22} color={active ? C.onAccent : C.sub} />
                         <Text style={{ color: active ? C.onAccent : C.text, fontSize: 14, fontWeight: '600', marginLeft: 12 }} numberOfLines={1}>{p.title}</Text>
                       </Pressable>
@@ -3997,7 +3997,7 @@ function AppInner({
                     const cw = portrait ? 104 : Math.min(126, Math.max(96, Math.floor((MW - 48) / 5.5)));
                     const ch = portrait ? 124 : Math.min(136, Math.max(104, MH - 120));
                     return (
-                      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: cw, height: ch, marginRight: 10, borderRadius: 20, backgroundColor: C.card, borderWidth: active ? 2 : 1, borderColor: active ? ACCENT : C.line, justifyContent: 'center', alignItems: 'center' }}>
+                      <Pressable key={p.key} onPress={() => popGo(p.key)} style={{ width: cw, height: ch, marginRight: 10, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: active ? ACCENT : C.line, justifyContent: 'center', alignItems: 'center' }}>
                         <Ionicons name={p.icon} size={portrait ? 34 : 38} color={active ? ACCENT : C.sub} />
                         <Text style={{ color: C.title, fontSize: 12.5, fontWeight: '700', marginTop: 8, paddingHorizontal: 6 }} numberOfLines={1}>{p.title}</Text>
                       </Pressable>
@@ -4019,10 +4019,10 @@ function AppInner({
                     zIndex: 60,
                     flexDirection: ccStacked ? 'column' : 'row',
                     backgroundColor: C.rail,
-                    borderRadius: 22,
+                    borderRadius: 20,
                     borderWidth: 1,
                     borderColor: C.line,
-                    padding: 10,
+                    padding: 12,
                   },
                   fx(-24, 0.92),
                 ]}
@@ -4047,7 +4047,7 @@ function AppInner({
                     <RoundBtn item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }} onAction={onAction} size={46} primary style={{ marginHorizontal: 6 }} />
                     <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={38} />
                   </View>
-                  <Pressable onPress={() => navTo('prefs')} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: C.key, borderWidth: 1, borderColor: C.line }}>
+                  <Pressable onPress={() => navTo('prefs')} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: C.card, borderWidth: 1, borderColor: C.line }}>
                     <Ionicons name="settings-outline" size={16} color={ACCENT} />
                     <Text style={{ color: C.text, fontSize: 13, fontWeight: '600', marginLeft: 6 }}>Ayarlar</Text>
                   </Pressable>
@@ -4147,14 +4147,14 @@ function AppInner({
           >
             <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
               {media.artwork ? (
-                <Image source={{ uri: media.artwork }} style={[s.miniArt, miniCompact && { width: 44, height: 44 }]} />
+                <Image source={{ uri: media.artwork }} style={s.miniArt} />
               ) : (
-                <View style={[s.miniArt, s.artworkEmpty, miniCompact && { width: 44, height: 44 }]}>
-                  <Ionicons name={placeholderIcon(media, false)} size={miniCompact ? 26 : 34} color={ACCENT} />
+                <View style={[s.miniArt, s.artworkEmpty]}>
+                  <Ionicons name={placeholderIcon(media, false)} size={22} color={ACCENT} />
                 </View>
               )}
               <View style={{ flex: 1, marginLeft: 10, marginRight: 6 }}>
-                <Text style={[s.miniTitle, miniCompact && { fontSize: 14.5 }]} numberOfLines={1}>
+                <Text style={[s.miniTitle, miniCompact && { fontSize: 14 }]} numberOfLines={1}>
                   {media.title}
                 </Text>
                 <Text style={[s.miniArtist, miniCompact && { fontSize: 12 }]} numberOfLines={1}>
@@ -4162,15 +4162,15 @@ function AppInner({
                 </Text>
               </View>
             </Pressable>
-            <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={miniCompact ? 38 : 44} style={{ marginHorizontal: 3 }} />
+            <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
             <RoundBtn
               item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
               onAction={onAction}
-              size={miniCompact ? 44 : 52}
+              size={42}
               primary
               style={{ marginHorizontal: 4 }}
             />
-            <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={miniCompact ? 38 : 44} style={{ marginHorizontal: 3 }} />
+            <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
           </Animated.View>
         )}
 
@@ -4234,7 +4234,7 @@ function makeStyles(base, tileH) {
       height: rowTiles ? Math.round(tileH * 0.7) : classicUi ? Math.max(88, tileH - 6) : tileH,
       margin: shape.gap / 2,
       backgroundColor: classicUi ? C.card : C.key,
-      ...box(classicUi ? 12 : shape.tile),
+      ...box(classicUi ? 14 : shape.tile),
       overflow: 'hidden',
     },
     tileFill: {
@@ -4254,11 +4254,11 @@ function makeStyles(base, tileH) {
       ? { backgroundColor: 'rgba(138,28,20,0.88)' }
       : shape.skin === 'spider'
         ? { backgroundColor: 'rgba(10,3,8,0.94)' }
-        : { backgroundColor: 'rgba(220,38,38,0.10)', borderColor: 'rgba(220,38,38,0.45)' },
+        : { backgroundColor: 'rgba(255,69,58,0.12)', borderColor: 'rgba(255,69,58,0.38)' },
     tileIcon: {
       width: rowTiles ? 40 : classicUi ? 42 : tileH < 100 ? 42 : 48,
       height: rowTiles ? 40 : classicUi ? 42 : tileH < 100 ? 42 : 48,
-      borderRadius: classicUi ? 10 : (rowTiles ? 40 : tileH < 100 ? 42 : 48) * shape.icon,
+      borderRadius: classicUi ? 12 : (rowTiles ? 40 : tileH < 100 ? 42 : 48) * shape.icon,
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -4274,7 +4274,7 @@ function makeStyles(base, tileH) {
       ...font,
       ...caps,
     },
-    repeatDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 3, backgroundColor: C.dim },
+    repeatDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 999, backgroundColor: C.dim },
     emptyText: { color: C.dim, fontSize: 13.5, padding: 18, textAlign: 'center', ...font },
 
     round: {
@@ -4299,11 +4299,11 @@ function makeStyles(base, tileH) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      marginHorizontal: 10,
-      marginVertical: 8,
+      marginHorizontal: 12,
+      marginVertical: 10,
       backgroundColor: C.card,
       overflow: 'hidden',
-      ...box(Math.min(shape.card, classicUi ? 13 : 28)),
+      ...box(classicUi ? 16 : Math.min(shape.card, 24)),
     },
     artCol: { width: 240, alignItems: 'center', justifyContent: 'center' },
     lyricsBox: { height: '100%', width: '100%', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
@@ -4321,10 +4321,10 @@ function makeStyles(base, tileH) {
     artwork: {
       width: 260,
       height: 260,
-      ...round(Math.min(shape.card, classicUi ? 12 : 34)),
+      ...round(classicUi ? 18 : Math.min(shape.card, 28)),
       backgroundColor: C.key,
       borderWidth: classicUi ? 1 : 0,
-      borderColor: C.line,
+      borderColor: C.hairline,
     },
     artworkEmpty: { justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.line },
     npInfo: { flex: 1, marginLeft: 32, justifyContent: 'center' },
@@ -4334,8 +4334,8 @@ function makeStyles(base, tileH) {
     trackArtist: { color: C.sub, fontSize: shape.font ? 16 : 19, fontWeight: '500', opacity: 0.9, ...font },
     progressRow: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },
     progressTouch: { flex: 1, height: TOUCH_H, justifyContent: 'center', marginHorizontal: 8 },
-    progressBg: { height: shape.track, borderRadius: shape.card === 0 ? 0 : shape.track / 2, backgroundColor: C.track, overflow: 'hidden' },
-    progressFill: { height: '100%', backgroundColor: ACCENT, borderRadius: 3 },
+    progressBg: { height: 5, borderRadius: shape.card === 0 ? 0 : 999, backgroundColor: C.track, overflow: 'hidden' },
+    progressFill: { height: '100%', backgroundColor: ACCENT, borderRadius: shape.card === 0 ? 0 : 999 },
     thumb: {
       position: 'absolute',
       left: 0,
@@ -4344,7 +4344,7 @@ function makeStyles(base, tileH) {
       height: THUMB,
       borderRadius: THUMB * shape.btn,
       backgroundColor: '#fff',
-      borderWidth: 2,
+      borderWidth: 1.5,
       borderColor: ACCENT,
     },
     timeSmall: { color: C.sub, fontSize: 12, minWidth: 36, textAlign: 'center', fontVariant: ['tabular-nums'] },
@@ -4369,7 +4369,7 @@ function makeStyles(base, tileH) {
       paddingVertical: 10,
       paddingHorizontal: 8,
       backgroundColor: classicUi ? C.bg : C.card,
-      ...box(Math.min(shape.card, classicUi ? 11 : 20)),
+      ...box(classicUi ? 14 : Math.min(shape.card, 20)),
       marginRight: 16,
       justifyContent: 'space-between',
     },
@@ -4380,20 +4380,20 @@ function makeStyles(base, tileH) {
       paddingVertical: 5,
       paddingHorizontal: 12,
       backgroundColor: classicUi ? C.bg : C.card,
-      ...box(Math.min(shape.card, classicUi ? 11 : 20)),
+      ...box(classicUi ? 14 : Math.min(shape.card, 20)),
     },
-    volTrackTouchHor: { flex: 1, height: 34, justifyContent: 'center' },
-    volTrackBgHor: { height: 4, borderRadius: 2, backgroundColor: C.track, overflow: 'hidden' },
-    volTrackFillHor: { height: '100%', backgroundColor: ACCENT, borderRadius: 2 },
+    volTrackTouchHor: { flex: 1, height: 38, justifyContent: 'center' },
+    volTrackBgHor: { height: 5, borderRadius: shape.card === 0 ? 0 : 999, backgroundColor: C.track, overflow: 'hidden' },
+    volTrackFillHor: { height: '100%', backgroundColor: ACCENT, borderRadius: shape.card === 0 ? 0 : 999 },
     volThumbHor: {
       position: 'absolute',
       left: 0,
-      top: 7,
+      top: 9,
       width: 20,
       height: 20,
       borderRadius: 20 * shape.btn,
       backgroundColor: '#fff',
-      borderWidth: 1,
+      borderWidth: 1.5,
       borderColor: classicUi ? C.hairline : C.line,
     },
     volTrackTouchVert: {
@@ -4407,7 +4407,7 @@ function makeStyles(base, tileH) {
     volTrackBgVert: {
       width: 5,
       height: '100%',
-      borderRadius: 3,
+      borderRadius: shape.card === 0 ? 0 : 999,
       backgroundColor: C.track,
       overflow: 'hidden',
       justifyContent: 'flex-end',
@@ -4419,7 +4419,7 @@ function makeStyles(base, tileH) {
     volTrackFillVert: {
       width: '100%',
       backgroundColor: ACCENT,
-      borderRadius: 3,
+      borderRadius: shape.card === 0 ? 0 : 999,
       position: 'absolute',
       bottom: 0,
     },
@@ -4429,27 +4429,26 @@ function makeStyles(base, tileH) {
       height: 20,
       borderRadius: 20 * shape.btn,
       backgroundColor: '#fff',
-      borderWidth: 1,
+      borderWidth: 1.5,
       borderColor: classicUi ? C.hairline : C.line,
       left: (36 - 20) / 2,
       top: 0,
     },
 
     mini: {
-      height: 68,
+      height: 62,
       marginHorizontal: GRID_PAD,
-      marginBottom: 6,
-      paddingLeft: 10,
-      paddingRight: 10,
+      marginBottom: 8,
+      paddingHorizontal: 10,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: C.card,
-      ...box(Math.min(shape.tile, classicUi ? 12 : 22)),
+      ...box(classicUi ? 16 : Math.min(shape.card, 18)),
     },
     miniInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 },
-    miniArt: { width: 52, height: 52, ...round(Math.min(shape.tile, classicUi ? 9 : 14)), backgroundColor: C.key },
-    miniTitle: { color: C.title, fontSize: shape.font ? 15 : 17, fontWeight: '700', ...font },
-    miniArtist: { color: C.sub, fontSize: shape.font ? 12 : 13.5, marginTop: 1, ...font },
+    miniArt: { width: 44, height: 44, ...round(classicUi ? 10 : Math.min(shape.tile, 12)), backgroundColor: C.key },
+    miniTitle: { color: C.title, fontSize: shape.font ? 14 : 15, fontWeight: '700', ...font },
+    miniArtist: { color: C.sub, fontSize: shape.font ? 11.5 : 12.5, marginTop: 1, ...font },
 
     timer: {
       flex: 1,
@@ -4460,7 +4459,7 @@ function makeStyles(base, tileH) {
       marginBottom: 12,
       padding: 18,
       backgroundColor: C.card,
-      ...box(Math.min(shape.card, classicUi ? 13 : 26)),
+      ...box(classicUi ? 18 : Math.min(shape.card, 22)),
     },
     timerLeft: { flex: 1 },
     timerText: { color: C.title, fontSize: 56, fontWeight: '300', fontVariant: ['tabular-nums'], ...font },
@@ -4469,33 +4468,33 @@ function makeStyles(base, tileH) {
     modeChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 40,
-      paddingHorizontal: 15,
+      height: 36,
+      paddingHorizontal: 14,
       marginRight: 8,
-      ...round(Math.min(shape.tile, classicUi ? 10 : 20)),
+      ...round(shape.card === 0 ? 0 : 999),
       backgroundColor: C.subtle,
-      borderWidth: classicUi ? 1 : 0,
-      borderColor: C.hairline,
+      borderWidth: 1,
+      borderColor: classicUi ? C.hairline : C.line,
     },
     modeChipActive: { backgroundColor: ACCENT, borderColor: ACCENT },
-    modeChipText: { color: C.sub, fontSize: 13.5, fontWeight: '600', marginLeft: 6, ...font },
+    modeChipText: { color: C.sub, fontSize: 13, fontWeight: '600', marginLeft: 6, ...font },
 
     searchBox: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 46,
+      height: 44,
       marginHorizontal: GRID_PAD,
       marginBottom: 8,
       paddingHorizontal: 14,
       backgroundColor: classicUi ? C.card : C.key,
-      ...box(Math.min(shape.tile, classicUi ? 11 : 22)),
+      ...box(classicUi ? 12 : Math.min(shape.tile, 16)),
     },
     searchInput: { flex: 1, color: C.text, fontSize: 15, marginLeft: 10, paddingVertical: 0, ...font },
     sectionLabel: {
       color: C.artist,
       fontSize: 11,
       fontWeight: '700',
-      letterSpacing: 0.6,
+      letterSpacing: 0.7,
       textTransform: 'uppercase',
       marginHorizontal: GRID_PAD + 4,
       marginTop: 4,
@@ -4509,7 +4508,7 @@ function makeStyles(base, tileH) {
       backgroundColor: C.card,
       paddingHorizontal: 18,
       paddingVertical: 10,
-      ...round(Math.min(shape.tile, classicUi ? 11 : 20)),
+      ...round(classicUi ? 14 : Math.min(shape.tile, 18)),
       borderWidth: 1,
       borderColor: classicUi ? C.hairline : C.line,
       maxWidth: '82%',
@@ -4524,40 +4523,40 @@ function makeStyles(base, tileH) {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      height: 46,
-      ...round(Math.min(shape.tile, classicUi ? 11 : 16)),
-      backgroundColor: classicUi ? C.card : C.key,
+      height: 42,
+      ...round(classicUi ? 12 : Math.min(shape.tile, 14)),
+      backgroundColor: C.key,
       borderWidth: 1,
       borderColor: classicUi ? C.hairline : C.line,
       paddingHorizontal: 12,
       marginRight: 8,
     },
-    input: { flex: 1, color: C.text, fontSize: 15, marginLeft: 8, paddingVertical: 0 },
+    input: { flex: 1, color: C.text, fontSize: 14.5, marginLeft: 8, paddingVertical: 0 },
     hBtn: {
-      height: 44,
-      paddingHorizontal: 16,
-      ...round(Math.min(shape.tile, classicUi ? 10 : 16)),
+      height: 40,
+      paddingHorizontal: 14,
+      ...round(classicUi ? 12 : Math.min(shape.tile, 14)),
       justifyContent: 'center',
       alignItems: 'center',
       marginLeft: 6,
-      backgroundColor: classicUi ? C.card : C.subtle,
+      backgroundColor: C.subtle,
       borderWidth: 1,
       borderColor: classicUi ? C.hairline : C.line,
     },
     hBtnPrimary: { backgroundColor: ACCENT, borderColor: ACCENT },
-    hBtnDanger: { backgroundColor: 'rgba(220,38,38,0.16)', borderColor: 'rgba(220,38,38,0.35)' },
-    hText: { color: C.text, fontSize: 14, fontWeight: '700' },
+    hBtnDanger: { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)' },
+    hText: { color: C.text, fontSize: 13.5, fontWeight: '700' },
     catRow: { paddingVertical: 10, alignItems: 'center' },
     cat: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 38,
+      height: 36,
       paddingHorizontal: 14,
       marginRight: 8,
-      ...round(Math.min(shape.tile, classicUi ? 10 : 16)),
+      ...round(shape.card === 0 ? 0 : 999),
       backgroundColor: classicUi ? C.card : C.subtle,
-      borderWidth: classicUi ? 1 : 0,
-      borderColor: C.hairline,
+      borderWidth: 1,
+      borderColor: classicUi ? C.hairline : C.line,
     },
     catActive: { backgroundColor: ACCENT, borderColor: ACCENT },
     catText: { color: C.sub, fontSize: 13, fontWeight: '600', marginLeft: 6 },
@@ -4565,16 +4564,16 @@ function makeStyles(base, tileH) {
     tile: {
       height: 86,
       margin: 4,
-      ...round(Math.min(shape.tile, classicUi ? 11 : 20)),
+      ...round(classicUi ? 14 : Math.min(shape.tile, 16)),
       backgroundColor: classicUi ? C.card : C.key,
-      borderWidth: 1.5,
+      borderWidth: 1,
       borderColor: classicUi ? C.hairline : C.line,
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: 6,
     },
-    tileOn: { borderColor: ACCENT, backgroundColor: tileOn },
-    tileLabel: { color: C.text, fontSize: 12, marginTop: 5 },
+    tileOn: { borderWidth: 1.5, borderColor: ACCENT, backgroundColor: tileOn },
+    tileLabel: { color: classicUi ? C.title : C.text, fontSize: 12.5, fontWeight: '600', marginTop: 6 },
     badge: {
       position: 'absolute',
       top: 4,
