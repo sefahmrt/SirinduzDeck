@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { Ionicons } from '@expo/vector-icons';
 import { WORLD_CITIES } from '../data/settings';
 import { METRIC_MAP, readMetric, fmtUptime } from '../data/metrics';
@@ -40,6 +41,108 @@ export const WX_CODES = (code, day = true) => {
 const dims = (w, h) => ({ iw: Math.max(40, w - 26), ih: Math.max(40, h - 26), narrow: w < 230, tall: h > 250 });
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function withAlpha(color, alpha) {
+  const s = String(color || '').trim();
+  const hex = /^#?([0-9a-f]{6})/i.exec(s);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+  if (rgb) {
+    return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
+  }
+  return `rgba(56,189,248,${alpha})`;
+}
+
+const isDarkTheme = (C, isLight) => {
+  if (typeof isLight === 'boolean') return !isLight;
+  const bg = String((C && C.bg) || '').trim();
+  const hex = /^#?([0-9a-f]{6})/i.exec(bg);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+    return lum <= 0.55;
+  }
+  return true;
+};
+
+export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, style, children }) {
+  const glassWell = Boolean(isLiquidGlass);
+  const glintInset = Math.min(6, Math.max(3, Math.round(size * 0.14)));
+  return (
+    <View
+      style={[
+        {
+          width: size,
+          height: size,
+          borderRadius: radius,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: glassWell ? withAlpha(color, 0.24) : fallbackBg,
+          overflow: 'hidden',
+        },
+        glassWell && {
+          borderWidth: 1.25,
+          borderTopColor: 'rgba(255,255,255,0.72)',
+          borderLeftColor: withAlpha(color, 0.58),
+          borderRightColor: withAlpha(color, 0.34),
+          borderBottomColor: withAlpha(color, 0.52),
+          shadowColor: color,
+          shadowOpacity: 0.5,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: 3 },
+          elevation: 5,
+        },
+        style,
+      ]}
+    >
+      {glassWell ? (
+        <>
+          <LinearGradient
+            pointerEvents="none"
+            colors={[withAlpha(color, 0.46), withAlpha(color, 0.16), withAlpha(color, 0.34)]}
+            locations={[0, 0.52, 1]}
+            start={{ x: 0.1, y: 0 }}
+            end={{ x: 0.9, y: 1 }}
+            style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.44)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.44, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.78)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={{ position: 'absolute', top: 0, left: glintInset, right: glintInset, height: 1.5 }}
+          />
+        </>
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+const glassPillStyle = (C, isLight, accentTint) => {
+  if (!C || !C.isLiquidGlass) return null;
+  const dark = isDarkTheme(C, isLight);
+  return {
+    backgroundColor: accentTint
+      ? withAlpha(accentTint, dark ? 0.18 : 0.12)
+      : dark
+        ? 'rgba(255,255,255,0.10)'
+        : 'rgba(255,255,255,0.62)',
+    ...getLiquidGlassBorder(dark, accentTint ? withAlpha(accentTint, dark ? 0.38 : 0.22) : undefined),
+  };
+};
 
 const lay = (w, h) => {
   const u = Math.min(w, h);
@@ -107,7 +210,25 @@ function Compact({ L, icon, title, value, unit, sub, mini, miniIcon, right, pct,
         ) : null}
         {pct != null ? (
           <View style={{ width: 7, flex: 1, minHeight: 8, maxHeight: Math.max(12, L.h * 0.32), marginTop: 6, borderRadius: 999, backgroundColor: C.track, justifyContent: 'flex-end', overflow: 'hidden' }}>
-            <View style={{ height: `${clamp(pct, 4, 100)}%`, borderRadius: 999, backgroundColor: col }} />
+            {C.isLiquidGlass ? (
+              <LinearGradient
+                colors={[withAlpha(col, 0.98), col, withAlpha(col, 0.65)]}
+                locations={[0, 0.45, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={{
+                  height: `${clamp(pct, 4, 100)}%`,
+                  borderRadius: 999,
+                  shadowColor: col,
+                  shadowOpacity: 0.72,
+                  shadowRadius: 6,
+                  shadowOffset: { width: 0, height: 0 },
+                  elevation: 3,
+                }}
+              />
+            ) : (
+              <View style={{ height: `${clamp(pct, 4, 100)}%`, borderRadius: 999, backgroundColor: col }} />
+            )}
           </View>
         ) : null}
         {children}
@@ -140,46 +261,244 @@ function Empty({ icon, text, st, C, onPress }) {
   );
 }
 
-function Bar({ label, text, pct, warn, st, ACCENT, RED }) {
+function Bar({ label, text, pct, warn, st, C, ACCENT, RED, isLight }) {
+  const fillCol = warn ? RED : ACCENT;
+  const glassOn = Boolean(C && C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const wPct = `${Math.max(4, Math.min(100, pct))}%`;
   return (
     <View style={{ marginTop: 8 }}>
       <View style={st.barHead}>
         <Text style={st.barLabel} numberOfLines={1}>{label}</Text>
-        <View style={[st.barBadge, warn && { backgroundColor: 'rgba(239,68,68,0.16)' }]}>
-          <Text style={[st.barText, { color: warn ? RED : ACCENT }]} numberOfLines={1}>{text}</Text>
+        <View
+          style={[
+            st.barBadge,
+            warn && { backgroundColor: 'rgba(239,68,68,0.16)' },
+            glassOn && glassPillStyle(C, isLight, warn ? RED : undefined),
+          ]}
+        >
+          <Text style={[st.barText, { color: fillCol }]} numberOfLines={1}>{text}</Text>
         </View>
       </View>
-      <View style={st.barTrack}>
-        <View style={{ width: `${Math.max(4, Math.min(100, pct))}%`, height: '100%', borderRadius: 999, backgroundColor: warn ? RED : ACCENT }} />
+      <View
+        style={[
+          st.barTrack,
+          glassOn && {
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: dark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.14)',
+            overflow: 'hidden',
+          },
+        ]}
+      >
+        {glassOn ? (
+          <View
+            style={{
+              width: wPct,
+              height: '100%',
+              borderRadius: 999,
+              overflow: 'hidden',
+              shadowColor: fillCol,
+              shadowOpacity: 0.78,
+              shadowRadius: 8,
+              shadowOffset: { width: 0, height: 0 },
+              elevation: 4,
+            }}
+          >
+            <LinearGradient
+              colors={[withAlpha(fillCol, 0.78), fillCol, withAlpha(fillCol, 0.96)]}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(255,255,255,0.62)', 'rgba(255,255,255,0)']}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={{ position: 'absolute', left: 0, right: 0, top: 0, height: '48%' }}
+            />
+          </View>
+        ) : (
+          <View style={{ width: wPct, height: '100%', borderRadius: 999, backgroundColor: fillCol }} />
+        )}
       </View>
     </View>
   );
 }
 
-function Spark({ data, max, height, ACCENT, RED, warnAt }) {
+function Spark({ data, max, height, ACCENT, RED, warnAt, isLiquidGlass }) {
   const top = max || Math.max(1, ...data);
+  const glassOn = Boolean(isLiquidGlass);
   return (
     <View style={{ height, flexDirection: 'row', alignItems: 'flex-end' }}>
-      {data.map((v, i) => (
-        <View
-          key={i}
-          style={{
-            flex: 1,
-            marginHorizontal: 1,
-            height: `${Math.max(4, Math.min(100, (100 * v) / top))}%`,
-            borderRadius: 2.5,
-            backgroundColor: warnAt && v >= warnAt ? RED : ACCENT,
-            opacity: 0.35 + 0.65 * (i / Math.max(1, data.length - 1)),
-          }}
-        />
-      ))}
+      {data.map((v, i) => {
+        const col = warnAt && v >= warnAt ? RED : ACCENT;
+        const barH = `${Math.max(4, Math.min(100, (100 * v) / top))}%`;
+        const op = 0.35 + 0.65 * (i / Math.max(1, data.length - 1));
+        if (glassOn) {
+          return (
+            <View
+              key={i}
+              style={{
+                flex: 1,
+                marginHorizontal: 1,
+                height: barH,
+                borderRadius: 3,
+                overflow: 'hidden',
+                opacity: op,
+              }}
+            >
+              <LinearGradient
+                colors={['rgba(255,255,255,0.78)', col, withAlpha(col, 0.72)]}
+                locations={[0, 0.38, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          );
+        }
+        return (
+          <View
+            key={i}
+            style={{
+              flex: 1,
+              marginHorizontal: 1,
+              height: barH,
+              borderRadius: 2.5,
+              backgroundColor: col,
+              opacity: op,
+            }}
+          />
+        );
+      })}
     </View>
   );
 }
 
-function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, C, ACCENT, shape, label }) {
+function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, C, ACCENT, shape, isLight, label, glassTile }) {
+  const glassOn = Boolean(C && C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const rad = glassTile ? Math.min(14, Math.round(size * 0.34)) : size * shape.btn;
+
+  if (glassOn) {
+    const useCircle = !glassTile && shape.btn >= 0.45;
+    const r = useCircle ? size / 2 : rad;
+    const accentTint = primary ? ACCENT : null;
+    const fillColors = accentTint
+      ? dark
+        ? [withAlpha(accentTint, 0.46), withAlpha(accentTint, 0.24), 'rgba(14,20,34,0.44)', withAlpha(accentTint, 0.34)]
+        : ['rgba(255,255,255,0.92)', withAlpha(accentTint, 0.28), withAlpha(accentTint, 0.18), 'rgba(255,255,255,0.86)']
+      : dark
+        ? ['rgba(255,255,255,0.28)', 'rgba(180,205,235,0.13)', 'rgba(14,20,34,0.42)', 'rgba(255,255,255,0.20)']
+        : ['rgba(255,255,255,0.96)', 'rgba(232,240,252,0.72)', 'rgba(210,224,242,0.58)', 'rgba(255,255,255,0.88)'];
+    const sheenArc = dark
+      ? ['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']
+      : ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)'];
+    const rim = dark
+      ? {
+          borderWidth: 1.25,
+          borderTopColor: accentTint ? 'rgba(255,255,255,0.74)' : 'rgba(255,255,255,0.62)',
+          borderLeftColor: accentTint ? withAlpha(accentTint, 0.56) : 'rgba(255,255,255,0.34)',
+          borderRightColor: accentTint ? withAlpha(accentTint, 0.30) : 'rgba(255,255,255,0.18)',
+          borderBottomColor: accentTint ? withAlpha(accentTint, 0.48) : 'rgba(255,255,255,0.34)',
+        }
+      : {
+          borderWidth: 1.25,
+          borderTopColor: '#FFFFFF',
+          borderLeftColor: 'rgba(255,255,255,0.90)',
+          borderRightColor: accentTint ? withAlpha(accentTint, 0.24) : 'rgba(15,23,42,0.12)',
+          borderBottomColor: accentTint ? withAlpha(accentTint, 0.32) : 'rgba(15,23,42,0.20)',
+        };
+    const iconCol = primary ? (dark ? '#FFFFFF' : C.title) : color || C.title;
+    const inset = Math.max(4, Math.round(size * 0.14));
+
+    return (
+      <View style={{ alignItems: 'center', width: label ? '100%' : undefined }}>
+        <Pressable
+          onPress={onPress}
+          hitSlop={6}
+          style={({ pressed }) => ({
+            width: size,
+            height: size,
+            borderRadius: r,
+            shadowColor: accentTint || (dark ? '#000000' : '#0F172A'),
+            shadowOpacity: accentTint ? (dark ? 0.52 : 0.28) : dark ? 0.44 : 0.14,
+            shadowRadius: accentTint ? 12 : 8,
+            shadowOffset: { width: 0, height: 4 },
+            elevation: accentTint ? 6 : 4,
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.93 : 1 }],
+          })}
+        >
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              rim,
+              {
+                borderRadius: r,
+                overflow: 'hidden',
+                justifyContent: 'center',
+                alignItems: 'center',
+                backgroundColor: accentTint
+                  ? withAlpha(accentTint, dark ? 0.24 : 0.18)
+                  : dark
+                    ? 'rgba(20,28,44,0.34)'
+                    : 'rgba(255,255,255,0.58)',
+              },
+            ]}
+          >
+            <LinearGradient
+              pointerEvents="none"
+              colors={fillColors}
+              locations={[0, 0.34, 0.72, 1]}
+              start={{ x: 0.14, y: 0.06 }}
+              end={{ x: 0.86, y: 0.94 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={sheenArc}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={{
+                position: 'absolute',
+                top: 1,
+                left: inset,
+                right: inset,
+                height: Math.round(size * 0.42),
+                borderRadius: r,
+              }}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(255,255,255,0)', dark ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.96)', 'rgba(255,255,255,0)']}
+              locations={[0, 0.5, 1]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={{ position: 'absolute', top: 0, left: inset, right: inset, height: 1.25 }}
+            />
+            {node || <Ionicons name={icon} size={Math.round(size * 0.46)} color={iconCol} />}
+          </View>
+        </Pressable>
+        {label ? (
+          <Text
+            style={[st.tinyLabel, { marginTop: 3, width: '100%', paddingHorizontal: 2 }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.78}
+          >
+            {label}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
   return (
-    <View style={{ alignItems: 'center' }}>
+    <View style={{ alignItems: 'center', width: label ? '100%' : undefined }}>
       <Pressable
         onPress={onPress}
         hitSlop={8}
@@ -197,33 +516,119 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
       >
         {node || <Ionicons name={icon} size={Math.round(size * (ghost ? 0.56 : 0.46))} color={primary ? C.onAccent : color || C.text} />}
       </Pressable>
-      {label ? <Text style={[st.tinyLabel, { maxWidth: size + 20 }]} numberOfLines={1}>{label}</Text> : null}
+      {label ? (
+        <Text
+          style={[st.tinyLabel, { marginTop: 3, width: '100%', paddingHorizontal: 2 }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.78}
+        >
+          {label}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
-function ButtonGrid({ items, iw, ih, st, theme, onPress }) {
-  const cols = Math.max(2, Math.floor(iw / 68));
-  const rows = Math.max(1, Math.floor(ih / 56));
+function computeGridSpec(wUnits, hUnits, iw, ih, count) {
+  const wu = typeof wUnits === 'number' && wUnits > 0 ? wUnits : Math.max(1, Math.round(iw / 150));
+  const hu = typeof hUnits === 'number' && hUnits > 0 ? hUnits : Math.max(1, Math.round(ih / 150));
+  let cols = 2;
+  let rows = 2;
+
+  if (wu <= 1.25 && hu <= 1.25) {
+    if (count <= 1) {
+      cols = 1;
+      rows = 1;
+    } else if (count === 2) {
+      cols = 2;
+      rows = 1;
+    } else {
+      cols = 2;
+      rows = 2;
+    }
+  } else if (wu > 1.25 && wu <= 2.5 && hu <= 1.25) {
+    if (count <= 4) {
+      cols = Math.max(2, count);
+      rows = 1;
+    } else if (count <= 6) {
+      cols = 3;
+      rows = 2;
+    } else {
+      cols = 4;
+      rows = 2;
+    }
+  } else if (wu <= 1.25 && hu > 1.25) {
+    cols = 2;
+    rows = count <= 4 ? 2 : count <= 6 ? 3 : 4;
+  } else if (wu > 2.5 && hu <= 1.25) {
+    if (count <= 6) {
+      cols = Math.max(3, count);
+      rows = 1;
+    } else {
+      cols = 4;
+      rows = 2;
+    }
+  } else {
+    if (count <= 4) {
+      cols = 2;
+      rows = 2;
+    } else if (count <= 6) {
+      cols = 3;
+      rows = 2;
+    } else if (count <= 9) {
+      cols = 3;
+      rows = 3;
+    } else {
+      cols = wu >= 2.5 || iw >= 320 ? 4 : 3;
+      rows = 3;
+    }
+  }
+
+  return { cols, rows };
+}
+
+function ButtonGrid({ items, iw, ih, wUnits, hUnits, st, theme, onPress }) {
+  const { cols, rows } = computeGridSpec(wUnits, hUnits, iw, ih, items.length);
   const shown = items.slice(0, cols * rows);
-  const useCols = Math.max(1, Math.ceil(shown.length / Math.max(1, Math.ceil(shown.length / cols))));
-  const cw = Math.floor(iw / useCols);
-  const usedRows = Math.max(1, Math.ceil(shown.length / useCols));
-  const size = Math.max(22, Math.min(50, cw - 12, ih / usedRows - 18));
+  const usedRows = Math.max(1, Math.ceil(shown.length / cols));
+  const colGap = cols >= 4 ? 4 : 6;
+  const rowGap = usedRows >= 3 ? 4 : 6;
+  const safeW = Math.max(40, iw - 8);
+  const safeH = Math.max(40, ih - 6);
+  const cellW = (safeW - colGap * (cols - 1)) / cols;
+  const cellH = (safeH - rowGap * (usedRows - 1)) / usedRows;
+  const labelReserve = 17;
+  const size = clamp(Math.floor(Math.min(cellW - 4, cellH - labelReserve, 46)), 24, 46);
+
+  const rowChunks = [];
+  for (let i = 0; i < shown.length; i += cols) {
+    rowChunks.push(shown.slice(i, i + cols));
+  }
+
   return (
-    <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'space-around', alignItems: 'center' }}>
-      {shown.map((it) => (
-        <View key={it.id} style={{ width: cw, alignItems: 'center' }}>
-          <RoundIcon
-            icon={it.icon}
-            node={it.node ? it.node(Math.round(size * 0.46)) : null}
-            label={it.label}
-            size={size}
-            color={it.color}
-            onPress={() => onPress(it)}
-            st={st}
-            {...theme}
-          />
+    <View style={{ flex: 1, justifyContent: 'space-between', gap: rowGap }}>
+      {rowChunks.map((rowItems, ri) => (
+        <View key={ri} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: colGap }}>
+          {rowItems.map((it) => (
+            <View key={it.id} style={{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' }}>
+              <RoundIcon
+                icon={it.icon}
+                node={it.node ? it.node(Math.round(size * 0.46)) : null}
+                label={it.label}
+                size={size}
+                color={it.color}
+                onPress={() => onPress(it)}
+                st={st}
+                {...theme}
+              />
+            </View>
+          ))}
+          {rowItems.length < cols
+            ? Array.from({ length: cols - rowItems.length }).map((_, pi) => (
+                <View key={`pad-${pi}`} style={{ flex: 1 }} />
+              ))
+            : null}
         </View>
       ))}
     </View>
@@ -269,7 +674,7 @@ export const DateWidget = React.memo(function DateWidget({ w, h, st, C, ACCENT, 
   );
 });
 
-export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, ACCENT }) {
+export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, ACCENT, isLight }) {
   const now = useClock('minute');
   const d = new Date(now);
   const y = d.getFullYear();
@@ -309,6 +714,8 @@ export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, 
   const day = Math.max(14, Math.min(34, iw / 7 - 2, (ih - 32) / rows.length - 1));
   const fs = Math.max(8.5, Math.min(15, day * 0.5));
   const heads = ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'];
+  const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
   return (
     <View style={{ flex: 1 }}>
       <Text style={[st.kicker, { color: ACCENT, marginBottom: 3 }]} numberOfLines={1}>{MONTHS[m].toLocaleUpperCase('tr')} {y}</Text>
@@ -323,9 +730,15 @@ export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, 
             {r.map((c, ci) => (
               <View key={ci} style={{ flex: 1, alignItems: 'center' }}>
                 {c ? (
-                  <View style={[{ width: day, height: day, borderRadius: day / 2, justifyContent: 'center', alignItems: 'center' }, c === today && { backgroundColor: ACCENT }]}>
-                    <Text style={[st.calNum, { fontSize: fs }, ci >= 5 && { color: C.sub }, c === today && { color: C.onAccent, fontWeight: '800' }]}>{c}</Text>
-                  </View>
+                  c === today && glassOn ? (
+                    <GlassIconWell size={day} radius={day / 2} color={ACCENT} fallbackBg={ACCENT} isLiquidGlass>
+                      <Text style={[st.calNum, { fontSize: fs, color: dark ? '#FFFFFF' : C.title, fontWeight: '800' }]}>{c}</Text>
+                    </GlassIconWell>
+                  ) : (
+                    <View style={[{ width: day, height: day, borderRadius: day / 2, justifyContent: 'center', alignItems: 'center' }, c === today && { backgroundColor: ACCENT }]}>
+                      <Text style={[st.calNum, { fontSize: fs }, ci >= 5 && { color: C.sub }, c === today && { color: C.onAccent, fontWeight: '800' }]}>{c}</Text>
+                    </View>
+                  )
                 ) : null}
               </View>
             ))}
@@ -336,7 +749,7 @@ export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, 
   );
 });
 
-export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C, ACCENT, shape }) {
+export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C, ACCENT, shape, isLight }) {
   const now = useClock('fast', timer.running);
   const elapsed = timer.base + (timer.startedAt ? Math.max(0, (now - timer.startedAt) / 1000) : 0);
   const shown = timer.mode === 'stopwatch' ? elapsed : Math.max(0, timer.target - elapsed);
@@ -366,9 +779,9 @@ export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C,
           <Text style={[st.bigNum, { fontSize: clamp(h * 0.42, 24, 80), color: finished ? ACCENT : C.title }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{fmtHMS(shown)}</Text>
         </View>
         <View style={st.rowC}>
-          <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn + 6} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape }} />
+          <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn + 6} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape, isLight }} />
           <View style={{ width: 10 }} />
-          <RoundIcon icon="refresh" size={btn + 6} onPress={timer.reset} {...{ st, C, ACCENT, shape }} />
+          <RoundIcon icon="refresh" size={btn + 6} onPress={timer.reset} {...{ st, C, ACCENT, shape, isLight }} />
         </View>
       </View>
     );
@@ -384,9 +797,9 @@ export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C,
         {fmtHMS(shown)}
       </Text>
       <View style={st.rowC}>
-        <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape, isLight }} />
         <View style={{ width: 8 }} />
-        <RoundIcon icon="refresh" size={btn} onPress={timer.reset} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="refresh" size={btn} onPress={timer.reset} {...{ st, C, ACCENT, shape, isLight }} />
       </View>
     </View>
   );
@@ -457,7 +870,7 @@ export const WorldWidget = React.memo(function WorldWidget({ w, h, ids, st, C, A
   );
 });
 
-export const ProgressWidget = React.memo(function ProgressWidget({ w, h, st, C, ACCENT, RED }) {
+export const ProgressWidget = React.memo(function ProgressWidget({ w, h, st, C, ACCENT, RED, isLight }) {
   const now = useClock('minute');
   const d = new Date(now);
   const y = d.getFullYear();
@@ -489,7 +902,7 @@ export const ProgressWidget = React.memo(function ProgressWidget({ w, h, st, C, 
       <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'space-around', justifyContent: 'space-between' }}>
         {all.map(([label, p]) => (
           <View key={label} style={{ width: '47%' }}>
-            <Bar label={label} text={`%${Math.floor(p * 100)}`} pct={p * 100} {...{ st, ACCENT, RED }} />
+            <Bar label={label} text={`%${Math.floor(p * 100)}`} pct={p * 100} {...{ st, C, ACCENT, RED, isLight }} />
           </View>
         ))}
       </View>
@@ -498,7 +911,7 @@ export const ProgressWidget = React.memo(function ProgressWidget({ w, h, st, C, 
   return (
     <View style={{ flex: 1, justifyContent: 'space-around' }}>
       {all.slice(0, Math.max(1, Math.floor(ih / 28))).map(([label, p]) => (
-        <Bar key={label} label={label} text={`%${Math.floor(p * 100)}`} pct={p * 100} {...{ st, ACCENT, RED }} />
+        <Bar key={label} label={label} text={`%${Math.floor(p * 100)}`} pct={p * 100} {...{ st, C, ACCENT, RED, isLight }} />
       ))}
     </View>
   );
@@ -581,17 +994,41 @@ function MoonDisc({ size, phase, lit, dark }) {
   );
 }
 
-export const MoonWidget = React.memo(function MoonWidget({ w, h, st, C }) {
+export const MoonWidget = React.memo(function MoonWidget({ w, h, st, C, isLight }) {
   const now = useClock('minute');
   const mp = moonPhase(now);
   const { iw, ih, narrow } = dims(w, h);
   const size = Math.max(38, Math.min(narrow ? ih - 36 : ih, narrow ? iw : iw * 0.42, 180));
   const L = lay(w, h);
+  const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const orb = (d) =>
+    glassOn ? (
+      <View
+        style={{
+          width: d,
+          height: d,
+          borderRadius: d / 2,
+          overflow: 'hidden',
+          ...getLiquidGlassBorder(dark),
+          shadowColor: dark ? '#FFFFFF' : '#0F172A',
+          shadowOpacity: dark ? 0.16 : 0.12,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: 3 },
+          elevation: 4,
+        }}
+      >
+        <MoonDisc size={d} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
+        <GlassCardSheen radius={d / 2} isDark={dark} />
+      </View>
+    ) : (
+      <MoonDisc size={d} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
+    );
   if (L.compact) {
     const disc = Math.max(20, Math.min(L.tier === 'stripV' ? w - 16 : h - 16, 72));
     return (
       <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: L.tier === 'stripH' ? 'row' : 'column', alignItems: 'center', justifyContent: L.tier === 'micro' ? 'center' : 'space-around', padding: L.tier === 'micro' ? 7 : 8 }}>
-        <MoonDisc size={L.tier === 'micro' ? L.u - 14 : disc} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
+        {orb(L.tier === 'micro' ? L.u - 14 : disc)}
         {L.tier === 'micro' ? null : (
           <View style={{ flex: L.tier === 'stripH' ? 1 : 0, marginLeft: L.tier === 'stripH' ? 12 : 0, alignSelf: 'stretch', alignItems: L.tier === 'stripH' ? 'flex-start' : 'center' }}>
             {L.tier === 'stripH' ? <Text style={st.subText} numberOfLines={1} ellipsizeMode="tail">{mp.name}</Text> : null}
@@ -603,7 +1040,7 @@ export const MoonWidget = React.memo(function MoonWidget({ w, h, st, C }) {
   }
   return (
     <View style={{ flex: 1, flexDirection: narrow ? 'column' : 'row', alignItems: 'center', justifyContent: 'center' }}>
-      <MoonDisc size={size} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
+      {orb(size)}
       <View style={{ marginLeft: narrow ? 0 : 14, marginTop: narrow ? 6 : 0, flexShrink: 1, alignItems: narrow ? 'center' : 'flex-start' }}>
         <Text style={st.subText} numberOfLines={1} adjustsFontSizeToFit>{mp.name}</Text>
         <Text style={st.tinyText} numberOfLines={1}>%{mp.light} aydınlık</Text>
@@ -634,10 +1071,19 @@ export const GreetingWidget = React.memo(function GreetingWidget({ w, h, stats, 
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
+  const iconSz = Math.round(Math.min(40, h * 0.26));
+  const wellSz = clamp(Math.round(iconSz * 1.25), 34, 48);
   return (
     <View style={{ flex: 1, justifyContent: 'center' }}>
       <View style={st.rowC}>
-        <Ionicons name={icon} size={Math.min(40, h * 0.26)} color={ACCENT} />
+        {glassOn ? (
+          <GlassIconWell size={wellSz} radius={Math.round(wellSz * 0.3)} color={ACCENT} fallbackBg={`${ACCENT}24`} isLiquidGlass>
+            <Ionicons name={icon} size={Math.round(wellSz * 0.54)} color={ACCENT} />
+          </GlassIconWell>
+        ) : (
+          <Ionicons name={icon} size={iconSz} color={ACCENT} />
+        )}
         <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(38, h * 0.21, w * 0.095)), color: C.title, marginLeft: 10, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit>{text}</Text>
       </View>
       <Text style={[st.subText, { marginTop: 6 }]} numberOfLines={2}>
@@ -680,7 +1126,17 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
+  const wxWell = (sz) =>
+    glassOn ? (
+      <GlassIconWell size={sz} radius={Math.round(sz * 0.3)} color={ACCENT} fallbackBg={`${ACCENT}24`} isLiquidGlass>
+        <Ionicons name={info.icon} size={Math.round(sz * 0.56)} color={ACCENT} />
+      </GlassIconWell>
+    ) : (
+      <Ionicons name={info.icon} size={sz} color={ACCENT} />
+    );
   if (L.tier === 'wide') {
+    const iconSz = Math.round(clamp(h * 0.38, 28, 56));
     return (
       <Pressable style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center' }} onPress={retry}>
         <View style={{ flex: 1, justifyContent: 'center' }}>
@@ -688,9 +1144,9 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
             <Ionicons name="location-sharp" size={12} color={ACCENT} />
             <Text style={[st.kicker, { color: C.sub, marginLeft: 3, flex: 1 }]} numberOfLines={1}>{cfg.city}</Text>
           </View>
-          <View style={st.rowC}>
-            <Ionicons name={info.icon} size={clamp(h * 0.4, 24, 64)} color={ACCENT} />
-            <Text style={[st.bigNum, { fontSize: clamp(h * 0.46, 26, 76), marginLeft: 8, color: C.title, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{data.temp}°</Text>
+          <View style={[st.rowC, { marginTop: 4 }]}>
+            {wxWell(iconSz)}
+            <Text style={[st.bigNum, { fontSize: clamp(h * 0.46, 26, 76), marginLeft: 10, color: C.title, flex: 1 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{data.temp}°</Text>
           </View>
         </View>
         <View style={{ flex: 1, justifyContent: 'center', paddingLeft: 10 }}>
@@ -702,6 +1158,7 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
       </Pressable>
     );
   }
+  const stdIconSz = Math.round(Math.max(26, Math.min(56, h * 0.28, w * 0.24)));
   return (
     <Pressable style={{ flex: 1, justifyContent: 'space-between' }} onPress={retry}>
       <View style={st.rowC}>
@@ -709,7 +1166,7 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
         <Text style={[st.kicker, { color: C.sub, marginLeft: 4, flex: 1 }]} numberOfLines={1}>{cfg.city}</Text>
       </View>
       <View style={st.rowC}>
-        <Ionicons name={info.icon} size={Math.max(20, Math.min(64, h * 0.27, w * 0.22))} color={ACCENT} />
+        {wxWell(stdIconSz)}
         <Text style={[st.bigNum, { fontSize: Math.max(20, Math.min(68, h * 0.3, w * 0.24)), marginLeft: 10, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>{data.temp}°</Text>
       </View>
       <View>
@@ -722,7 +1179,7 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
   );
 });
 
-export const ForecastWidget = React.memo(function ForecastWidget({ w, h, wx, st, C, ACCENT }) {
+export const ForecastWidget = React.memo(function ForecastWidget({ w, h, wx, st, C, ACCENT, isLight }) {
   if (!wx.data) return <WxEmpty wx={wx} st={st} C={C} />;
   const days = wx.data.daily || [];
   const { iw, ih } = dims(w, h);
@@ -744,13 +1201,20 @@ export const ForecastWidget = React.memo(function ForecastWidget({ w, h, wx, st,
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
   return (
     <View style={{ flex: 1 }}>
       <Title text="GÜNLÜK TAHMİN" st={st} color={C.sub} />
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
         {list.map((x, i) => (
-          <View key={x.date} style={{ flex: 1, alignItems: 'center' }}>
-            <Text style={[st.tinyText, i === 0 && { color: ACCENT }]}>{i === 0 ? 'Bugün' : DAYS_SHORT[new Date(`${x.date}T12:00:00`).getDay()]}</Text>
+          <View
+            key={x.date}
+            style={[
+              { flex: 1, alignItems: 'center', paddingVertical: 4, borderRadius: 12 },
+              i === 0 && glassOn && glassPillStyle(C, isLight, ACCENT),
+            ]}
+          >
+            <Text style={[st.tinyText, i === 0 && { color: ACCENT, fontWeight: '700' }]}>{i === 0 ? 'Bugün' : DAYS_SHORT[new Date(`${x.date}T12:00:00`).getDay()]}</Text>
             <Ionicons name={WX_CODES(x.code).icon} size={tall ? 32 : Math.min(24, ih * 0.22)} color={ACCENT} style={{ marginVertical: tall ? 10 : 4 }} />
             <Text style={[st.barText, { fontSize: tall ? 17 : 13 }]}>{x.hi}°</Text>
             <Text style={st.tinyText}>{x.lo}°</Text>
@@ -786,18 +1250,41 @@ export const HourlyWidget = React.memo(function HourlyWidget({ w, h, wx, cfg, st
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
   return (
     <View style={{ flex: 1 }}>
       <Title text="SAATLİK TAHMİN" st={st} color={C.sub} right={cfg.city} />
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end' }}>
-        {list.map((x) => (
-          <View key={x.time} style={{ flex: 1, alignItems: 'center' }}>
-            <Text style={st.barText}>{x.temp}°</Text>
-            <View style={{ width: 8, borderRadius: 4, marginVertical: 3, height: 8 + ((x.temp - min) / Math.max(1, max - min)) * (chart - 8), backgroundColor: ACCENT }} />
-            <Ionicons name={WX_CODES(x.code, x.day).icon} size={14} color={C.sub} />
-            <Text style={st.tinyLabel}>{x.time.slice(11, 13)}</Text>
-          </View>
-        ))}
+        {list.map((x) => {
+          const barH = 8 + ((x.temp - min) / Math.max(1, max - min)) * (chart - 8);
+          return (
+            <View key={x.time} style={{ flex: 1, alignItems: 'center' }}>
+              <Text style={st.barText}>{x.temp}°</Text>
+              {glassOn ? (
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.78)', ACCENT, withAlpha(ACCENT, 0.72)]}
+                  locations={[0, 0.4, 1]}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  style={{
+                    width: 8,
+                    borderRadius: 4,
+                    marginVertical: 3,
+                    height: barH,
+                    shadowColor: ACCENT,
+                    shadowOpacity: 0.55,
+                    shadowRadius: 5,
+                    shadowOffset: { width: 0, height: 0 },
+                  }}
+                />
+              ) : (
+                <View style={{ width: 8, borderRadius: 4, marginVertical: 3, height: barH, backgroundColor: ACCENT }} />
+              )}
+              <Ionicons name={WX_CODES(x.code, x.day).icon} size={14} color={C.sub} />
+              <Text style={st.tinyLabel}>{x.time.slice(11, 13)}</Text>
+            </View>
+          );
+        })}
       </View>
     </View>
   );
@@ -890,11 +1377,18 @@ export const WxDetailWidget = React.memo(function WxDetailWidget({ w, h, wx, st,
   }
   const cols = narrow ? 1 : 2;
   const list = all.slice(0, cols * Math.max(2, Math.floor(ih / (narrow ? 24 : 36))));
+  const glassOn = Boolean(C.isLiquidGlass);
   return (
     <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'space-around' }}>
       {list.map(([icon, label, value]) => (
         <View key={label} style={[st.rowC, { width: `${100 / cols}%` }]}>
-          <Ionicons name={icon} size={16} color={ACCENT} style={{ marginRight: 6 }} />
+          {glassOn ? (
+            <GlassIconWell size={24} radius={8} color={ACCENT} fallbackBg={`${ACCENT}20`} isLiquidGlass style={{ marginRight: 7 }}>
+              <Ionicons name={icon} size={13} color={ACCENT} />
+            </GlassIconWell>
+          ) : (
+            <Ionicons name={icon} size={16} color={ACCENT} style={{ marginRight: 6 }} />
+          )}
           <View style={{ flex: 1 }}>
             {!narrow && <Text style={st.tinyText} numberOfLines={1}>{label}</Text>}
             <Text style={st.barText} numberOfLines={1}>{value}</Text>
@@ -917,7 +1411,7 @@ function perfNote(items, perf, perfMissing) {
   return null;
 }
 
-export const PerfWidget = React.memo(function PerfWidget({ w, h, stats, perf, perfMissing, hist, cfg, st, C, ACCENT, RED }) {
+export const PerfWidget = React.memo(function PerfWidget({ w, h, stats, perf, perfMissing, hist, cfg, st, C, ACCENT, RED, isLight }) {
   if (!stats && !perf) return <PcWait st={st} C={C} />;
   const { iw, ih } = dims(w, h);
   const items = cfg.metrics.map((id) => readMetric(id, perf, stats));
@@ -976,15 +1470,46 @@ export const PerfWidget = React.memo(function PerfWidget({ w, h, stats, perf, pe
             <View key={m.id} style={{ width: `${100 / useCols}%`, height: rowH, paddingRight: useCols > 1 ? 10 : 0, justifyContent: 'center' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: m.bar !== null && rowH >= 46 ? 5 : 2 }}>
                 <Text style={[st.barLabel, { flex: 1, marginRight: 6 }]} numberOfLines={1}>{m.label}</Text>
-                <View style={[st.barBadge, m.warn && { backgroundColor: 'rgba(239,68,68,0.16)' }]}>
+                <View style={[st.barBadge, m.warn && { backgroundColor: 'rgba(239,68,68,0.16)' }, C.isLiquidGlass && glassPillStyle(C, isLight, m.warn ? RED : undefined)]}>
                   <Text style={[st.barText, { color: m.warn ? RED : ACCENT, fontSize: Math.max(10.5, Math.min(12.5, big * 0.52)) }]} numberOfLines={1}>
                     {m.value}{m.unit ? `${m.unit}` : ''}
                   </Text>
                 </View>
               </View>
               {m.bar !== null && rowH >= 42 && (
-                <View style={st.barTrack}>
-                  <View style={{ width: `${Math.max(4, Math.min(100, m.bar))}%`, height: '100%', borderRadius: 999, backgroundColor: m.warn ? RED : ACCENT }} />
+                <View style={[st.barTrack, C.isLiquidGlass && { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', overflow: 'hidden' }]}>
+                  {C.isLiquidGlass ? (
+                    <View
+                      style={{
+                        width: `${Math.max(4, Math.min(100, m.bar))}%`,
+                        height: '100%',
+                        borderRadius: 999,
+                        overflow: 'hidden',
+                        shadowColor: m.warn ? RED : ACCENT,
+                        shadowOpacity: 0.78,
+                        shadowRadius: 8,
+                        shadowOffset: { width: 0, height: 0 },
+                        elevation: 4,
+                      }}
+                    >
+                      <LinearGradient
+                        colors={[withAlpha(m.warn ? RED : ACCENT, 0.78), m.warn ? RED : ACCENT, withAlpha(m.warn ? RED : ACCENT, 0.96)]}
+                        locations={[0, 0.55, 1]}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(255,255,255,0.62)', 'rgba(255,255,255,0)']}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={{ position: 'absolute', left: 0, right: 0, top: 0, height: '48%' }}
+                      />
+                    </View>
+                  ) : (
+                    <View style={{ width: `${Math.max(4, Math.min(100, m.bar))}%`, height: '100%', borderRadius: 999, backgroundColor: m.warn ? RED : ACCENT }} />
+                  )}
                 </View>
               )}
             </View>
@@ -994,7 +1519,7 @@ export const PerfWidget = React.memo(function PerfWidget({ w, h, stats, perf, pe
       {chart && (
         <View>
           <Text style={st.tinyLabel2}>{chart.title}</Text>
-          <Spark data={chart.data} max={chart.max} height={chartH} ACCENT={ACCENT} RED={RED} />
+          <Spark data={chart.data} max={chart.max} height={chartH} ACCENT={ACCENT} RED={RED} isLiquidGlass={C.isLiquidGlass} />
         </View>
       )}
       {note ? <Text style={[st.tinyLabel, { color: C.artist }]} numberOfLines={1}>{note}</Text> : null}
@@ -1045,7 +1570,7 @@ export const FocusWidget = React.memo(function FocusWidget({ kind, w, h, stats, 
             {main.value}
             <Text style={{ fontSize: 14, color: C.sub }}>{main.unit}</Text>
           </Text>
-          <Spark data={data} max={100} height={Math.max(14, ih * (tall ? 0.4 : 0.24))} ACCENT={ACCENT} RED={RED} />
+          <Spark data={data} max={100} height={Math.max(14, ih * (tall ? 0.4 : 0.24))} ACCENT={ACCENT} RED={RED} isLiquidGlass={C.isLiquidGlass} />
           <Text style={[st.subText, temp.warn && { color: RED }]} numberOfLines={1}>
             {temp.raw === null ? (note || (kind === 'ram' ? 'Kullanılan RAM: —' : 'Sıcaklık: —')) : `${temp.value} ${temp.unit}`}
           </Text>
@@ -1097,7 +1622,7 @@ export const NetworkWidget = React.memo(function NetworkWidget({ w, h, perf, per
       <Text style={[st.bigNum, { fontSize: narrow ? 17 : 23, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>
         {m.value} <Text style={{ fontSize: 11, color: C.sub }}>{m.unit}</Text>
       </Text>
-      {(!narrow || h > 250) && <Spark data={hist[key] || []} height={Math.max(12, ih * 0.22)} ACCENT={ACCENT} RED={RED} />}
+      {(!narrow || h > 250) && <Spark data={hist[key] || []} height={Math.max(12, ih * 0.22)} ACCENT={ACCENT} RED={RED} isLiquidGlass={C.isLiquidGlass} />}
     </View>
   );
   return (
@@ -1111,7 +1636,7 @@ export const NetworkWidget = React.memo(function NetworkWidget({ w, h, perf, per
   );
 });
 
-export const StorageWidget = React.memo(function StorageWidget({ w, h, perf, stats, st, C, ACCENT, RED }) {
+export const StorageWidget = React.memo(function StorageWidget({ w, h, perf, stats, st, C, ACCENT, RED, isLight }) {
   let drives = (perf && perf.disk && perf.disk.drives) || [];
   if (!drives.length && stats && stats.disk) drives = [{ name: 'Disk', ...stats.disk }];
   if (!drives.length) return <PcWait st={st} C={C} />;
@@ -1142,7 +1667,7 @@ export const StorageWidget = React.memo(function StorageWidget({ w, h, perf, sta
       <Title text="DİSKLER" st={st} color={C.sub} right={drives.length > fit ? `+${drives.length - fit}` : null} />
       <View style={{ flex: 1, justifyContent: 'space-around' }}>
         {drives.slice(0, fit).map((d) => (
-          <Bar key={d.name} label={d.name} text={`${d.used}/${d.total} GB`} pct={d.percent} warn={d.percent > 92} {...{ st, ACCENT, RED }} />
+          <Bar key={d.name} label={d.name} text={`${d.used}/${d.total} GB`} pct={d.percent} warn={d.percent > 92} {...{ st, C, ACCENT, RED, isLight }} />
         ))}
       </View>
       {h > 250 && read.raw !== null && (
@@ -1152,7 +1677,7 @@ export const StorageWidget = React.memo(function StorageWidget({ w, h, perf, sta
   );
 });
 
-export const BatteryWidget = React.memo(function BatteryWidget({ w, h, stats, st, C, ACCENT, RED }) {
+export const BatteryWidget = React.memo(function BatteryWidget({ w, h, stats, st, C, ACCENT, RED, isLight }) {
   if (!stats) return <PcWait st={st} C={C} />;
   if (!stats.battery) return <Empty icon="battery-dead-outline" text="Bu PC’de pil yok" st={st} C={C} />;
   const { percent, charging } = stats.battery;
@@ -1175,14 +1700,55 @@ export const BatteryWidget = React.memo(function BatteryWidget({ w, h, stats, st
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const fillCol = low ? RED : ACCENT;
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="PİL" st={st} color={C.sub} />
       <View style={st.rowC}>
-        <View style={{ width: bw, height: 32, borderWidth: 2, borderColor: C.sub, borderRadius: 10, padding: 3 }}>
-          <View style={{ width: `${Math.max(4, Math.min(100, percent))}%`, height: '100%', borderRadius: 6, backgroundColor: low ? RED : ACCENT }} />
+        <View
+          style={[
+            { width: bw, height: 32, borderWidth: 2, borderColor: C.sub, borderRadius: 10, padding: 3, overflow: 'hidden' },
+            glassOn && {
+              ...getLiquidGlassBorder(dark),
+              backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.52)',
+            },
+          ]}
+        >
+          {glassOn ? (
+            <View
+              style={{
+                width: `${Math.max(4, Math.min(100, percent))}%`,
+                height: '100%',
+                borderRadius: 6,
+                overflow: 'hidden',
+                shadowColor: fillCol,
+                shadowOpacity: 0.68,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 0 },
+              }}
+            >
+              <LinearGradient
+                colors={[withAlpha(fillCol, 0.78), fillCol, withAlpha(fillCol, 0.96)]}
+                locations={[0, 0.55, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0.55)', 'rgba(255,255,255,0)']}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={{ position: 'absolute', left: 0, right: 0, top: 0, height: '48%' }}
+              />
+            </View>
+          ) : (
+            <View style={{ width: `${Math.max(4, Math.min(100, percent))}%`, height: '100%', borderRadius: 6, backgroundColor: fillCol }} />
+          )}
         </View>
-        <View style={{ width: 4, height: 12, backgroundColor: C.sub, borderRadius: 2, marginLeft: 2 }} />
+        <View style={{ width: 4, height: 12, backgroundColor: glassOn ? (dark ? 'rgba(255,255,255,0.42)' : 'rgba(15,23,42,0.28)') : C.sub, borderRadius: 2, marginLeft: 3 }} />
       </View>
       <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(30, h * 0.19)), color: low ? RED : C.title }]} numberOfLines={1} adjustsFontSizeToFit>
         %{percent} <Text style={{ fontSize: 12.5, color: C.sub }}>{charging ? 'Şarj oluyor' : 'Pilde'}</Text>
@@ -1191,7 +1757,7 @@ export const BatteryWidget = React.memo(function BatteryWidget({ w, h, stats, st
   );
 });
 
-export const ProcessWidget = React.memo(function ProcessWidget({ w, h, perf, perfMissing, st, C, ACCENT, RED }) {
+export const ProcessWidget = React.memo(function ProcessWidget({ w, h, perf, perfMissing, st, C, ACCENT, RED, isLight }) {
   if (perfMissing) return <Empty icon="list-outline" text="perf.js sunucuya eklenmemiş" st={st} C={C} />;
   const top = (perf && perf.top) || [];
   if (!top.length) return <PcWait st={st} C={C} />;
@@ -1212,6 +1778,7 @@ export const ProcessWidget = React.memo(function ProcessWidget({ w, h, perf, per
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
   return (
     <View style={{ flex: 1 }}>
       <Title text="EN ÇOK KULLANANLAR" st={st} color={C.sub} right="CPU · RAM" />
@@ -1219,7 +1786,13 @@ export const ProcessWidget = React.memo(function ProcessWidget({ w, h, perf, per
         {top.slice(0, Math.max(2, Math.floor((ih - 18) / 22))).map((p) => (
           <View key={p.name} style={st.rowC}>
             <Text style={[st.barText, { flex: 1 }]} numberOfLines={1}>{p.name}</Text>
-            <Text style={[st.barText, { width: 46, textAlign: 'right', color: ACCENT }]}>%{Math.round(p.cpu)}</Text>
+            {glassOn ? (
+              <View style={[st.barBadge, glassPillStyle(C, isLight), { minWidth: 42, alignItems: 'center' }]}>
+                <Text style={[st.barText, { color: ACCENT, fontSize: 11 }]}>%{Math.round(p.cpu)}</Text>
+              </View>
+            ) : (
+              <Text style={[st.barText, { width: 46, textAlign: 'right', color: ACCENT }]}>%{Math.round(p.cpu)}</Text>
+            )}
             <Text style={[st.tinyText, { width: 64, textAlign: 'right' }]}>{p.mem >= 1024 ? `${(p.mem / 1024).toFixed(1)} GB` : `${p.mem} MB`}</Text>
           </View>
         ))}
@@ -1228,7 +1801,7 @@ export const ProcessWidget = React.memo(function ProcessWidget({ w, h, perf, per
   );
 });
 
-export const SystemWidget = React.memo(function SystemWidget({ w, h, stats, perf, connected, st, C, RED }) {
+export const SystemWidget = React.memo(function SystemWidget({ w, h, stats, perf, connected, st, C, RED, isLight }) {
   const up = stats && stats.uptime != null ? stats.uptime : null;
   const L = lay(w, h);
   if (L.compact) {
@@ -1246,10 +1819,34 @@ export const SystemWidget = React.memo(function SystemWidget({ w, h, stats, perf
       />
     );
   }
+  const glassOn = Boolean(C.isLiquidGlass);
+  const statusCol = connected ? C.green : RED;
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
-      <View style={st.rowC}>
-        <View style={{ width: 9, height: 9, borderRadius: 5, marginRight: 7, backgroundColor: connected ? C.green : RED }} />
+      <View
+        style={[
+          st.rowC,
+          glassOn && {
+            alignSelf: 'flex-start',
+            borderRadius: 999,
+            paddingHorizontal: 9,
+            paddingVertical: 4,
+            ...glassPillStyle(C, isLight, statusCol),
+          },
+        ]}
+      >
+        <View
+          style={[
+            { width: 9, height: 9, borderRadius: 5, marginRight: 7, backgroundColor: statusCol },
+            glassOn && {
+              shadowColor: statusCol,
+              shadowOpacity: 0.9,
+              shadowRadius: 5,
+              shadowOffset: { width: 0, height: 0 },
+              elevation: 3,
+            },
+          ]}
+        />
         <Text style={[st.kicker, { color: connected ? C.title : RED }]} numberOfLines={1}>{connected ? 'PC BAĞLI' : 'BAĞLANTI YOK'}</Text>
       </View>
       <View>
@@ -1267,105 +1864,500 @@ export const SystemWidget = React.memo(function SystemWidget({ w, h, stats, perf
   );
 });
 
-export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape }) {
+const CrossfadeArtGlow = React.memo(function CrossfadeArtGlow({ uri, dark }) {
+  const targetOpacity = dark ? 0.34 : 0.22;
+  const cleanUri = uri ? String(uri) : null;
+  const [baseUri, setBaseUri] = useState(null);
+  const [nextUri, setNextUri] = useState(null);
+  const layerOpacity = useRef(new Animated.Value(0)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const baseUriRef = useRef(null);
+  const targetRef = useRef(null);
+  const revealedRef = useRef(false);
+  const targetOpacityRef = useRef(targetOpacity);
+  const layerAnimRef = useRef(null);
+  const crossAnimRef = useRef(null);
+  const graceTimerRef = useRef(null);
+
+  targetOpacityRef.current = targetOpacity;
+
+  const stopLayerAnim = useCallback(() => {
+    if (layerAnimRef.current) {
+      layerAnimRef.current.stop();
+      layerAnimRef.current = null;
+    }
+  }, []);
+
+  const stopCrossAnim = useCallback(() => {
+    if (crossAnimRef.current) {
+      crossAnimRef.current.stop();
+      crossAnimRef.current = null;
+    }
+  }, []);
+
+  const clearGrace = useCallback(() => {
+    if (graceTimerRef.current) {
+      clearTimeout(graceTimerRef.current);
+      graceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => {
+    clearGrace();
+    stopLayerAnim();
+    stopCrossAnim();
+  }, [clearGrace, stopLayerAnim, stopCrossAnim]);
+
+  useEffect(() => {
+    if (cleanUri) {
+      clearGrace();
+      if (!baseUriRef.current) {
+        targetRef.current = cleanUri;
+        baseUriRef.current = cleanUri;
+        revealedRef.current = false;
+        stopLayerAnim();
+        stopCrossAnim();
+        layerOpacity.setValue(0);
+        fadeAnim.setValue(0);
+        setBaseUri(cleanUri);
+        setNextUri(null);
+        return;
+      }
+      if (cleanUri === baseUriRef.current) {
+        targetRef.current = cleanUri;
+        stopCrossAnim();
+        fadeAnim.setValue(0);
+        setNextUri(null);
+        if (revealedRef.current) {
+          stopLayerAnim();
+          const anim = Animated.timing(layerOpacity, {
+            toValue: targetOpacityRef.current,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          });
+          layerAnimRef.current = anim;
+          anim.start(({ finished }) => {
+            if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+          });
+        }
+        return;
+      }
+      targetRef.current = cleanUri;
+      stopCrossAnim();
+      fadeAnim.setValue(0);
+      setNextUri(cleanUri);
+      return;
+    }
+
+    targetRef.current = null;
+    stopCrossAnim();
+    fadeAnim.setValue(0);
+    setNextUri(null);
+    if (!baseUriRef.current) return;
+    clearGrace();
+    graceTimerRef.current = setTimeout(() => {
+      graceTimerRef.current = null;
+      if (targetRef.current) return;
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: 0,
+        duration: 420,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (layerAnimRef.current === anim) layerAnimRef.current = null;
+        if (finished && !targetRef.current) {
+          baseUriRef.current = null;
+          revealedRef.current = false;
+          setBaseUri(null);
+          setNextUri(null);
+        }
+      });
+    }, 900);
+  }, [cleanUri, clearGrace, stopLayerAnim, stopCrossAnim, layerOpacity, fadeAnim]);
+
+  useEffect(() => {
+    if (baseUriRef.current && targetRef.current && revealedRef.current) {
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: targetOpacity,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+      });
+    }
+  }, [targetOpacity, stopLayerAnim, layerOpacity]);
+
+  const handleBaseLoad = useCallback(
+    (loadedUri) => {
+      if (loadedUri !== baseUriRef.current || revealedRef.current || targetRef.current !== loadedUri) return;
+      revealedRef.current = true;
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: targetOpacityRef.current,
+        duration: 450,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+      });
+    },
+    [stopLayerAnim, layerOpacity]
+  );
+
+  const handleNextLoad = useCallback(
+    (loadedUri) => {
+      if (loadedUri !== targetRef.current) return;
+      stopCrossAnim();
+      const anim = Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 450,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      crossAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (crossAnimRef.current === anim) crossAnimRef.current = null;
+        if (!finished || loadedUri !== targetRef.current) return;
+        baseUriRef.current = loadedUri;
+        revealedRef.current = true;
+        setBaseUri(loadedUri);
+        setNextUri(null);
+        fadeAnim.setValue(0);
+        stopLayerAnim();
+        layerOpacity.setValue(targetOpacityRef.current);
+      });
+    },
+    [stopCrossAnim, stopLayerAnim, fadeAnim, layerOpacity]
+  );
+
+  const overlayOpacity = useMemo(
+    () =>
+      layerOpacity.interpolate({
+        inputRange: [0, Math.max(0.01, targetOpacity)],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    [layerOpacity, targetOpacity]
+  );
+
+  if (!baseUri && !nextUri) return null;
+
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', top: -20, left: -20, right: -20, bottom: -20 }}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: layerOpacity }]}>
+        {baseUri ? (
+          <Image
+            key={`base-${baseUri}`}
+            source={{ uri: baseUri }}
+            fadeDuration={0}
+            onLoad={() => handleBaseLoad(baseUri)}
+            blurRadius={Platform.OS === 'ios' ? 50 : 25}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { transform: [{ scale: 1.25 }] }]}
+          />
+        ) : null}
+        {nextUri ? (
+          <Animated.Image
+            key={`next-${nextUri}`}
+            source={{ uri: nextUri }}
+            fadeDuration={0}
+            onLoad={() => handleNextLoad(nextUri)}
+            blurRadius={Platform.OS === 'ios' ? 50 : 25}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { opacity: fadeAnim, transform: [{ scale: 1.25 }] }]}
+          />
+        ) : null}
+      </Animated.View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: overlayOpacity }]}>
+        <LinearGradient
+          pointerEvents="none"
+          colors={
+            dark
+              ? ['rgba(10,14,22,0.34)', 'rgba(10,14,22,0.50)', 'rgba(10,14,22,0.72)']
+              : ['rgba(255,255,255,0.44)', 'rgba(255,255,255,0.58)', 'rgba(255,255,255,0.74)']
+          }
+          locations={[0, 0.5, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    </View>
+  );
+});
+
+export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape, isLight }) {
   const { iw, ih, narrow, tall } = dims(w, h);
   const column = narrow || (tall && w < 420);
   const art = column ? Math.max(0, Math.min(iw, ih - (tall ? 124 : 80))) : Math.min(ih, iw * 0.34, 88);
   const radius = Math.min(shape.card === 0 ? 0 : 12, Math.max(8, shape.card));
-  const btn = w < 120 ? 24 : narrow ? 32 : 38;
+  const btn = w < 120 ? 26 : narrow ? 32 : 38;
   const pct = media && media.duration > 0 && media.position != null ? clamp((media.position / media.duration) * 100, 0, 100) : 0;
   const L = lay(w, h);
-  const artBox = (size) =>
-    media.artwork ? (
+  const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+
+  const ambientBg = glassOn ? <CrossfadeArtGlow uri={media.artwork} dark={dark} /> : null;
+
+  const artBox = (size) => {
+    const inner = media.artwork ? (
       <Image source={{ uri: media.artwork }} style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key }} />
     ) : (
       <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
         <Ionicons name="musical-notes" size={Math.round(size * 0.42)} color={C.dim} />
       </View>
     );
-  const progressBar = (marginTop = 10) => (
-    <View style={{ height: 6, borderRadius: 999, backgroundColor: C.track, overflow: 'hidden', width: '100%', marginTop }}>
-      {pct > 0 ? <View style={{ width: `${Math.max(3, pct)}%`, height: '100%', borderRadius: 999, backgroundColor: ACCENT }} /> : null}
-    </View>
-  );
+    if (!glassOn) return inner;
+    const glintInset = Math.max(4, Math.round(size * 0.16));
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: radius,
+          overflow: 'hidden',
+          borderWidth: 1.25,
+          borderTopColor: dark ? 'rgba(255,255,255,0.54)' : 'rgba(255,255,255,0.98)',
+          borderLeftColor: dark ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.86)',
+          borderRightColor: dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.14)',
+          borderBottomColor: dark ? 'rgba(255,255,255,0.32)' : 'rgba(15,23,42,0.20)',
+          shadowColor: '#000000',
+          shadowOpacity: dark ? 0.45 : 0.14,
+          shadowRadius: 10,
+          shadowOffset: { width: 0, height: 4 },
+          elevation: 5,
+        }}
+      >
+        {inner}
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: Math.max(0, radius - 1),
+              borderWidth: 1,
+              borderColor: dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.52)',
+            },
+          ]}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0)', dark ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.96)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.5, 1]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={{ position: 'absolute', top: 0, left: glintInset, right: glintInset, height: 1.25 }}
+        />
+      </View>
+    );
+  };
+
+  const progressBar = (marginTop = 10) => {
+    const fillW = `${pct > 0 ? Math.max(3, pct) : 0}%`;
+    if (glassOn) {
+      const fillColors = dark
+        ? ['rgba(255,255,255,0.50)', 'rgba(255,255,255,0.82)', 'rgba(255,255,255,0.96)']
+        : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.98)'];
+      const dropletSheen = dark
+        ? ['rgba(255,255,255,0.86)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']
+        : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)'];
+      return (
+        <View style={{ width: '100%', height: 16, justifyContent: 'center', marginTop, overflow: 'visible' }}>
+          <View
+            style={{
+              height: 6,
+              borderRadius: 999,
+              backgroundColor: dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)',
+              borderWidth: 1,
+              borderColor: dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.14)',
+              overflow: 'hidden',
+              width: '100%',
+            }}
+          >
+            {pct > 0 ? (
+              <View
+                style={{
+                  width: fillW,
+                  height: '100%',
+                  borderRadius: 999,
+                  overflow: 'hidden',
+                  shadowColor: '#FFFFFF',
+                  shadowOpacity: dark ? 0.65 : 0.35,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 0 },
+                }}
+              >
+                <LinearGradient
+                  colors={fillColors}
+                  locations={dark ? [0, 0.55, 1] : [0, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </View>
+            ) : null}
+          </View>
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: `${clamp(pct, 0, 100)}%`,
+              marginLeft: -8,
+              width: 16,
+              height: 16,
+              borderRadius: 8,
+              shadowColor: dark ? '#000000' : '#0F172A',
+              shadowOpacity: dark ? 0.62 : 0.24,
+              shadowRadius: 6,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 5,
+            }}
+          >
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  borderRadius: 8,
+                  overflow: 'hidden',
+                  backgroundColor: dark ? 'rgba(186,204,228,0.48)' : 'rgba(255,255,255,0.88)',
+                  borderWidth: 1.25,
+                  borderTopColor: 'rgba(255,255,255,0.98)',
+                  borderLeftColor: 'rgba(255,255,255,0.78)',
+                  borderRightColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.16)',
+                  borderBottomColor: dark ? 'rgba(255,255,255,0.44)' : 'rgba(15,23,42,0.22)',
+                },
+              ]}
+            >
+              <LinearGradient
+                colors={dropletSheen}
+                locations={[0, 0.45, 1]}
+                start={{ x: 0.15, y: 0.05 }}
+                end={{ x: 0.85, y: 0.95 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          </View>
+        </View>
+      );
+    }
+    return (
+      <View style={{ height: 6, borderRadius: 999, backgroundColor: C.track, overflow: 'hidden', width: '100%', marginTop }}>
+        {pct > 0 ? <View style={{ width: `${Math.max(3, pct)}%`, height: '100%', borderRadius: 999, backgroundColor: ACCENT }} /> : null}
+      </View>
+    );
+  };
+
   if (L.compact) {
-    const root = { width: '100%', height: '100%', overflow: 'hidden' };
+    const root = { width: '100%', height: '100%' };
     if (L.tier === 'micro') {
       const size = Math.max(24, L.u - 10);
       return (
-        <Pressable style={[root, { alignItems: 'center', justifyContent: 'center' }]} onPress={togglePlay}>
-          {media.artwork ? artBox(size) : <Ionicons name={media.isPlaying ? 'pause-circle' : 'play-circle'} size={Math.round(L.u * 0.62)} color={ACCENT} />}
-          {media.artwork ? (
-            <View style={{ position: 'absolute', right: 6, bottom: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' }}>
-              <Ionicons name={media.isPlaying ? 'pause' : 'play'} size={11} color={C.onAccent} />
-            </View>
-          ) : null}
-        </Pressable>
+        <View style={{ flex: 1 }}>
+          {ambientBg}
+          <Pressable style={[root, { alignItems: 'center', justifyContent: 'center' }]} onPress={togglePlay}>
+            {media.artwork ? artBox(size) : <Ionicons name={media.isPlaying ? 'pause-circle' : 'play-circle'} size={Math.round(L.u * 0.62)} color={ACCENT} />}
+            {media.artwork ? (
+              glassOn ? (
+                <View style={{ position: 'absolute', right: 4, bottom: 4 }}>
+                  <GlassIconWell size={22} radius={11} color={ACCENT} fallbackBg={ACCENT} isLiquidGlass>
+                    <Ionicons name={media.isPlaying ? 'pause' : 'play'} size={11} color={dark ? '#FFFFFF' : C.title} />
+                  </GlassIconWell>
+                </View>
+              ) : (
+                <View style={{ position: 'absolute', right: 6, bottom: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name={media.isPlaying ? 'pause' : 'play'} size={11} color={C.onAccent} />
+                </View>
+              )
+            ) : null}
+          </Pressable>
+        </View>
       );
     }
     if (L.tier === 'stripH') {
       const size = Math.max(28, h - 16);
       const pb = Math.max(26, Math.min(38, h - 20));
       return (
-        <View style={[root, { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }]}>
-          {artBox(size)}
-          <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
-            <Text style={[st.trackTitle, { color: C.title, fontSize: 14 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : 'Çalan bir şey yok'}</Text>
-            {h >= 56 ? <Text style={[st.tinyText, { marginTop: 1 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.artist : 'PC’de medya başlatın'}</Text> : null}
+        <View style={{ flex: 1 }}>
+          {ambientBg}
+          <View style={[root, { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }]}>
+            {artBox(size)}
+            <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
+              <Text style={[st.trackTitle, { color: C.title, fontSize: 14 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : 'Çalan bir şey yok'}</Text>
+              {h >= 56 ? <Text style={[st.tinyText, { marginTop: 1 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.artist : 'PC’de medya başlatın'}</Text> : null}
+            </View>
+            <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={pb} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight }} />
           </View>
-          <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={pb} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
         </View>
       );
     }
     const size = Math.max(28, Math.min(w - 16, h - 80));
     return (
-      <View style={[root, { alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8, paddingHorizontal: 6 }]}>
-        {artBox(size)}
-        <Text style={[st.tinyText, { alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : '—'}</Text>
-        <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={34} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
+      <View style={{ flex: 1 }}>
+        {ambientBg}
+        <View style={[root, { alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8, paddingHorizontal: 6 }]}>
+          {artBox(size)}
+          <Text style={[st.tinyText, { alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : '—'}</Text>
+          <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={34} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight }} />
+        </View>
       </View>
     );
   }
   const controls = (
-    <View style={[st.rowC, { justifyContent: 'center', gap: column ? 6 : 12 }]}>
-      <RoundIcon icon="play-skip-back" size={btn} ghost color={C.title} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape }} />
-      <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={btn + 8} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
-      <RoundIcon icon="play-skip-forward" size={btn} ghost color={C.title} onPress={() => onCmd('next', 'Sonraki')} {...{ st, C, ACCENT, shape }} />
+    <View style={[st.rowC, { justifyContent: 'center', gap: column ? 8 : 12 }]}>
+      <RoundIcon icon="play-skip-back" size={btn} ghost={!glassOn} color={C.title} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape, isLight }} />
+      <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={btn + 8} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight }} />
+      <RoundIcon icon="play-skip-forward" size={btn} ghost={!glassOn} color={C.title} onPress={() => onCmd('next', 'Sonraki')} {...{ st, C, ACCENT, shape, isLight }} />
     </View>
   );
   if (column) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'space-between' }}>
-        {art >= 28 && artBox(art)}
-        <View style={{ width: '100%', minWidth: 0, marginTop: 6 }}>
-          <Text style={[st.trackTitle, { color: C.title, fontSize: 14, textAlign: 'center' }]} numberOfLines={1}>
-            {hasTrack ? media.title : 'Çalan bir şey yok'}
-          </Text>
-          {tall && (
-            <Text style={[st.subText, { marginTop: 2, textAlign: 'center' }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
-          )}
-          {tall && progressBar(8)}
+      <View style={{ flex: 1 }}>
+        {ambientBg}
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'space-between' }}>
+          {art >= 28 && artBox(art)}
+          <View style={{ width: '100%', minWidth: 0, marginTop: 6 }}>
+            <Text style={[st.trackTitle, { color: C.title, fontSize: 14, textAlign: 'center' }]} numberOfLines={1}>
+              {hasTrack ? media.title : 'Çalan bir şey yok'}
+            </Text>
+            {tall && (
+              <Text style={[st.subText, { marginTop: 2, textAlign: 'center' }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
+            )}
+            {tall && progressBar(8)}
+          </View>
+          <View style={{ marginTop: 6 }}>{controls}</View>
         </View>
-        <View style={{ marginTop: 6 }}>{controls}</View>
       </View>
     );
   }
   return (
-    <View style={{ flex: 1, justifyContent: 'space-between' }}>
-      <View style={st.rowC}>
-        {art >= 28 && artBox(art)}
-        <View style={{ flex: 1, minWidth: 0, marginLeft: art >= 28 ? 14 : 0 }}>
-          <Text style={[st.trackTitle, { color: C.title, fontSize: 18 }]} numberOfLines={1}>
-            {hasTrack ? media.title : 'Çalan bir şey yok'}
-          </Text>
-          <Text style={[st.subText, { marginTop: 3 }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
+    <View style={{ flex: 1 }}>
+      {ambientBg}
+      <View style={{ flex: 1, justifyContent: 'space-between' }}>
+        <View style={st.rowC}>
+          {art >= 28 && artBox(art)}
+          <View style={{ flex: 1, minWidth: 0, marginLeft: art >= 28 ? 14 : 0 }}>
+            <Text style={[st.trackTitle, { color: C.title, fontSize: 18 }]} numberOfLines={1}>
+              {hasTrack ? media.title : 'Çalan bir şey yok'}
+            </Text>
+            <Text style={[st.subText, { marginTop: 3 }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
+          </View>
         </View>
-      </View>
-      {progressBar(12)}
-      <View style={[st.rowC, { marginTop: 10, justifyContent: 'space-between' }]}>
-        <Text style={[st.tinyText, { color: C.artist }]} numberOfLines={1}>{hasTrack ? (media.isPlaying ? 'Şimdi Çalıyor' : 'Duraklatıldı') : 'Hazır'}</Text>
-        {controls}
-        <View style={{ width: 64 }} />
+        {progressBar(12)}
+        <View style={[st.rowC, { marginTop: 10, justifyContent: 'space-between' }]}>
+          <Text style={[st.tinyText, { color: C.artist }]} numberOfLines={1}>{hasTrack ? (media.isPlaying ? 'Şimdi Çalıyor' : 'Duraklatıldı') : 'Hazır'}</Text>
+          {controls}
+          <View style={{ width: 64 }} />
+        </View>
       </View>
     </View>
   );
@@ -1413,7 +2405,7 @@ const fromCatalog = (ids, itemMap, renderIcon, C, RED) =>
       return { ...it, color, node: (size) => renderIcon(it, size, color) };
     });
 
-export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, onCmd, itemMap, renderIcon, favorites, recents, st, theme, C, RED }) {
+export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, wUnits, hUnits, onCmd, itemMap, renderIcon, favorites, recents, st, theme, C, RED }) {
   const { iw, ih } = dims(w, h);
   let title = null;
   let items = [];
@@ -1459,7 +2451,7 @@ export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, onC
   }
   return (
     <View style={{ flex: 1 }}>
-      {showTitle && <Text style={[st.kicker, { color: C.sub }]} numberOfLines={1}>{title}</Text>}
+      {showTitle && <Text style={[st.kicker, { color: C.sub, marginBottom: 4 }]} numberOfLines={1}>{title}</Text>}
       {items.length === 0 ? (
         <Empty
           icon={kind === 'recents' ? 'refresh-circle-outline' : 'star-outline'}
@@ -1471,7 +2463,9 @@ export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, onC
         <ButtonGrid
           items={items}
           iw={iw}
-          ih={ih - (showTitle ? 16 : 0)}
+          ih={ih - (showTitle ? 20 : 0)}
+          wUnits={wUnits}
+          hUnits={hUnits}
           st={st}
           theme={theme}
           onPress={(it) => onCmd(it.id, it.label, { confirm: it.confirm, danger: it.danger })}
@@ -1481,7 +2475,7 @@ export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, onC
   );
 });
 
-export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, onCmd, st, C, ACCENT, shape }) {
+export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, onCmd, st, C, ACCENT, shape, isLight }) {
   const [vol, setVol] = useState(null);
   const hold = useRef(0);
   const sendTimer = useRef(null);
@@ -1552,9 +2546,9 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
     const b = Math.max(26, Math.min(38, h - 20));
     return (
       <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10 }}>
-        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight }} />
         <Text style={[st.bigNum, { fontSize: clamp(h * 0.4, 16, 30), color: C.title, flex: 1, marginHorizontal: 8, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{vol === null ? '—' : vol}</Text>
-        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight }} />
       </View>
     );
   }
@@ -1562,9 +2556,9 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
     const b = Math.max(26, Math.min(36, w - 20));
     return (
       <View style={{ width: '100%', height: '100%', overflow: 'hidden', alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8, paddingHorizontal: 4 }}>
-        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight }} />
         <Text style={[st.bigNum, { fontSize: clamp(w * 0.3, 14, 26), color: C.title, alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{vol === null ? '—' : vol}</Text>
-        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight }} />
       </View>
     );
   }
@@ -1572,16 +2566,43 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="SES" st={st} color={C.artist} />
       <View style={[st.rowC, { justifyContent: 'space-between' }]}>
-        <RoundIcon icon="remove" size={btn} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="remove" size={btn} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight }} />
         <Text style={[st.bigNum, { fontSize: Math.max(16, Math.min(tall ? 56 : 34, w * 0.2)), color: C.title, marginHorizontal: 6 }]} numberOfLines={1} adjustsFontSizeToFit>{vol === null ? '—' : vol}</Text>
-        <RoundIcon icon="add" size={btn} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
+        <RoundIcon icon="add" size={btn} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight }} />
       </View>
       <View style={{ flexDirection: 'row', height: tall ? 46 : 12, alignItems: 'center' }}>
         {Array.from({ length: barCount }).map((_, i) => {
           const v = ((i + 1) * 100) / barCount;
+          const active = vol !== null && v <= vol;
+          const barH = tall ? `${35 + (65 * (i + 1)) / barCount}%` : 8;
           return (
             <Pressable key={i} style={{ flex: 1, height: '100%', justifyContent: 'center', paddingHorizontal: 1.5 }} onPress={() => set(v)}>
-              <View style={{ height: tall ? `${35 + (65 * (i + 1)) / barCount}%` : 8, borderRadius: 999, backgroundColor: vol !== null && v <= vol ? ACCENT : C.track }} />
+              {C.isLiquidGlass && active ? (
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.75)', ACCENT, withAlpha(ACCENT, 0.78)]}
+                  locations={[0, 0.45, 1]}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  style={{
+                    height: barH,
+                    borderRadius: 999,
+                    shadowColor: ACCENT,
+                    shadowOpacity: 0.55,
+                    shadowRadius: 5,
+                    shadowOffset: { width: 0, height: 0 },
+                  }}
+                />
+              ) : (
+                <View
+                  style={{
+                    height: barH,
+                    borderRadius: 999,
+                    backgroundColor: active ? ACCENT : C.track,
+                    borderWidth: C.isLiquidGlass ? StyleSheet.hairlineWidth : 0,
+                    borderColor: C.isLiquidGlass ? 'rgba(255,255,255,0.16)' : 'transparent',
+                  }}
+                />
+              )}
             </Pressable>
           );
         })}
@@ -1639,28 +2660,28 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
   const L = lay(w, h);
   const t = L.tier;
   const micro = t === 'micro';
-  const rowTier = t === 'stripH' || t === 'wide';
+  const rowTier = t === 'stripH';
   const effectiveCustomIcon = (cfg && cfg.customIcon) || (isMacro && macroObj && macroObj.customIcon) || '';
   let box;
-  if (micro) box = Math.min(L.u - 16, 40);
-  else if (t === 'stripH') box = Math.min(h - 20, 40);
-  else if (t === 'stripV') box = Math.min(w - 16, 40);
-  else if (t === 'wide') box = Math.min(h - 32, 44);
-  else if (t === 'tall') box = 44;
-  else if (t === 'large') box = 52;
-  else box = 40;
-  box = Math.max(24, Math.round(box));
-  const boxRadius = shape.card === 0 ? 0 : Math.min(12, Math.round(box * 0.3));
+  if (micro) box = Math.min(L.u - 12, 46);
+  else if (t === 'stripH') box = Math.min(h - 16, 46);
+  else if (t === 'stripV') box = Math.min(w - 14, 46);
+  else if (t === 'wide') box = Math.min(h - 36, 56);
+  else if (t === 'tall') box = 54;
+  else if (t === 'large') box = 64;
+  else box = 50;
+  box = Math.max(26, Math.round(box));
+  const boxRadius = shape.card === 0 ? 0 : Math.min(16, Math.round(box * 0.3));
   const iconSize = Math.round(box * 0.5);
   const dot = micro ? 8 : 7;
   const showText = !micro;
-  const labelSize = t === 'large' ? 19 : t === 'wide' ? 16 : t === 'tall' ? 15 : t === 'stripV' ? 11 : t === 'stripH' ? 14 : 14.5;
+  const labelSize = t === 'large' ? 19 : t === 'wide' ? 16 : t === 'tall' ? 15.5 : t === 'stripV' ? 11.5 : t === 'stripH' ? 14 : 15;
   const tintBg = isRunningActive ? 'rgba(239,68,68,0.20)' : `${color}24`;
   const statusText = isRunningActive ? (w >= 160 && t !== 'stripV' ? 'Açık • Durdur' : 'Açık') : toggleMode ? 'Kapalı' : '';
   const subLabel = statusText || (isMacro ? 'Makro' : '');
   const showSub = Boolean(subLabel) && !micro && t !== 'stripV' && (t !== 'stripH' || h >= 58);
   const statusNode = showSub ? (
-    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, maxWidth: '100%' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: rowTier ? 'flex-start' : 'center', marginTop: 3, maxWidth: '100%' }}>
       <Ionicons
         name={isRunningActive ? 'radio-button-on' : isMacro ? 'flash' : 'ellipse-outline'}
         size={11}
@@ -1673,7 +2694,8 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
             color: isRunningActive ? activeColor : C.artist,
             fontSize: 11.5,
             fontWeight: isRunningActive ? '700' : '500',
-            marginLeft: 5,
+            marginLeft: 4,
+            textAlign: rowTier ? 'left' : 'center',
           },
         ]}
         numberOfLines={1}
@@ -1700,43 +2722,14 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
       }}
     />
   ) : null;
-  const glassWell = Boolean(C.isLiquidGlass);
   const iconBox = (
-    <View
-      style={[
-        {
-          width: box,
-          height: box,
-          borderRadius: boxRadius,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: tintBg,
-          overflow: 'hidden',
-        },
-        glassWell && {
-          borderWidth: 1,
-          borderTopColor: 'rgba(255,255,255,0.45)',
-          borderLeftColor: 'rgba(255,255,255,0.28)',
-          borderRightColor: 'rgba(255,255,255,0.12)',
-          borderBottomColor: 'rgba(255,255,255,0.18)',
-          shadowColor: color,
-          shadowOpacity: 0.35,
-          shadowRadius: 8,
-          shadowOffset: { width: 0, height: 2 },
-          elevation: 3,
-        },
-      ]}
+    <GlassIconWell
+      size={box}
+      radius={boxRadius}
+      color={color}
+      fallbackBg={tintBg}
+      isLiquidGlass={C.isLiquidGlass}
     >
-      {glassWell ? (
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
-          locations={[0, 0.42, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0.9, y: 0.9 }}
-          style={[StyleSheet.absoluteFill, { borderRadius: boxRadius }]}
-        />
-      ) : null}
       {isRunningActive ? (
         <Ionicons name="stop" size={iconSize} color="#ef4444" />
       ) : effectiveCustomIcon ? (
@@ -1750,7 +2743,7 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
       ) : (
         renderIcon(item, iconSize, color)
       )}
-    </View>
+    </GlassIconWell>
   );
   const labelNode = showText ? (
     <Text
@@ -1759,14 +2752,14 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
         {
           fontSize: labelSize,
           color: isRunningActive ? activeColor : C.title,
-          textAlign: t === 'stripV' ? 'center' : 'left',
+          textAlign: rowTier ? 'left' : 'center',
           fontWeight: '700',
           letterSpacing: -0.2,
-          marginTop: rowTier ? 0 : t === 'stripV' ? 6 : 0,
+          marginTop: rowTier ? 0 : t === 'stripV' ? 6 : 10,
           alignSelf: 'stretch',
         },
       ]}
-      numberOfLines={t === 'wide' || t === 'large' || t === 'tall' ? 2 : 1}
+      numberOfLines={t === 'large' || t === 'tall' ? 2 : 1}
       ellipsizeMode="tail"
       adjustsFontSizeToFit
       minimumFontScale={0.75}
@@ -1782,8 +2775,8 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
           height: '100%',
           overflow: 'hidden',
           flexDirection: rowTier ? 'row' : 'column',
-          alignItems: rowTier || t === 'stripV' || micro ? 'center' : 'flex-start',
-          justifyContent: micro ? 'center' : rowTier ? 'flex-start' : t === 'stripV' ? 'center' : 'space-between',
+          alignItems: 'center',
+          justifyContent: 'center',
           padding: micro ? 4 : t === 'stripV' ? 4 : 0,
           opacity: pressed ? 0.7 : 1,
           transform: [{ scale: pressed ? 0.96 : 1 }],
@@ -1815,16 +2808,68 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
           {statusNode}
         </View>
       ) : t === 'stripV' || micro ? (
-        <>
-          {labelNode}
-        </>
+        <>{labelNode}</>
       ) : (
-        <View style={{ width: '100%', minWidth: 0 }}>
+        <View style={{ width: '100%', minWidth: 0, alignItems: 'center' }}>
           {labelNode}
           {statusNode}
         </View>
       )}
       {cornerDot}
+    </Pressable>
+  );
+});
+
+export const ClipboardWidget = React.memo(function ClipboardWidget({ w, h, wUnits, hUnits, onCmd, itemMap, renderIcon, st, C, ACCENT, shape }) {
+  const tiny = (typeof wUnits === 'number' && typeof hUnits === 'number' && wUnits <= 0.5 && hUnits <= 0.5) || (w < 105 && h < 105);
+  const L = lay(w, h);
+  const rowTier = L.tier === 'stripH';
+  const box = tiny ? 28 : L.tier === 'large' ? 58 : L.tier === 'wide' ? 52 : 48;
+  const boxRadius = shape.card === 0 ? 0 : Math.min(15, Math.round(box * 0.3));
+  const iconSize = Math.round(box * 0.5);
+  const clipItem = (itemMap && itemMap.clipboard_sync) || { id: 'clipboard_sync', icon: 'clipboard-outline' };
+
+  return (
+    <Pressable
+      onPress={() => onCmd('clipboard_sync', 'Pano Senkron')}
+      style={({ pressed }) => ({
+        flex: 1,
+        flexDirection: rowTier ? 'row' : 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: tiny ? 0 : rowTier ? 12 : 9,
+        padding: tiny ? 4 : 6,
+        opacity: pressed ? 0.72 : 1,
+        transform: [{ scale: pressed ? 0.96 : 1 }],
+      })}
+    >
+      <GlassIconWell
+        size={box}
+        radius={boxRadius}
+        color={ACCENT}
+        fallbackBg={C.accentSoft || `${ACCENT}22`}
+        isLiquidGlass={C.isLiquidGlass}
+      >
+        {renderIcon(clipItem, iconSize, ACCENT)}
+      </GlassIconWell>
+      {!tiny && (
+        <Text
+          style={[
+            st.subText,
+            {
+              color: C.title,
+              fontSize: L.tier === 'large' ? 16 : 13.5,
+              fontWeight: '700',
+              textAlign: rowTier ? 'left' : 'center',
+            },
+          ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+        >
+          Pano Senkron
+        </Text>
+      )}
     </Pressable>
   );
 });

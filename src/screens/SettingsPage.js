@@ -12,9 +12,10 @@ import {
   useColorScheme,
 } from 'react-native';
 import { Pressable } from '../components/Press';
-import { GlassCardSheen } from '../components/LiquidGlass';
+import { GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { ACCENT_PRESETS, BASE_COLOR_PRESETS, THEMES, THEME_IDS, buildTheme, isHex, useTheme } from '../themes/theme';
+import { THEMES, THEME_IDS, buildTheme, isHex, useTheme } from '../themes/theme';
 import ColorPickerModal from '../components/ColorPickerModal';
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
@@ -25,6 +26,33 @@ import { fetchJson } from '../utils/api';
 import { useResponsive } from '../utils/responsive';
 
 const SCtx = React.createContext(null);
+
+const QUICK_ACCENT_COLORS = ['#8fd3ff', '#c4a3ff', '#ff8f8f', '#8fffb8'];
+const QUICK_BASE_COLORS = ['#000000', '#16181d', '#0b162c', '#f4f5f8'];
+const RAINBOW_COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#007aff', '#af52de'];
+
+function parseRgb(color) {
+  const s = String(color || '').trim();
+  const hex = /^#?([0-9a-f]{6})/i.exec(s);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  return [99, 102, 241];
+}
+
+function withAlpha(color, alpha) {
+  const [r, g, b] = parseRgb(color);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function mixWhite(color, ratio) {
+  const [r, g, b] = parseRgb(color);
+  const ch = (v) => Math.min(255, Math.round(v + (255 - v) * ratio));
+  return `rgb(${ch(r)},${ch(g)},${ch(b)})`;
+}
 
 const UI_SCALES = [
   { v: 0.85, label: 'Çok Küçük' },
@@ -148,13 +176,22 @@ const Card = React.memo(function Card({ icon, title, children }) {
 });
 
 function Row({ label, sub, first, stack, dotColor, children }) {
-  const { st, narrow, classicUi } = React.useContext(SCtx);
+  const { st, narrow, classicUi, glassOn } = React.useContext(SCtx);
+  const dotGlowStyle = glassOn && dotColor
+    ? {
+        shadowColor: dotColor,
+        shadowOpacity: 0.85,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 0 },
+        elevation: 3,
+      }
+    : null;
   const vertical = !!stack && narrow;
   if (vertical) {
     return (
       <View style={[st.rowCol, first && st.rowFirst]}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: children ? 10 : 0 }}>
-          {classicUi && dotColor ? <View style={[st.rowDot, { backgroundColor: dotColor, marginTop: 6 }]} /> : null}
+          {classicUi && dotColor ? <View style={[st.rowDot, dotGlowStyle, { backgroundColor: dotColor, marginTop: 6 }]} /> : null}
           <View style={{ flex: 1 }}>
             <Text style={st.label}>{label}</Text>
             {sub ? <Text style={st.sub}>{sub}</Text> : null}
@@ -166,7 +203,7 @@ function Row({ label, sub, first, stack, dotColor, children }) {
   }
   return (
     <View style={[st.row, first && st.rowFirst]}>
-      {classicUi && dotColor ? <View style={[st.rowDot, { backgroundColor: dotColor }]} /> : null}
+      {classicUi && dotColor ? <View style={[st.rowDot, dotGlowStyle, { backgroundColor: dotColor }]} /> : null}
       <View style={{ flex: 1, flexShrink: 1, paddingRight: children ? 12 : 0 }}>
         <Text style={st.label}>{label}</Text>
         {sub ? <Text style={st.sub}>{sub}</Text> : null}
@@ -219,7 +256,7 @@ function Toggle({ value, onChange }) {
   );
 }
 
-const ThemeTile = React.memo(function ThemeTile({ id, on, scheme, st, onSelect, customBase, liquidGlass, classicUi, glassOn, isLight, onAccentColor, ACCENT }) {
+const ThemeTile = React.memo(function ThemeTile({ id, on, isLast, scheme, st, onSelect, customBase, liquidGlass, classicUi, glassOn, isLight, onAccentColor, ACCENT }) {
   const preview = useMemo(
     () =>
       id === 'custom'
@@ -235,52 +272,84 @@ const ThemeTile = React.memo(function ThemeTile({ id, on, scheme, st, onSelect, 
     return (
       <Pressable
         onPress={() => onSelect(id)}
-        style={[st.visualCard, on && st.visualCardOn]}
+        style={[st.visualCardOuter, isLast && st.visualCardLast, on && st.visualCardOuterOn]}
       >
-        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
-        <View style={st.visualPreviewStage}>
-          <View
-            style={[
-              st.miniDeckFrame,
-              { backgroundColor: preview.C.bg, borderColor: preview.C.line },
-            ]}
-          >
-            <View style={{ flex: 1, justifyContent: 'space-between', marginRight: 6 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
-                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
-                <View style={[st.miniKeyWide, { backgroundColor: preview.C.card, borderColor: preview.ACCENT }]} />
+        <View style={[st.visualCardInner, on && st.visualCardInnerOn]}>
+          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+          {glassOn && on ? (
+            <>
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(0,0,0,0)', withAlpha(ACCENT, isLight ? 0.13 : 0.25)]}
+                locations={[0.28, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0)', mixWhite(ACCENT, 0.72), 'rgba(255,255,255,0)']}
+                locations={[0, 0.5, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={st.selectedTopRim}
+              />
+            </>
+          ) : null}
+          <View style={st.visualPreviewStage}>
+            <View
+              style={[
+                st.miniDeckFrame,
+                { backgroundColor: preview.C.bg, borderColor: preview.C.line },
+              ]}
+            >
+              <View style={{ flex: 1, justifyContent: 'space-between', marginRight: 6 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                  <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                  <View style={[st.miniKeyWide, { backgroundColor: preview.C.card, borderColor: preview.ACCENT }]} />
+                </View>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                  <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                  <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                  <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                </View>
+                <View style={[st.miniBar, { backgroundColor: preview.C.card, borderColor: preview.ACCENT }]} />
               </View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
-                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
-                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
-                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+              <View style={{ width: 20, flexDirection: 'row', justifyContent: 'space-between' }}>
+                <View style={[st.miniFader, { backgroundColor: preview.C.card, borderColor: preview.C.line }]}>
+                  <View style={{ position: 'absolute', left: 1, right: 1, bottom: 2, height: 12, borderRadius: 2, backgroundColor: preview.ACCENT, opacity: 0.75 }} />
+                </View>
+                <View style={[st.miniFader, { backgroundColor: preview.C.rail, borderColor: preview.C.line }]} />
               </View>
-              <View style={[st.miniBar, { backgroundColor: preview.C.card, borderColor: preview.ACCENT }]} />
             </View>
-            <View style={{ width: 20, flexDirection: 'row', justifyContent: 'space-between' }}>
-              <View style={[st.miniFader, { backgroundColor: preview.C.card, borderColor: preview.C.line }]}>
-                <View style={{ position: 'absolute', left: 1, right: 1, bottom: 2, height: 12, borderRadius: 2, backgroundColor: preview.ACCENT, opacity: 0.75 }} />
+            {on ? (
+              <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
+                {glassOn ? (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.62)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0.3, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={st.checkBadgeSheen}
+                  />
+                ) : null}
+                <Ionicons name="checkmark" size={14} color={onAccentColor} />
               </View>
-              <View style={[st.miniFader, { backgroundColor: preview.C.rail, borderColor: preview.C.line }]} />
-            </View>
+            ) : null}
           </View>
-          {on ? (
-            <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
-              <Ionicons name="checkmark" size={14} color={onAccentColor} />
-            </View>
-          ) : null}
-        </View>
-        <View style={st.visualCardFooter}>
-          <Text style={st.visualCardTitle} numberOfLines={1}>
-            {label}
-          </Text>
-          {on ? (
-            <View style={st.selectedPill}>
-              <Text style={st.selectedPillText}>Seçili</Text>
-            </View>
-          ) : null}
+          <View style={st.visualCardFooter}>
+            <Text style={st.visualCardTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+              {label}
+            </Text>
+            {on ? (
+              <View style={st.selectedPill}>
+                <Text style={st.selectedPillText}>Seçili</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       </Pressable>
     );
@@ -328,8 +397,6 @@ const SettingsPage = React.memo(function SettingsPage({
   const R = (n) => (px ? 0 : n);
   const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
 
-  const [hex, setHex] = useState(settings.customAccent || '');
-  const [baseHex, setBaseHex] = useState(settings.customBase || '');
   const [ipInput, setIpInput] = useState(serverUrl || '');
   const [cityQ, setCityQ] = useState('');
   const [cityRes, setCityRes] = useState([]);
@@ -343,14 +410,6 @@ const SettingsPage = React.memo(function SettingsPage({
   useEffect(() => {
     setIpInput(serverUrl || '');
   }, [serverUrl]);
-
-  useEffect(() => {
-    setHex(settings.customAccent || '');
-  }, [settings.customAccent]);
-
-  useEffect(() => {
-    setBaseHex(settings.customBase || '');
-  }, [settings.customBase]);
 
   useEffect(() => {
     if (settings.theme !== 'custom' && pickerTarget === 'base') {
@@ -393,7 +452,9 @@ const SettingsPage = React.memo(function SettingsPage({
           textTransform: 'uppercase',
         },
         card: {
-          backgroundColor: C.card,
+          backgroundColor: glassOn && !px && !sp && !kit
+            ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)')
+            : C.card,
           borderRadius: classicUi ? 20 : R(18),
           borderWidth: 1,
           borderColor: classicUi ? C.hairline : C.line,
@@ -402,17 +463,14 @@ const SettingsPage = React.memo(function SettingsPage({
           paddingBottom: classicUi ? 2 : 6,
           marginBottom: classicUi ? 0 : 12,
           overflow: classicUi || glassOn ? 'hidden' : undefined,
-          ...(glassOn
+          ...(glassOn && !px && !sp && !kit
             ? {
-                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+                ...getLiquidGlassBorder(!isLight),
                 shadowColor: isLight ? '#0F172A' : '#000000',
-                shadowOpacity: isLight ? 0.06 : 0.34,
-                shadowRadius: 12,
-                shadowOffset: { width: 0, height: 5 },
-                elevation: 4,
+                shadowOpacity: isLight ? 0.08 : 0.42,
+                shadowRadius: 14,
+                shadowOffset: { width: 0, height: 6 },
+                elevation: 5,
               }
             : null),
           ...(classicUi && isLight && !glassOn
@@ -510,30 +568,27 @@ const SettingsPage = React.memo(function SettingsPage({
         },
         themeTileOn: { borderWidth: 2, borderColor: ACCENT },
         themeName: { fontSize: 11, fontWeight: '700', marginTop: 3, marginLeft: 7 },
-        visualGrid: {
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
+        carouselScroll: {
+          marginHorizontal: -16,
+          marginBottom: 8,
         },
-        visualCard: {
-          width: '48.3%',
+        carouselContent: {
+          paddingHorizontal: 16,
+          paddingTop: 6,
+          paddingBottom: 14,
+          alignItems: 'stretch',
+        },
+        visualCardOuter: {
+          width: 176,
           borderRadius: 20,
-          backgroundColor: C.card,
-          borderWidth: 1,
-          borderColor: C.hairline,
-          overflow: 'hidden',
-          marginBottom: 12,
+          marginRight: 12,
           ...(glassOn
             ? {
-                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
                 shadowColor: isLight ? '#0F172A' : '#000000',
-                shadowOpacity: isLight ? 0.06 : 0.32,
-                shadowRadius: 12,
-                shadowOffset: { width: 0, height: 5 },
-                elevation: 4,
+                shadowOpacity: isLight ? 0.08 : 0.42,
+                shadowRadius: 14,
+                shadowOffset: { width: 0, height: 6 },
+                elevation: 5,
               }
             : isLight
               ? {
@@ -545,23 +600,62 @@ const SettingsPage = React.memo(function SettingsPage({
                 }
               : null),
         },
-        visualCardOn: {
-          borderWidth: 2,
-          borderColor: ACCENT,
-          shadowColor: ACCENT,
-          shadowOpacity: isLight ? 0.16 : 0.28,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 4 },
-          elevation: 3,
+        visualCardLast: {
+          marginRight: 0,
+        },
+        visualCardOuterOn: glassOn
+          ? {
+              shadowColor: ACCENT,
+              shadowOpacity: isLight ? 0.38 : 0.78,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 0 },
+              elevation: 10,
+            }
+          : {
+              shadowColor: ACCENT,
+              shadowOpacity: isLight ? 0.14 : 0.24,
+              shadowRadius: 10,
+              shadowOffset: { width: 0, height: 3 },
+              elevation: 3,
+            },
+        visualCardInner: {
+          flex: 1,
+          borderRadius: 20,
+          backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)') : C.card,
+          borderWidth: 1,
+          borderColor: C.hairline,
+          overflow: 'hidden',
+          ...(glassOn ? getLiquidGlassBorder(!isLight) : null),
+        },
+        visualCardInnerOn: glassOn
+          ? {
+              borderWidth: 2,
+              borderColor: ACCENT,
+              borderTopColor: mixWhite(ACCENT, 0.48),
+              borderLeftColor: mixWhite(ACCENT, 0.26),
+              borderRightColor: withAlpha(ACCENT, 0.92),
+              borderBottomColor: mixWhite(ACCENT, 0.14),
+            }
+          : {
+              borderWidth: 2,
+              borderColor: ACCENT,
+            },
+        selectedTopRim: {
+          position: 'absolute',
+          top: 0,
+          left: 14,
+          right: 14,
+          height: 1.75,
+          zIndex: 2,
         },
         visualPreviewStage: {
-          height: 110,
+          height: 104,
           padding: 12,
           backgroundColor: glassOn ? 'transparent' : C.subtle,
           justifyContent: 'center',
         },
         visualPreviewStageCompact: {
-          height: 96,
+          height: 92,
           padding: 12,
           backgroundColor: glassOn ? 'transparent' : C.subtle,
           justifyContent: 'center',
@@ -608,19 +702,35 @@ const SettingsPage = React.memo(function SettingsPage({
           borderRadius: 12,
           alignItems: 'center',
           justifyContent: 'center',
+          ...(glassOn
+            ? {
+                borderWidth: 1.25,
+                borderColor: mixWhite(ACCENT, 0.62),
+                shadowColor: ACCENT,
+                shadowOpacity: 0.85,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 0 },
+                elevation: 6,
+              }
+            : null),
+        },
+        checkBadgeSheen: {
+          ...StyleSheet.absoluteFillObject,
+          borderRadius: 12,
         },
         visualCardFooter: {
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          paddingHorizontal: 13,
+          paddingHorizontal: 12,
           paddingVertical: 11,
           backgroundColor: glassOn ? 'transparent' : C.card,
           borderTopWidth: 1,
           borderTopColor: C.hairline,
         },
         visualCardFooterCol: {
-          paddingHorizontal: 13,
+          flex: 1,
+          paddingHorizontal: 12,
           paddingVertical: 11,
           backgroundColor: glassOn ? 'transparent' : C.card,
           borderTopWidth: 1,
@@ -633,9 +743,10 @@ const SettingsPage = React.memo(function SettingsPage({
         },
         visualCardTitle: {
           color: C.title,
-          fontSize: r.fs(13.5, 12.5, 15),
+          fontSize: r.fs(13.5, 12, 14.5),
           fontWeight: '700',
           flex: 1,
+          flexShrink: 1,
           marginRight: 6,
         },
         visualCardDesc: {
@@ -645,15 +756,25 @@ const SettingsPage = React.memo(function SettingsPage({
           marginTop: 4,
         },
         selectedPill: {
+          flexShrink: 0,
           paddingHorizontal: 9,
           paddingVertical: 3,
           borderRadius: 999,
-          backgroundColor: C.subtleStrong,
+          backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.18 : 0.30) : C.subtleStrong,
           borderWidth: 1,
-          borderColor: C.hairline,
+          borderColor: glassOn ? mixWhite(ACCENT, 0.56) : C.hairline,
+          ...(glassOn
+            ? {
+                shadowColor: ACCENT,
+                shadowOpacity: isLight ? 0.26 : 0.65,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 0 },
+                elevation: 4,
+              }
+            : null),
         },
         selectedPillText: {
-          color: C.sub,
+          color: glassOn ? (isLight ? ACCENT : '#FFFFFF') : C.sub,
           fontSize: 10.5,
           fontWeight: '700',
         },
@@ -667,43 +788,29 @@ const SettingsPage = React.memo(function SettingsPage({
           borderWidth: 1,
           borderColor: C.hairline,
         },
-        swatchRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 10 },
-        swatchRing: {
-          width: 36,
-          height: 36,
-          borderRadius: 18,
-          marginRight: 10,
-          marginBottom: 10,
-          borderWidth: 2,
+        colorOrbsWrap: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          flexShrink: 0,
+        },
+        colorOrbRing: {
+          width: 30,
+          height: 30,
+          borderRadius: 15,
+          marginLeft: 4,
+          borderWidth: 1.75,
           borderColor: 'transparent',
-          justifyContent: 'center',
           alignItems: 'center',
-          padding: 2,
-        },
-        swatchRingOn: {
-          borderColor: ACCENT,
-        },
-        swatchInner: {
-          width: 28,
-          height: 28,
-          borderRadius: 14,
           justifyContent: 'center',
-          alignItems: 'center',
+        },
+        colorOrbCore: {
+          width: 22,
+          height: 22,
+          borderRadius: 11,
+          overflow: 'hidden',
           borderWidth: 1,
-          borderColor: C.hairline,
+          borderColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
         },
-        swatch: {
-          width: 34,
-          height: 34,
-          borderRadius: R(17),
-          marginRight: 10,
-          marginBottom: 8,
-          borderWidth: 2,
-          borderColor: 'transparent',
-          justifyContent: 'center',
-          alignItems: 'center',
-        },
-        swatchOn: { borderColor: C.title },
         input: {
           flex: 1,
           height: classicUi ? 44 : 42,
@@ -784,21 +891,22 @@ const SettingsPage = React.memo(function SettingsPage({
           paddingHorizontal: classicUi ? 16 : 14,
           borderRadius: classicUi || glassOn ? 999 : R(10),
           marginRight: 8,
-          backgroundColor: classicUi || glassOn ? C.card : C.subtle,
+          backgroundColor: glassOn
+            ? (isLight ? 'rgba(255,255,255,0.54)' : 'rgba(22,27,36,0.62)')
+            : classicUi
+              ? C.card
+              : C.subtle,
           borderWidth: classicUi || glassOn ? 1 : 0,
           borderColor: C.hairline,
           overflow: glassOn ? 'hidden' : 'visible',
           ...(glassOn
             ? {
-                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.18)',
+                ...getLiquidGlassBorder(!isLight),
                 shadowColor: isLight ? '#0F172A' : '#000000',
-                shadowOpacity: isLight ? 0.06 : 0.28,
-                shadowRadius: 8,
-                shadowOffset: { width: 0, height: 3 },
-                elevation: 3,
+                shadowOpacity: isLight ? 0.06 : 0.34,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 4,
               }
             : null),
         },
@@ -807,19 +915,20 @@ const SettingsPage = React.memo(function SettingsPage({
           borderColor: ACCENT,
           ...(glassOn
             ? {
-                borderTopColor: isLight ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.55)',
-                borderLeftColor: isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.35)',
+                borderWidth: 1.5,
+                borderTopColor: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.88)',
+                borderLeftColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.58)',
                 borderRightColor: ACCENT,
-                borderBottomColor: ACCENT,
+                borderBottomColor: isLight ? ACCENT : 'rgba(255,255,255,0.42)',
               }
             : null),
           ...(classicUi || glassOn
             ? {
                 shadowColor: ACCENT,
-                shadowOpacity: isLight ? 0.28 : 0.48,
-                shadowRadius: 11,
-                shadowOffset: { width: 0, height: 3 },
-                elevation: 5,
+                shadowOpacity: isLight ? 0.36 : 0.62,
+                shadowRadius: 14,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 8,
               }
             : null),
         },
@@ -881,34 +990,6 @@ const SettingsPage = React.memo(function SettingsPage({
     [setIn, showToast]
   );
 
-  const applyHex = useCallback(
-    (v) => {
-      setHex(v);
-      const full = v.startsWith('#') ? v : '#' + v;
-      if (isHex(full)) set('customAccent', full.toLowerCase());
-    },
-    [set]
-  );
-
-  const clearAccent = useCallback(() => {
-    setHex('');
-    set('customAccent', null);
-  }, [set]);
-
-  const applyBaseHex = useCallback(
-    (v) => {
-      setBaseHex(v);
-      const full = v.startsWith('#') ? v : '#' + v;
-      if (isHex(full)) set('customBase', full.toLowerCase());
-    },
-    [set]
-  );
-
-  const clearBase = useCallback(() => {
-    setBaseHex('');
-    set('customBase', null);
-  }, [set]);
-
   const testConn = useCallback(async () => {
     if (pingCtrlRef.current) pingCtrlRef.current.abort();
     const ctrl = new AbortController();
@@ -967,186 +1048,141 @@ const SettingsPage = React.memo(function SettingsPage({
 
   const activeLayoutProfile = LAYOUT_PROFILES.find((x) => x.id === (settings.ui.layoutProfile || 'klasik')) || LAYOUT_PROFILES[0];
 
-  const renderBaseColorSection = (firstInCard = false) => (
-    <View style={[st.rowCol, firstInCard && st.rowFirst]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        {classicUi ? <View style={[st.rowDot, { backgroundColor: '#a855f7' }]} /> : null}
-        <View style={{ flex: 1 }}>
-          <Text style={st.label}>Tema Rengi</Text>
-          <Text style={st.sub}>Arka plan, kart, kenarlık ve metin paletinin tamamını seçilen ana renge göre üretir.</Text>
-        </View>
-      </View>
-      <View style={[st.chipWrap, { marginTop: 8, paddingBottom: 4 }]}>
-        <Pressable
-          onPress={clearBase}
-          style={[st.chip, !settings.customBase && st.chipOn]}
-        >
-          <Ionicons name="refresh-outline" size={15} color={!settings.customBase ? onAccentColor : C.sub} />
-          <Text style={[st.chipText, !settings.customBase && { color: onAccentColor }]}>Varsayılan</Text>
-        </Pressable>
-        {BASE_COLOR_PRESETS.map((p) => {
-          const on = settings.customBase === p.hex;
-          return (
-            <Pressable
-              key={p.id}
-              onPress={() => {
-                setBaseHex(p.hex);
-                set('customBase', p.hex);
-              }}
-              style={[st.chip, on && st.chipOn]}
-            >
-              <View
-                style={{
-                  width: 16,
-                  height: 16,
-                  borderRadius: R(8),
-                  backgroundColor: p.hex,
-                  borderWidth: on ? 1.5 : 1,
-                  borderColor: on ? onAccentColor : C.hairline,
-                }}
-              />
-              <Text style={[st.chipText, on && { color: onAccentColor }]}>{p.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-        <Pressable
-          style={[st.btn, { marginLeft: 0, flexDirection: 'row', alignItems: 'center' }]}
-          onPress={() => setPickerTarget('base')}
-        >
-          <Ionicons name="color-palette" size={16} color={classicUi ? C.title : C.text} style={{ marginRight: 6 }} />
-          <Text style={st.btnText}>Özel Renk</Text>
-        </Pressable>
-        {settings.customBase ? (
-          <Pressable
-            style={[st.btn, { flexDirection: 'row', alignItems: 'center' }]}
-            onPress={clearBase}
-          >
-            <Ionicons name="refresh-outline" size={16} color={classicUi ? C.title : C.text} style={{ marginRight: 6 }} />
-            <Text style={st.btnText}>Varsayılan</Text>
-          </Pressable>
-        ) : null}
-      </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <TextInput
-          style={st.input}
-          value={baseHex}
-          onChangeText={applyBaseHex}
-          placeholder="#rrggbb  (özel tema rengi)"
-          placeholderTextColor={C.dim}
-          autoCapitalize="none"
-          autoCorrect={false}
-          maxLength={7}
-        />
-        <View
-          style={{
-            width: classicUi ? 44 : 42,
-            height: classicUi ? 44 : 42,
-            borderRadius: classicUi ? 14 : R(12),
-            marginLeft: 8,
-            backgroundColor: isHex(baseHex.startsWith('#') ? baseHex : '#' + baseHex)
-              ? (baseHex.startsWith('#') ? baseHex : '#' + baseHex)
-              : C.bg,
-            borderWidth: 1,
-            borderColor: classicUi ? C.hairline : C.line,
-          }}
-        />
-      </View>
-      <View style={{ height: 4 }} />
-    </View>
-  );
+  const renderCompactColorRow = ({
+    firstInCard,
+    dotColor,
+    title,
+    sub,
+    presets,
+    value,
+    onSelectColor,
+    onOpenPicker,
+  }) => {
+    const normVal = value ? String(value).toLowerCase() : null;
+    const isCustomActive = Boolean(normVal) && !presets.some((c) => c.toLowerCase() === normVal);
+    const dotGlowStyle = glassOn
+      ? {
+          shadowColor: dotColor,
+          shadowOpacity: 0.85,
+          shadowRadius: 6,
+          shadowOffset: { width: 0, height: 0 },
+          elevation: 3,
+        }
+      : null;
 
-  const renderAccentSection = (firstInCard = false) => (
-    <View style={[st.rowCol, firstInCard && st.rowFirst]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        {classicUi ? <View style={[st.rowDot, { backgroundColor: ACCENT }]} /> : null}
-        <View style={{ flex: 1 }}>
-          <Text style={st.label}>Vurgu Rengi</Text>
-          <Text style={st.sub}>Aktif sekmeleri, vurguları, kaydırıcıları ve ana düğmeleri değiştirir. İlk düğme temanın kendi vurgu rengine döndürür.</Text>
+    return (
+      <Pressable onPress={onOpenPicker} style={[st.row, firstInCard && st.rowFirst]}>
+        {classicUi ? <View style={[st.rowDot, dotGlowStyle, { backgroundColor: dotColor }]} /> : null}
+        <View style={{ flex: 1, flexShrink: 1, paddingRight: 10 }}>
+          <Text style={st.label} numberOfLines={1}>{title}</Text>
+          <Text style={st.sub} numberOfLines={2}>{sub}</Text>
         </View>
-      </View>
-      <View style={st.swatchRow}>
-        {classicUi ? (
-          <>
-            <Pressable
-              onPress={clearAccent}
-              style={[st.swatchRing, !settings.customAccent && st.swatchRingOn]}
-            >
-              <View style={[st.swatchInner, { backgroundColor: C.subtleStrong }]}>
-                <Ionicons name="color-wand-outline" size={14} color={C.sub} />
-              </View>
-            </Pressable>
-            {ACCENT_PRESETS.map((c) => {
-              const on = settings.customAccent === c;
-              return (
-                <Pressable
-                  key={c}
-                  onPress={() => {
-                    setHex(c);
-                    set('customAccent', c);
-                  }}
-                  style={[st.swatchRing, on && { borderColor: c }]}
-                >
-                  <View style={[st.swatchInner, { backgroundColor: c, borderColor: 'transparent' }]} />
-                </Pressable>
-              );
-            })}
-          </>
-        ) : (
-          <>
-            <Pressable
-              onPress={clearAccent}
-              style={[st.swatch, { backgroundColor: C.key, borderColor: settings.customAccent ? C.hairline : C.title }]}
-            >
-              <Ionicons name="color-wand-outline" size={16} color={C.sub} />
-            </Pressable>
-            {ACCENT_PRESETS.map((c) => (
+        <View style={st.colorOrbsWrap}>
+          {presets.map((c) => {
+            const active = normVal === c.toLowerCase();
+            return (
               <Pressable
                 key={c}
-                onPress={() => {
-                  setHex(c);
-                  set('customAccent', c);
-                }}
-                style={[st.swatch, { backgroundColor: c }, settings.customAccent === c && st.swatchOn]}
+                onPress={() => onSelectColor(c)}
+                hitSlop={4}
+                style={[
+                  st.colorOrbRing,
+                  active && {
+                    borderColor: glassOn ? mixWhite(c, 0.52) : ACCENT,
+                    ...(glassOn
+                      ? {
+                          shadowColor: c,
+                          shadowOpacity: 0.9,
+                          shadowRadius: 8,
+                          shadowOffset: { width: 0, height: 0 },
+                          elevation: 5,
+                        }
+                      : null),
+                  },
+                ]}
+              >
+                <View style={[st.colorOrbCore, { backgroundColor: c }]}>
+                  {glassOn ? (
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0.70)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                      locations={[0, 0.45, 1]}
+                      start={{ x: 0.25, y: 0 }}
+                      end={{ x: 0.75, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            onPress={onOpenPicker}
+            hitSlop={4}
+            style={[
+              st.colorOrbRing,
+              isCustomActive && {
+                borderColor: glassOn ? mixWhite(normVal, 0.52) : ACCENT,
+                ...(glassOn
+                  ? {
+                      shadowColor: normVal,
+                      shadowOpacity: 0.9,
+                      shadowRadius: 8,
+                      shadowOffset: { width: 0, height: 0 },
+                      elevation: 5,
+                    }
+                  : null),
+              },
+            ]}
+          >
+            <View style={st.colorOrbCore}>
+              <LinearGradient
+                colors={RAINBOW_COLORS}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
               />
-            ))}
-          </>
-        )}
-      </View>
-      <Pressable
-        style={[st.btn, { alignSelf: 'flex-start', marginLeft: 0, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }]}
-        onPress={() => setPickerTarget('accent')}
-      >
-        <Ionicons name="color-palette" size={16} color={classicUi ? C.title : C.text} style={{ marginRight: 6 }} />
-        <Text style={st.btnText}>Özel Renk</Text>
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+                  locations={[0, 0.45, 1]}
+                  start={{ x: 0.25, y: 0 }}
+                  end={{ x: 0.75, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </View>
+          </Pressable>
+          <Ionicons name="chevron-forward" size={16} color={C.sub} style={{ marginLeft: 4 }} />
+        </View>
       </Pressable>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <TextInput
-          style={st.input}
-          value={hex}
-          onChangeText={applyHex}
-          placeholder="#rrggbb  (özel vurgu rengi)"
-          placeholderTextColor={C.dim}
-          autoCapitalize="none"
-          autoCorrect={false}
-          maxLength={7}
-        />
-        <View
-          style={{
-            width: classicUi ? 44 : 42,
-            height: classicUi ? 44 : 42,
-            borderRadius: classicUi ? 14 : R(12),
-            marginLeft: 8,
-            backgroundColor: isHex(hex.startsWith('#') ? hex : '#' + hex) ? (hex.startsWith('#') ? hex : '#' + hex) : C.key,
-            borderWidth: 1,
-            borderColor: classicUi ? C.hairline : C.line,
-          }}
-        />
-      </View>
-      <View style={{ height: 6 }} />
-    </View>
-  );
+    );
+  };
+
+  const renderBaseColorSection = (firstInCard = false) =>
+    renderCompactColorRow({
+      firstInCard,
+      dotColor: settings.customBase || '#a855f7',
+      title: 'Tema Rengi',
+      sub: 'Özel temanın ana arka plan rengi',
+      presets: QUICK_BASE_COLORS,
+      value: settings.customBase,
+      onSelectColor: (c) => set('customBase', c),
+      onOpenPicker: () => setPickerTarget('base'),
+    });
+
+  const renderAccentSection = (firstInCard = false) =>
+    renderCompactColorRow({
+      firstInCard,
+      dotColor: ACCENT,
+      title: 'Vurgu Rengi',
+      sub: 'Uygulama genelindeki canlı renkler',
+      presets: QUICK_ACCENT_COLORS,
+      value: settings.customAccent,
+      onSelectColor: (c) => set('customAccent', c),
+      onOpenPicker: () => setPickerTarget('accent'),
+    });
 
   return (
     <SCtx.Provider value={ctxVal}>
@@ -1156,7 +1192,28 @@ const SettingsPage = React.memo(function SettingsPage({
             const on = tab === x.k;
             return (
               <Pressable key={x.k} onPress={() => setTab(x.k)} style={[st.tabBtn, on && st.tabBtnOn]}>
-                {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+                {glassOn && on ? (
+                  <>
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                      locations={[0, 0.48, 1]}
+                      start={{ x: 0.5, y: 0 }}
+                      end={{ x: 0.5, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
+                      locations={[0, 0.5, 1]}
+                      start={{ x: 0, y: 0.5 }}
+                      end={{ x: 1, y: 0.5 }}
+                      style={{ position: 'absolute', top: 0, left: 10, right: 10, height: 1.5 }}
+                    />
+                  </>
+                ) : glassOn ? (
+                  <GlassCardSheen radius={999} isDark={!isLight} />
+                ) : null}
                 <Ionicons name={x.icon} size={15} color={on ? onAccentColor : C.sub} />
                 <Text style={[st.tabText, on && { color: onAccentColor }]}>{x.t}</Text>
               </Pressable>
@@ -1179,42 +1236,82 @@ const SettingsPage = React.memo(function SettingsPage({
                     sub="Menünün, navigasyonun ve bileşenlerin yapısal yerleşimini değiştirir. Tüm renk temalarıyla tam uyumludur."
                   />
                 </View>
-                <View style={st.visualGrid}>
-                  {LAYOUT_PROFILES.map((lp) => {
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={st.carouselScroll}
+                  contentContainerStyle={st.carouselContent}
+                >
+                  {LAYOUT_PROFILES.map((lp, idx) => {
                     const on = (settings.ui.layoutProfile || 'klasik') === lp.id;
+                    const isLast = idx === LAYOUT_PROFILES.length - 1;
                     return (
                       <Pressable
                         key={lp.id}
-                        style={[st.visualCard, on && st.visualCardOn]}
+                        style={[st.visualCardOuter, isLast && st.visualCardLast, on && st.visualCardOuterOn]}
                         onPress={() => {
                           setIn('ui', { layoutProfile: lp.id });
                           showToast(`Arayüz: ${lp.title}`);
                         }}
                       >
-                        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
-                        <View style={st.visualPreviewStageCompact}>
-                          <LayoutPreview pv={lp.pv} on={on} large />
-                          {on ? (
-                            <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
-                              <Ionicons name="checkmark" size={14} color={onAccentColor} />
-                            </View>
+                        <View style={[st.visualCardInner, on && st.visualCardInnerOn]}>
+                          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                          {glassOn && on ? (
+                            <>
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={['rgba(0,0,0,0)', withAlpha(ACCENT, isLight ? 0.13 : 0.25)]}
+                                locations={[0.28, 1]}
+                                start={{ x: 0.5, y: 0 }}
+                                end={{ x: 0.5, y: 1 }}
+                                style={StyleSheet.absoluteFill}
+                              />
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={['rgba(255,255,255,0)', mixWhite(ACCENT, 0.72), 'rgba(255,255,255,0)']}
+                                locations={[0, 0.5, 1]}
+                                start={{ x: 0, y: 0.5 }}
+                                end={{ x: 1, y: 0.5 }}
+                                style={st.selectedTopRim}
+                              />
+                            </>
                           ) : null}
-                        </View>
-                        <View style={st.visualCardFooterCol}>
-                          <View style={st.visualCardFooterTop}>
-                            <Text style={st.visualCardTitle} numberOfLines={1}>{lp.title}</Text>
+                          <View style={st.visualPreviewStageCompact}>
+                            <LayoutPreview pv={lp.pv} on={on} large />
                             {on ? (
-                              <View style={st.selectedPill}>
-                                <Text style={st.selectedPillText}>Seçili</Text>
+                              <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
+                                {glassOn ? (
+                                  <LinearGradient
+                                    pointerEvents="none"
+                                    colors={['rgba(255,255,255,0.62)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+                                    locations={[0, 0.5, 1]}
+                                    start={{ x: 0.3, y: 0 }}
+                                    end={{ x: 0.7, y: 1 }}
+                                    style={st.checkBadgeSheen}
+                                  />
+                                ) : null}
+                                <Ionicons name="checkmark" size={14} color={onAccentColor} />
                               </View>
                             ) : null}
                           </View>
-                          <Text style={st.visualCardDesc} numberOfLines={2}>{lp.desc}</Text>
+                          <View style={st.visualCardFooterCol}>
+                            <View style={st.visualCardFooterTop}>
+                              <Text style={st.visualCardTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+                                {lp.title}
+                              </Text>
+                              {on ? (
+                                <View style={st.selectedPill}>
+                                  <Text style={st.selectedPillText}>Seçili</Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            <Text style={st.visualCardDesc} numberOfLines={2}>{lp.desc}</Text>
+                          </View>
                         </View>
                       </Pressable>
                     );
                   })}
-                </View>
+                </ScrollView>
                 <View style={st.card}>
                   {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
                   <Row
@@ -1254,44 +1351,84 @@ const SettingsPage = React.memo(function SettingsPage({
                     sub="Dokununca ana sayfa widget düzeni ve menü hemen o profile geçer. Özel sekmeleriniz korunur."
                   />
                 </View>
-                <View style={st.visualGrid}>
-                  {PROFILES.map((pr) => {
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={st.carouselScroll}
+                  contentContainerStyle={st.carouselContent}
+                >
+                  {PROFILES.map((pr, idx) => {
                     const on = settings.profile === pr.id;
+                    const isLast = idx === PROFILES.length - 1;
                     return (
                       <Pressable
                         key={pr.id}
-                        style={[st.visualCard, on && st.visualCardOn]}
+                        style={[st.visualCardOuter, isLast && st.visualCardLast, on && st.visualCardOuterOn]}
                         onPress={() => {
                           update((p) => applyProfile(p, pr.id));
                           showToast(`Profil: ${pr.title}`);
                         }}
                       >
-                        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
-                        <View style={st.visualPreviewStageCompact}>
-                          <View style={[st.profileVisualBox, on && { backgroundColor: C.accentSoft, borderColor: ACCENT }]}>
-                            <Ionicons name={pr.icon} size={23} color={on ? ACCENT : C.sub} />
-                          </View>
-                          {on ? (
-                            <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
-                              <Ionicons name="checkmark" size={14} color={onAccentColor} />
-                            </View>
+                        <View style={[st.visualCardInner, on && st.visualCardInnerOn]}>
+                          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                          {glassOn && on ? (
+                            <>
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={['rgba(0,0,0,0)', withAlpha(ACCENT, isLight ? 0.13 : 0.25)]}
+                                locations={[0.28, 1]}
+                                start={{ x: 0.5, y: 0 }}
+                                end={{ x: 0.5, y: 1 }}
+                                style={StyleSheet.absoluteFill}
+                              />
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={['rgba(255,255,255,0)', mixWhite(ACCENT, 0.72), 'rgba(255,255,255,0)']}
+                                locations={[0, 0.5, 1]}
+                                start={{ x: 0, y: 0.5 }}
+                                end={{ x: 1, y: 0.5 }}
+                                style={st.selectedTopRim}
+                              />
+                            </>
                           ) : null}
-                        </View>
-                        <View style={st.visualCardFooterCol}>
-                          <View style={st.visualCardFooterTop}>
-                            <Text style={st.visualCardTitle} numberOfLines={1}>{pr.title}</Text>
+                          <View style={st.visualPreviewStageCompact}>
+                            <View style={[st.profileVisualBox, on && { backgroundColor: C.accentSoft, borderColor: ACCENT }]}>
+                              <Ionicons name={pr.icon} size={23} color={on ? ACCENT : C.sub} />
+                            </View>
                             {on ? (
-                              <View style={st.selectedPill}>
-                                <Text style={st.selectedPillText}>Seçili</Text>
+                              <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
+                                {glassOn ? (
+                                  <LinearGradient
+                                    pointerEvents="none"
+                                    colors={['rgba(255,255,255,0.62)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+                                    locations={[0, 0.5, 1]}
+                                    start={{ x: 0.3, y: 0 }}
+                                    end={{ x: 0.7, y: 1 }}
+                                    style={st.checkBadgeSheen}
+                                  />
+                                ) : null}
+                                <Ionicons name="checkmark" size={14} color={onAccentColor} />
                               </View>
                             ) : null}
                           </View>
-                          <Text style={st.visualCardDesc} numberOfLines={2}>{pr.desc}</Text>
+                          <View style={st.visualCardFooterCol}>
+                            <View style={st.visualCardFooterTop}>
+                              <Text style={st.visualCardTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+                                {pr.title}
+                              </Text>
+                              {on ? (
+                                <View style={st.selectedPill}>
+                                  <Text style={st.selectedPillText}>Seçili</Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            <Text style={st.visualCardDesc} numberOfLines={2}>{pr.desc}</Text>
+                          </View>
                         </View>
                       </Pressable>
                     );
                   })}
-                </View>
+                </ScrollView>
               </View>
             </>
           )}
@@ -1418,12 +1555,18 @@ const SettingsPage = React.memo(function SettingsPage({
                 <View style={st.groupHeader}>
                   <Text style={st.groupHeaderText}>TEMA</Text>
                 </View>
-                <View style={st.visualGrid}>
-                  {THEME_IDS.map((id) => (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={st.carouselScroll}
+                  contentContainerStyle={st.carouselContent}
+                >
+                  {THEME_IDS.map((id, idx) => (
                     <ThemeTile
                       key={id}
                       id={id}
                       on={settings.theme === id}
+                      isLast={idx === THEME_IDS.length - 1}
                       scheme={scheme}
                       st={st}
                       onSelect={onSelectTheme}
@@ -1436,7 +1579,7 @@ const SettingsPage = React.memo(function SettingsPage({
                       ACCENT={ACCENT}
                     />
                   ))}
-                </View>
+                </ScrollView>
               </View>
 
               <View style={st.groupWrap}>
@@ -1829,10 +1972,8 @@ const SettingsPage = React.memo(function SettingsPage({
           onClose={() => setPickerTarget(null)}
           onApply={(c) => {
             if (pickerTarget === 'base') {
-              setBaseHex(c);
               set('customBase', c);
             } else {
-              setHex(c);
               set('customAccent', c);
             }
             setPickerTarget(null);

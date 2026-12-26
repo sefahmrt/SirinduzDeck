@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -22,11 +22,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 
 import { Pressable } from './src/components/Press';
-import { GlassCardSheen } from './src/components/LiquidGlass';
+import { GlassCardSheen, getLiquidGlassBorder } from './src/components/LiquidGlass';
 import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
 import { VolumeSlider, MediaProgress, MarqueeText, LyricsBox, SpotifyListModal } from './src/components/MediaControls';
 
@@ -232,6 +233,483 @@ const AmbientGlassBackdrop = React.memo(function AmbientGlassBackdrop({ bg, acce
   );
 });
 
+const AlbumArtGlassBackdrop = React.memo(function AlbumArtGlassBackdrop({ uri, isLight }) {
+  const targetOpacity = isLight ? 0.34 : 0.68;
+  const cleanUri = uri ? String(uri) : null;
+  const [baseUri, setBaseUri] = useState(null);
+  const [nextUri, setNextUri] = useState(null);
+  const layerOpacity = useRef(new Animated.Value(0)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const baseUriRef = useRef(null);
+  const targetRef = useRef(null);
+  const revealedRef = useRef(false);
+  const targetOpacityRef = useRef(targetOpacity);
+  const layerAnimRef = useRef(null);
+  const crossAnimRef = useRef(null);
+  const graceTimerRef = useRef(null);
+
+  targetOpacityRef.current = targetOpacity;
+
+  const stopLayerAnim = useCallback(() => {
+    if (layerAnimRef.current) {
+      layerAnimRef.current.stop();
+      layerAnimRef.current = null;
+    }
+  }, []);
+
+  const stopCrossAnim = useCallback(() => {
+    if (crossAnimRef.current) {
+      crossAnimRef.current.stop();
+      crossAnimRef.current = null;
+    }
+  }, []);
+
+  const clearGrace = useCallback(() => {
+    if (graceTimerRef.current) {
+      clearTimeout(graceTimerRef.current);
+      graceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => {
+    clearGrace();
+    stopLayerAnim();
+    stopCrossAnim();
+  }, [clearGrace, stopLayerAnim, stopCrossAnim]);
+
+  useEffect(() => {
+    if (cleanUri) {
+      clearGrace();
+      if (!baseUriRef.current) {
+        targetRef.current = cleanUri;
+        baseUriRef.current = cleanUri;
+        revealedRef.current = false;
+        stopLayerAnim();
+        stopCrossAnim();
+        layerOpacity.setValue(0);
+        fadeAnim.setValue(0);
+        setBaseUri(cleanUri);
+        setNextUri(null);
+        return;
+      }
+      if (cleanUri === baseUriRef.current) {
+        targetRef.current = cleanUri;
+        stopCrossAnim();
+        fadeAnim.setValue(0);
+        setNextUri(null);
+        if (revealedRef.current) {
+          stopLayerAnim();
+          const anim = Animated.timing(layerOpacity, {
+            toValue: targetOpacityRef.current,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          });
+          layerAnimRef.current = anim;
+          anim.start(({ finished }) => {
+            if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+          });
+        }
+        return;
+      }
+      targetRef.current = cleanUri;
+      stopCrossAnim();
+      fadeAnim.setValue(0);
+      setNextUri(cleanUri);
+      return;
+    }
+
+    targetRef.current = null;
+    stopCrossAnim();
+    fadeAnim.setValue(0);
+    setNextUri(null);
+    if (!baseUriRef.current) return;
+    clearGrace();
+    graceTimerRef.current = setTimeout(() => {
+      graceTimerRef.current = null;
+      if (targetRef.current) return;
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: 0,
+        duration: 420,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (layerAnimRef.current === anim) layerAnimRef.current = null;
+        if (finished && !targetRef.current) {
+          baseUriRef.current = null;
+          revealedRef.current = false;
+          setBaseUri(null);
+          setNextUri(null);
+        }
+      });
+    }, 900);
+  }, [cleanUri, clearGrace, stopLayerAnim, stopCrossAnim, layerOpacity, fadeAnim]);
+
+  useEffect(() => {
+    if (baseUriRef.current && targetRef.current && revealedRef.current) {
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: targetOpacity,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+      });
+    }
+  }, [targetOpacity, stopLayerAnim, layerOpacity]);
+
+  const handleBaseLoad = useCallback(
+    (loadedUri) => {
+      if (loadedUri !== baseUriRef.current || revealedRef.current || targetRef.current !== loadedUri) return;
+      revealedRef.current = true;
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: targetOpacityRef.current,
+        duration: 520,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+      });
+    },
+    [stopLayerAnim, layerOpacity]
+  );
+
+  const handleNextLoad = useCallback(
+    (loadedUri) => {
+      if (loadedUri !== targetRef.current) return;
+      stopCrossAnim();
+      const anim = Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 520,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      crossAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (crossAnimRef.current === anim) crossAnimRef.current = null;
+        if (!finished || loadedUri !== targetRef.current) return;
+        baseUriRef.current = loadedUri;
+        revealedRef.current = true;
+        setBaseUri(loadedUri);
+        setNextUri(null);
+        fadeAnim.setValue(0);
+        stopLayerAnim();
+        layerOpacity.setValue(targetOpacityRef.current);
+      });
+    },
+    [stopCrossAnim, stopLayerAnim, fadeAnim, layerOpacity]
+  );
+
+  const vignetteOpacity = useMemo(
+    () =>
+      layerOpacity.interpolate({
+        inputRange: [0, Math.max(0.01, targetOpacity)],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    [layerOpacity, targetOpacity]
+  );
+
+  const vignetteColors = isLight
+    ? ['rgba(242,244,248,0.68)', 'rgba(242,244,248,0.34)', 'rgba(242,244,248,0.66)', 'rgba(242,244,248,0.88)']
+    : ['rgba(5,8,14,0.62)', 'rgba(5,8,14,0.18)', 'rgba(5,8,14,0.48)', 'rgba(5,8,14,0.88)'];
+
+  const sideVignetteColors = isLight
+    ? ['rgba(242,244,248,0.34)', 'rgba(242,244,248,0)', 'rgba(242,244,248,0.34)']
+    : ['rgba(5,8,14,0.38)', 'rgba(5,8,14,0)', 'rgba(5,8,14,0.38)'];
+
+  if (!baseUri && !nextUri) return null;
+
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: layerOpacity }]}>
+        {baseUri ? (
+          <Image
+            key={`base-${baseUri}`}
+            source={{ uri: baseUri }}
+            fadeDuration={0}
+            onLoad={() => handleBaseLoad(baseUri)}
+            blurRadius={Platform.OS === 'ios' ? 75 : 38}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { transform: [{ translateY: -36 }, { scale: 1.45 }] }]}
+          />
+        ) : null}
+        {nextUri ? (
+          <Animated.Image
+            key={`next-${nextUri}`}
+            source={{ uri: nextUri }}
+            fadeDuration={0}
+            onLoad={() => handleNextLoad(nextUri)}
+            blurRadius={Platform.OS === 'ios' ? 75 : 38}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { opacity: fadeAnim, transform: [{ translateY: -36 }, { scale: 1.45 }] }]}
+          />
+        ) : null}
+      </Animated.View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: vignetteOpacity }]}>
+        <LinearGradient
+          pointerEvents="none"
+          colors={vignetteColors}
+          locations={[0, 0.28, 0.62, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={sideVignetteColors}
+          locations={[0, 0.5, 1]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    </View>
+  );
+});
+
+const CrossfadeArtGlow = React.memo(function CrossfadeArtGlow({
+  uri,
+  isLight,
+  gradientColors,
+  start = { x: 0, y: 0.5 },
+  end = { x: 1, y: 0.5 },
+}) {
+  const targetOpacity = isLight ? 0.22 : 0.34;
+  const cleanUri = uri ? String(uri) : null;
+  const [baseUri, setBaseUri] = useState(null);
+  const [nextUri, setNextUri] = useState(null);
+  const layerOpacity = useRef(new Animated.Value(0)).current;
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const baseUriRef = useRef(null);
+  const targetRef = useRef(null);
+  const revealedRef = useRef(false);
+  const targetOpacityRef = useRef(targetOpacity);
+  const layerAnimRef = useRef(null);
+  const crossAnimRef = useRef(null);
+  const graceTimerRef = useRef(null);
+
+  targetOpacityRef.current = targetOpacity;
+
+  const stopLayerAnim = useCallback(() => {
+    if (layerAnimRef.current) {
+      layerAnimRef.current.stop();
+      layerAnimRef.current = null;
+    }
+  }, []);
+
+  const stopCrossAnim = useCallback(() => {
+    if (crossAnimRef.current) {
+      crossAnimRef.current.stop();
+      crossAnimRef.current = null;
+    }
+  }, []);
+
+  const clearGrace = useCallback(() => {
+    if (graceTimerRef.current) {
+      clearTimeout(graceTimerRef.current);
+      graceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => {
+    clearGrace();
+    stopLayerAnim();
+    stopCrossAnim();
+  }, [clearGrace, stopLayerAnim, stopCrossAnim]);
+
+  useEffect(() => {
+    if (cleanUri) {
+      clearGrace();
+      if (!baseUriRef.current) {
+        targetRef.current = cleanUri;
+        baseUriRef.current = cleanUri;
+        revealedRef.current = false;
+        stopLayerAnim();
+        stopCrossAnim();
+        layerOpacity.setValue(0);
+        fadeAnim.setValue(0);
+        setBaseUri(cleanUri);
+        setNextUri(null);
+        return;
+      }
+      if (cleanUri === baseUriRef.current) {
+        targetRef.current = cleanUri;
+        stopCrossAnim();
+        fadeAnim.setValue(0);
+        setNextUri(null);
+        if (revealedRef.current) {
+          stopLayerAnim();
+          const anim = Animated.timing(layerOpacity, {
+            toValue: targetOpacityRef.current,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          });
+          layerAnimRef.current = anim;
+          anim.start(({ finished }) => {
+            if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+          });
+        }
+        return;
+      }
+      targetRef.current = cleanUri;
+      stopCrossAnim();
+      fadeAnim.setValue(0);
+      setNextUri(cleanUri);
+      return;
+    }
+
+    targetRef.current = null;
+    stopCrossAnim();
+    fadeAnim.setValue(0);
+    setNextUri(null);
+    if (!baseUriRef.current) return;
+    clearGrace();
+    graceTimerRef.current = setTimeout(() => {
+      graceTimerRef.current = null;
+      if (targetRef.current) return;
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: 0,
+        duration: 420,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (layerAnimRef.current === anim) layerAnimRef.current = null;
+        if (finished && !targetRef.current) {
+          baseUriRef.current = null;
+          revealedRef.current = false;
+          setBaseUri(null);
+          setNextUri(null);
+        }
+      });
+    }, 900);
+  }, [cleanUri, clearGrace, stopLayerAnim, stopCrossAnim, layerOpacity, fadeAnim]);
+
+  useEffect(() => {
+    if (baseUriRef.current && targetRef.current && revealedRef.current) {
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: targetOpacity,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+      });
+    }
+  }, [targetOpacity, stopLayerAnim, layerOpacity]);
+
+  const handleBaseLoad = useCallback(
+    (loadedUri) => {
+      if (loadedUri !== baseUriRef.current || revealedRef.current || targetRef.current !== loadedUri) return;
+      revealedRef.current = true;
+      stopLayerAnim();
+      const anim = Animated.timing(layerOpacity, {
+        toValue: targetOpacityRef.current,
+        duration: 450,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      layerAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && layerAnimRef.current === anim) layerAnimRef.current = null;
+      });
+    },
+    [stopLayerAnim, layerOpacity]
+  );
+
+  const handleNextLoad = useCallback(
+    (loadedUri) => {
+      if (loadedUri !== targetRef.current) return;
+      stopCrossAnim();
+      const anim = Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 450,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      });
+      crossAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (crossAnimRef.current === anim) crossAnimRef.current = null;
+        if (!finished || loadedUri !== targetRef.current) return;
+        baseUriRef.current = loadedUri;
+        revealedRef.current = true;
+        setBaseUri(loadedUri);
+        setNextUri(null);
+        fadeAnim.setValue(0);
+        stopLayerAnim();
+        layerOpacity.setValue(targetOpacityRef.current);
+      });
+    },
+    [stopCrossAnim, stopLayerAnim, fadeAnim, layerOpacity]
+  );
+
+  const overlayOpacity = useMemo(
+    () =>
+      layerOpacity.interpolate({
+        inputRange: [0, Math.max(0.01, targetOpacity)],
+        outputRange: [0, 1],
+        extrapolate: 'clamp',
+      }),
+    [layerOpacity, targetOpacity]
+  );
+
+  if (!baseUri && !nextUri) return null;
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: layerOpacity }]}>
+        {baseUri ? (
+          <Image
+            key={`base-${baseUri}`}
+            source={{ uri: baseUri }}
+            fadeDuration={0}
+            onLoad={() => handleBaseLoad(baseUri)}
+            blurRadius={Platform.OS === 'ios' ? 50 : 25}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { transform: [{ scale: 1.25 }] }]}
+          />
+        ) : null}
+        {nextUri ? (
+          <Animated.Image
+            key={`next-${nextUri}`}
+            source={{ uri: nextUri }}
+            fadeDuration={0}
+            onLoad={() => handleNextLoad(nextUri)}
+            blurRadius={Platform.OS === 'ios' ? 50 : 25}
+            resizeMode="cover"
+            style={[StyleSheet.absoluteFill, { opacity: fadeAnim, transform: [{ scale: 1.25 }] }]}
+          />
+        ) : null}
+      </Animated.View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: overlayOpacity }]}>
+        <LinearGradient
+          pointerEvents="none"
+          colors={gradientColors}
+          start={start}
+          end={end}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    </View>
+  );
+});
+
 function placeholderIcon(media, big) {
   const src = media.source || '';
   if (src === 'Google Chrome') return 'logo-chrome';
@@ -297,7 +775,7 @@ const B = (id, label, icon, o = {}) => ({ id, label, icon, ...o });
 const tintOf = (it, RED, fallback) => (it.danger || it.color === '@red' ? RED : it.color || fallback);
 
 const PAGES = [
-  { key: 'media', title: 'Çalıyor', icon: 'musical-notes' },
+  { key: 'media', title: 'Oynatıcı', icon: 'musical-notes' },
   { key: 'search', title: 'Ara', icon: 'search' },
   {
     key: 'mediaplus',
@@ -617,15 +1095,13 @@ const Tile = React.memo(function Tile({ item, onAction, width }) {
   const glassTileBorder =
     glassOn && !item.accent && !item.danger
       ? {
-          borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-          borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-          borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-          borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+          backgroundColor: isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)',
+          ...getLiquidGlassBorder(!isLight),
           shadowColor: isLight ? '#0F172A' : '#000000',
-          shadowOpacity: isLight ? 0.06 : 0.34,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 5 },
-          elevation: 4,
+          shadowOpacity: isLight ? 0.08 : 0.42,
+          shadowRadius: 14,
+          shadowOffset: { width: 0, height: 6 },
+          elevation: 5,
         }
       : null;
 
@@ -671,42 +1147,119 @@ const Tile = React.memo(function Tile({ item, onAction, width }) {
 });
 
 const RoundBtn = React.memo(function RoundBtn({ item, onAction, size = 48, primary = false, borderless = false, glassCircle = false, iconSize, style }) {
-  const { C, RED, s, shape, classicUi, isLight } = useTheme();
+  const { C, ACCENT, RED, s, shape, classicUi, isLight } = useTheme();
   const glassOn = Boolean(C.isLiquidGlass);
   const useGlassCircle = glassOn && glassCircle;
   const effectiveBorderless = useGlassCircle ? false : borderless;
   const { scale, handlers } = usePress(item, onAction, 0, effectiveBorderless ? 0.9 : classicUi ? 0.95 : 0.94);
   const tint = tintOf(item, RED, classicUi ? C.title : C.text);
   const img = primary && shape.pixel && !effectiveBorderless;
-  const glassCircleStyle = useGlassCircle
-    ? {
-        backgroundColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.12)',
-        borderWidth: 1,
-        borderTopColor: isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.5)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.32)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.16)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.22)',
-        shadowColor: isLight ? '#0F172A' : '#000000',
-        shadowOpacity: isLight ? 0.14 : 0.44,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 6 },
-        elevation: 6,
-      }
-    : null;
+
+  if (useGlassCircle) {
+    const accentTint = primary ? ACCENT : null;
+    const sphereFill = accentTint
+      ? isLight
+        ? ['rgba(255,255,255,0.92)', withAlpha(accentTint, 0.28), withAlpha(accentTint, 0.18), 'rgba(255,255,255,0.86)']
+        : [withAlpha(accentTint, 0.46), withAlpha(accentTint, 0.24), 'rgba(14,20,34,0.44)', withAlpha(accentTint, 0.34)]
+      : isLight
+        ? ['rgba(255,255,255,0.96)', 'rgba(232,240,252,0.72)', 'rgba(210,224,242,0.58)', 'rgba(255,255,255,0.88)']
+        : ['rgba(255,255,255,0.32)', 'rgba(180,205,235,0.14)', 'rgba(14,20,34,0.44)', 'rgba(255,255,255,0.22)'];
+    const sheenArc = isLight
+      ? ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0)']
+      : ['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)'];
+    const sphereRim = isLight
+      ? {
+          borderWidth: 1.25,
+          borderTopColor: '#FFFFFF',
+          borderLeftColor: 'rgba(255,255,255,0.9)',
+          borderRightColor: accentTint ? withAlpha(accentTint, 0.24) : 'rgba(15,23,42,0.12)',
+          borderBottomColor: accentTint ? withAlpha(accentTint, 0.34) : 'rgba(15,23,42,0.22)',
+        }
+      : {
+          borderWidth: 1.25,
+          borderTopColor: accentTint ? 'rgba(255,255,255,0.76)' : 'rgba(255,255,255,0.68)',
+          borderLeftColor: accentTint ? withAlpha(accentTint, 0.56) : 'rgba(255,255,255,0.40)',
+          borderRightColor: accentTint ? withAlpha(accentTint, 0.30) : 'rgba(255,255,255,0.20)',
+          borderBottomColor: accentTint ? withAlpha(accentTint, 0.48) : 'rgba(255,255,255,0.36)',
+        };
+    const glassIconColor = primary ? (isLight ? C.title : '#FFFFFF') : tint;
+
+    return (
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            marginHorizontal: 5,
+            transform: [{ scale }],
+            shadowColor: accentTint || (isLight ? '#0F172A' : '#000000'),
+            shadowOpacity: accentTint ? (isLight ? 0.28 : 0.52) : isLight ? 0.18 : 0.56,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 8,
+          },
+          style,
+        ]}
+      >
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            sphereRim,
+            {
+              borderRadius: size / 2,
+              overflow: 'hidden',
+              backgroundColor: accentTint
+                ? withAlpha(accentTint, isLight ? 0.18 : 0.24)
+                : isLight
+                  ? 'rgba(255,255,255,0.58)'
+                  : 'rgba(20,28,44,0.34)',
+            },
+          ]}
+        >
+          <LinearGradient
+            pointerEvents="none"
+            colors={sphereFill}
+            locations={[0, 0.34, 0.72, 1]}
+            start={{ x: 0.14, y: 0.06 }}
+            end={{ x: 0.86, y: 0.94 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={sheenArc}
+            locations={[0, 0.55, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={{
+              position: 'absolute',
+              top: 1,
+              left: Math.round(size * 0.14),
+              right: Math.round(size * 0.14),
+              height: Math.round(size * 0.42),
+              borderRadius: size / 2,
+            }}
+          />
+          <GlassCardSheen radius={size / 2} isDark={!isLight} />
+          <Pressable style={s.fill} {...handlers} hitSlop={6}>
+            <Icon item={item} size={iconSize || Math.round(size * 0.45)} color={glassIconColor} />
+          </Pressable>
+        </View>
+      </Animated.View>
+    );
+  }
 
   return (
     <Animated.View
       style={[
         !effectiveBorderless && s.round,
-        { width: size, height: size, borderRadius: useGlassCircle ? size / 2 : size * shape.btn, transform: [{ scale }] },
-        primary && !effectiveBorderless && !useGlassCircle && s.roundPrimary,
-        useGlassCircle && glassCircleStyle,
+        { width: size, height: size, borderRadius: size * shape.btn, transform: [{ scale }] },
+        primary && !effectiveBorderless && s.roundPrimary,
         effectiveBorderless && { backgroundColor: 'transparent', borderWidth: 0, marginHorizontal: 5 },
         img && { backgroundColor: 'transparent', borderWidth: 0, overflow: 'hidden' },
         style,
       ]}
     >
-      {useGlassCircle ? <GlassCardSheen radius={size / 2} isDark={!isLight} /> : null}
       {!effectiveBorderless && isKit(shape.skin) ? <SkinTexture kind="button" w={size} h={size} press={scale} /> : null}
       <Pressable style={s.fill} {...handlers} hitSlop={6}>
         {img ? (
@@ -718,7 +1271,7 @@ const RoundBtn = React.memo(function RoundBtn({ item, onAction, size = 48, prima
         <Icon
           item={item}
           size={iconSize || Math.round(size * (effectiveBorderless ? 0.62 : 0.45))}
-          color={img ? '#ffffff' : effectiveBorderless || useGlassCircle ? tint : primary ? C.onAccent : tint}
+          color={img ? '#ffffff' : effectiveBorderless ? tint : primary ? C.onAccent : tint}
         />
       </Pressable>
     </Animated.View>
@@ -1075,8 +1628,15 @@ function AppInner({
     [onSaveTabs, showToast]
   );
 
+  const navCleanupRef = useRef(null);
+  const pageKeyRef = useRef(pageKey);
+  pageKeyRef.current = pageKey;
+
   const goPage = useCallback((key) => {
     navigated.current = true;
+    if (navCleanupRef.current) {
+      navCleanupRef.current(key);
+    }
     setPageKey(key);
   }, []);
 
@@ -1209,7 +1769,7 @@ function AppInner({
       clearTimeout(t);
       if (activeCtrl) activeCtrl.abort();
     };
-  }, [settings.statsMs, needPerf, serverUrl]);
+  }, [settings.statsMs, serverUrl]);
 
   useEffect(() => {
     if (settingsLoaded && !navigated.current && settings.startPage && settings.startPage !== 'home') {
@@ -1448,7 +2008,7 @@ function AppInner({
   );
 
   const hasTrack = media.title !== 'Medya Bekleniyor...' && media.title !== 'Medya Çalmıyor';
-  const isSpotifyPlaying = hasTrack && media.isPlaying && String(media.source || '').toLowerCase() === 'spotify';
+  const isSpotifyPlaying = hasTrack && String(media.source || '').toLowerCase() === 'spotify';
 
   const [lyrics, setLyrics] = useState(null);
   const [npH, setNpH] = useState(0);
@@ -1461,11 +2021,11 @@ function AppInner({
 
   const ytVideoId = media.youtube && media.youtube.videoId ? media.youtube.videoId : null;
   useEffect(() => {
-    if (pageKey !== 'media' || ytVideoId) setListOpen(false);
-  }, [pageKey, ytVideoId]);
+    if (ytVideoId) setListOpen((prev) => (prev ? false : prev));
+  }, [ytVideoId]);
   useEffect(() => {
-    if (pageKey !== 'media' || !ytVideoId) setYtFullscreen(false);
-  }, [pageKey, ytVideoId]);
+    if (!ytVideoId) setYtFullscreen((prev) => (prev ? false : prev));
+  }, [ytVideoId]);
 
   const lyrAnim = useRef(new Animated.Value(0)).current;
   const lyricKey = hasTrack ? `${media.title}|${media.artist}|${Math.round((media.duration || 0) / 5)}` : '';
@@ -1476,7 +2036,9 @@ function AppInner({
     let alive = true;
     let retry;
     let ctrl = null;
-    setLyrics({ key: lyricKey, status: 'loading', lines: [] });
+    if (lyrics && lyrics.key === lyricKey && lyrics.status !== 'loading') {
+      setLyrics({ key: lyricKey, status: 'loading', lines: [] });
+    }
 
     const load = async (n) => {
       ctrl = new AbortController();
@@ -1506,14 +2068,15 @@ function AppInner({
   }, [lyricKey, pageKey, serverUrl]);
 
   const hasLyrics = Boolean(hasTrack && lyrics && lyrics.key === lyricKey && lyrics.status === 'ok' && lyrics.lines.length);
+  const showInlineLyrics = Boolean(hasLyrics && !lyricsFullscreenVisible);
   useEffect(() => {
     Animated.timing(lyrAnim, {
-      toValue: hasLyrics ? 1 : 0,
-      duration: 500,
+      toValue: showInlineLyrics ? 1 : 0,
+      duration: 180,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
-  }, [hasLyrics, lyrAnim]);
+  }, [showInlineLyrics, lyrAnim]);
 
   const [lyricsFullscreenVisible, setLyricsFullscreenVisible] = useState(false);
   const lyricsFullscreenActive = useRef(false);
@@ -1825,6 +2388,36 @@ function AppInner({
   }, [isHome, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
 
   useEffect(() => clearChromeTimer, [clearChromeTimer]);
+
+  navCleanupRef.current = (nextKey) => {
+    if (nextKey !== 'media') {
+      closeLyricsFullscreen();
+      setListOpen((prev) => (prev ? false : prev));
+      setYtFullscreen((prev) => (prev ? false : prev));
+    }
+    if (nextKey !== 'home') {
+      clearChromeTimer();
+      setHomeEditing((prev) => (prev ? false : prev));
+      if (homeDraggingRef.current) {
+        homeDraggingRef.current = false;
+        setHomeDragging(false);
+      }
+      if (homeChromeHiddenRef.current) {
+        homeChromeHiddenRef.current = false;
+        setHomeChromeHidden(false);
+      }
+      Animated.timing(chromeAnim, {
+        toValue: 1,
+        duration: 280,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    }
+    if (dimmed) {
+      clearTimeout(dimTimerRef.current);
+      setDimmed(false);
+    }
+  };
 
   const overlayHomeChrome = isHome && autoHideEnabled;
   const chromePE = overlayHomeChrome && homeChromeHidden ? 'none' : 'auto';
@@ -2200,6 +2793,14 @@ function AppInner({
     [goPage]
   );
 
+  const handleClassicBack = useCallback(() => goPage('controls_hub'), [goPage]);
+  const handleClassicSearch = useCallback(() => {
+    goPage(pageKeyRef.current === 'search' ? 'controls_hub' : 'search');
+  }, [goPage]);
+  const handleToggleClassicRailLabels = useCallback(() => {
+    updateSettings((p) => ({ ...p, ui: { ...p.ui, railLabels: p.ui.railLabels === false } }));
+  }, [updateSettings]);
+
   const railExtra =
     lp === 'focus'
       ? { position: 'absolute', right: 0, top: 8, bottom: 8, height: undefined, borderRadius: 22, borderWidth: 1, borderColor: C.line, zIndex: 60, elevation: 60 }
@@ -2525,19 +3126,18 @@ function AppInner({
   const compactMedia = contentW > 0 && contentW < 580;
   const hVol = portrait || compactMedia;
   const safeNpH = npH > 0 ? npH : Math.max(240, r.height - (classicUi ? 120 : 60));
+  const uiScale = settings.ui.scale || 1;
   const landPadV = r.isShortLandscape ? 6 : 10;
-  const landLyricsH = r.isShortLandscape ? 88 : 96;
+  const landLyricsH = Math.round(clamp((r.isShortLandscape ? 88 : 96) * uiScale, 76, Math.max(88, Math.round(safeNpH * 0.34))));
+  const portLyricsH = Math.round(clamp(LYRICS_H * uiScale, 84, Math.max(96, Math.round(safeNpH * 0.22))));
   const landGap = r.isShortLandscape ? 10 : 14;
+  const portGap = 8;
   const landInnerH = Math.max(200, safeNpH - landPadV * 2);
-  const artFull = hVol
-    ? clamp(Math.min(contentW - 56, safeNpH - 310), 110, 260)
-    : clamp(Math.min(landInnerH - 12, contentW * 0.34), 108, 250);
-  const artSmall = hVol
-    ? clamp(Math.min(artFull, safeNpH - 310 - LYRICS_H), 82, artFull)
-    : clamp(Math.min(artFull, landInnerH - landLyricsH - landGap - 4), 108, artFull);
-  const artSize = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [artFull, artSmall] });
-  const lyricsGap = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, hVol ? 8 : landGap] });
-  const lyricsH = lyrAnim.interpolate({ inputRange: [0, 1], outputRange: [0, hVol ? LYRICS_H : landLyricsH] });
+  const lyricsSlotH = hVol ? portLyricsH : landLyricsH;
+  const lyricsSlotGap = hVol ? portGap : landGap;
+  const artSize = hVol
+    ? clamp(Math.min(contentW - 56, safeNpH - 310 - lyricsSlotH - lyricsSlotGap), 88, 260)
+    : clamp(Math.min(landInnerH - lyricsSlotH - lyricsSlotGap - 4, contentW * 0.34), 108, 250);
 
   const mediaPrimaryBtn = hVol ? 68 : r.isShortLandscape ? 62 : 76;
   const mediaSideBtn = hVol ? 52 : r.isShortLandscape ? 48 : 58;
@@ -2566,10 +3166,10 @@ function AppInner({
     [controlCategories]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prevKey = prevPageKeyRef.current;
     prevPageKeyRef.current = pageKey;
-    if (!classicUi || prevKey === pageKey) {
+    if (!classicUi) {
       if (pageAnimRef.current) {
         pageAnimRef.current.stop();
         pageAnimRef.current = null;
@@ -2577,6 +3177,9 @@ function AppInner({
       pageFadeAnim.setValue(1);
       pageSlideX.setValue(0);
       pageSlideY.setValue(0);
+      return undefined;
+    }
+    if (prevKey === pageKey) {
       return undefined;
     }
 
@@ -2606,54 +3209,47 @@ function AppInner({
       pageAnimRef.current.stop();
       pageAnimRef.current = null;
     }
-    pageFadeAnim.stopAnimation();
-    pageSlideX.stopAnimation();
-    pageSlideY.stopAnimation();
 
-    pageFadeAnim.setValue(0.35);
+    pageFadeAnim.setValue(0.55);
     if (portrait) {
-      pageSlideX.setValue(dir * 12);
+      pageSlideX.setValue(dir * 10);
       pageSlideY.setValue(0);
     } else {
       pageSlideX.setValue(0);
-      pageSlideY.setValue(dir * 10);
+      pageSlideY.setValue(dir * 8);
     }
 
     let cancelled = false;
-    const rafId = requestAnimationFrame(() => {
-      if (cancelled) return;
-      const anim = Animated.parallel([
-        Animated.timing(pageFadeAnim, {
-          toValue: 1,
-          duration: 150,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(portrait ? pageSlideX : pageSlideY, {
-          toValue: 0,
-          duration: 180,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]);
-      pageAnimRef.current = anim;
-      anim.start(({ finished }) => {
-        if (pageAnimRef.current === anim) {
-          pageAnimRef.current = null;
-        }
-        if (finished && !cancelled) {
-          pageFadeAnim.setValue(1);
-          pageSlideX.setValue(0);
-          pageSlideY.setValue(0);
-        }
-      });
+    const anim = Animated.parallel([
+      Animated.timing(pageFadeAnim, {
+        toValue: 1,
+        duration: 170,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(portrait ? pageSlideX : pageSlideY, {
+        toValue: 0,
+        duration: 170,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    pageAnimRef.current = anim;
+    anim.start(({ finished }) => {
+      if (pageAnimRef.current === anim) {
+        pageAnimRef.current = null;
+      }
+      if (finished && !cancelled) {
+        pageFadeAnim.setValue(1);
+        pageSlideX.setValue(0);
+        pageSlideY.setValue(0);
+      }
     });
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
-      if (pageAnimRef.current) {
-        pageAnimRef.current.stop();
+      if (pageAnimRef.current === anim) {
+        anim.stop();
         pageAnimRef.current = null;
       }
     };
@@ -2662,48 +3258,7 @@ function AppInner({
   const renderClassicMedia = () => {
     const isYtActive = Boolean(ytVideoId);
     const glassOn = Boolean(C.isLiquidGlass);
-    const glassRim = glassOn
-      ? {
-          borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.38)',
-          borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.24)',
-          borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.14)',
-          borderBottomColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
-        }
-      : null;
-
-    const spotifyListPill = isSpotifyPlaying ? (
-      <Pressable
-        onPress={openSpotifyList}
-        hitSlop={6}
-        style={[
-          {
-            flexDirection: 'row',
-            alignItems: 'center',
-            height: 34,
-            paddingHorizontal: 14,
-            borderRadius: 999,
-            backgroundColor: C.card,
-            borderWidth: 1,
-            borderColor: C.hairline,
-            overflow: glassOn ? 'hidden' : 'visible',
-          },
-          glassRim,
-          glassOn
-            ? {
-                shadowColor: isLight ? '#0F172A' : '#000000',
-                shadowOpacity: isLight ? 0.08 : 0.34,
-                shadowRadius: 10,
-                shadowOffset: { width: 0, height: 4 },
-                elevation: 4,
-              }
-            : null,
-        ]}
-      >
-        {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
-        <Ionicons name="list" size={16} color={C.title} />
-        <Text style={{ color: C.title, fontSize: 13, fontWeight: '600', marginLeft: 6 }}>Liste</Text>
-      </Pressable>
-    ) : null;
+    const glassRim = glassOn ? getLiquidGlassBorder(!isLight) : null;
 
     if (isYtActive) {
       const maxYtH = clamp(safeNpH - (hVol ? 235 : 150), 96, hVol ? 210 : 190);
@@ -2793,63 +3348,143 @@ function AppInner({
     }
 
     const landSplit = !hVol;
-    const glowOuter = Math.round(artFull * 1.48);
-    const glowMid = Math.round(artFull * 1.18);
-    const glowAlt = Math.round(artFull * 1.12);
+    const glowOuter = Math.round(artSize * 1.48);
+    const glowMid = Math.round(artSize * 1.18);
+    const glowAlt = Math.round(artSize * 1.12);
 
     const artworkStage = (
       <View style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            width: glowOuter,
-            height: glowOuter,
-            borderRadius: 999,
-            backgroundColor: ACCENT,
-            opacity: isLight ? 0.06 : 0.08,
-          }}
-        />
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            width: glowMid,
-            height: glowMid,
-            borderRadius: 999,
-            backgroundColor: ACCENT,
-            opacity: isLight ? 0.07 : 0.11,
-            transform: [{ translateX: -14 }, { translateY: -10 }],
-          }}
-        />
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            width: glowAlt,
-            height: glowAlt,
-            borderRadius: 999,
-            backgroundColor: isLight ? C.sub : '#60A5FA',
-            opacity: isLight ? 0.05 : 0.07,
-            transform: [{ translateX: 16 }, { translateY: 14 }],
-          }}
-        />
-        <Animated.View
-          style={{
-            width: artSize,
-            height: artSize,
-            borderRadius: 24,
-            backgroundColor: C.card,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 18 },
-            shadowOpacity: isLight ? 0.18 : 0.55,
-            shadowRadius: 28,
-            elevation: 16,
-          }}
-        >
-          <Animated.View
-            style={[
-              {
+        {!glassOn ? (
+          <>
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                width: glowOuter,
+                height: glowOuter,
+                borderRadius: 999,
+                backgroundColor: ACCENT,
+                opacity: isLight ? 0.06 : 0.08,
+              }}
+            />
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                width: glowMid,
+                height: glowMid,
+                borderRadius: 999,
+                backgroundColor: ACCENT,
+                opacity: isLight ? 0.07 : 0.11,
+                transform: [{ translateX: -14 }, { translateY: -10 }],
+              }}
+            />
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                width: glowAlt,
+                height: glowAlt,
+                borderRadius: 999,
+                backgroundColor: isLight ? C.sub : '#60A5FA',
+                opacity: isLight ? 0.05 : 0.07,
+                transform: [{ translateX: 16 }, { translateY: 14 }],
+              }}
+            />
+          </>
+        ) : null}
+        {glassOn ? (
+          <View
+            style={{
+              width: artSize,
+              height: artSize,
+              borderRadius: 24,
+              backgroundColor: isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.12)',
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 14 },
+              shadowOpacity: isLight ? 0.22 : 0.55,
+              shadowRadius: 28,
+              elevation: 16,
+            }}
+          >
+            <LinearGradient
+              colors={
+                isLight
+                  ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.46)', 'rgba(15,23,42,0.12)', 'rgba(255,255,255,0.78)']
+                  : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.48)']
+              }
+              locations={[0, 0.34, 0.68, 1]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={{
+                flex: 1,
+                borderRadius: 24,
+                padding: 2.5,
+              }}
+            >
+              <View
+                style={{
+                  flex: 1,
+                  borderRadius: 21.5,
+                  overflow: 'hidden',
+                  backgroundColor: C.key,
+                }}
+              >
+                {media.artwork ? (
+                  <Image source={{ uri: media.artwork }} style={{ width: '100%', height: '100%', backgroundColor: C.key }} resizeMode="cover" />
+                ) : (
+                  <View style={{ flex: 1, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                    <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.42)} color={ACCENT} />
+                  </View>
+                )}
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={
+                    isLight
+                      ? ['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']
+                      : ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']
+                  }
+                  locations={[0, 0.35, 1]}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: Math.round(artSize * 0.22),
+                  }}
+                />
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      borderRadius: 21.5,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: isLight ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)',
+                    },
+                  ]}
+                />
+              </View>
+            </LinearGradient>
+          </View>
+        ) : (
+          <View
+            style={{
+              width: artSize,
+              height: artSize,
+              borderRadius: 24,
+              backgroundColor: C.card,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 18 },
+              shadowOpacity: isLight ? 0.18 : 0.55,
+              shadowRadius: 28,
+              elevation: 16,
+            }}
+          >
+            <View
+              style={{
                 width: artSize,
                 height: artSize,
                 borderRadius: 24,
@@ -2857,37 +3492,38 @@ function AppInner({
                 backgroundColor: C.key,
                 borderWidth: 1,
                 borderColor: C.hairline,
-              },
-              glassRim,
-            ]}
-          >
-            {media.artwork ? (
-              <Animated.Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
-            ) : (
-              <Animated.View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
-                <Ionicons name={placeholderIcon(media, true)} size={Math.round(artFull * 0.42)} color={ACCENT} />
-              </Animated.View>
-            )}
-          </Animated.View>
-        </Animated.View>
+              }}
+            >
+              {media.artwork ? (
+                <Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
+              ) : (
+                <View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                  <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.42)} color={ACCENT} />
+                </View>
+              )}
+            </View>
+          </View>
+        )}
       </View>
     );
 
     const inlineLyrics = (
       <>
-        <Animated.View style={{ height: lyricsGap }} />
-        <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
-          {hasLyrics && !lyricsFullscreenVisible ? (
-            <LyricsBox
-              lyrics={lyrics}
-              position={media.position}
-              fetchedAt={media.fetchedAt}
-              isPlaying={media.isPlaying}
-              trackKey={lyricKey}
-              onPress={openLyricsFullscreen}
-            />
-          ) : null}
-        </Animated.View>
+        <View style={{ height: lyricsSlotGap }} />
+        <View style={{ height: lyricsSlotH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
+          <Animated.View style={{ flex: 1, width: '100%', justifyContent: 'center', opacity: lyrAnim }} pointerEvents={showInlineLyrics ? 'auto' : 'none'}>
+            {showInlineLyrics ? (
+              <LyricsBox
+                lyrics={lyrics}
+                position={media.position}
+                fetchedAt={media.fetchedAt}
+                isPlaying={media.isPlaying}
+                trackKey={lyricKey}
+                onPress={openLyricsFullscreen}
+              />
+            ) : null}
+          </Animated.View>
+        </View>
       </>
     );
 
@@ -2896,7 +3532,7 @@ function AppInner({
         style={{
           flex: 1,
           paddingHorizontal: landSplit ? (r.isShortLandscape ? 18 : 26) : 22,
-          paddingTop: landSplit ? landPadV : 4,
+          paddingTop: landSplit ? landPadV : portrait ? 20 : 10,
           paddingBottom: portrait ? 96 : Math.max(14, landPadV),
           flexDirection: landSplit ? 'row' : 'column',
           alignItems: 'center',
@@ -2907,19 +3543,13 @@ function AppInner({
           if (nh > 0 && nh !== npH) setNpH(nh);
         }}
       >
-        {!landSplit && spotifyListPill ? (
-          <View style={{ width: '100%', maxWidth: 460, flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 4, zIndex: 4 }}>
-            {spotifyListPill}
-          </View>
-        ) : null}
-
         {landSplit ? (
           <>
             <View
               style={{
                 alignItems: 'center',
                 justifyContent: 'center',
-                width: Math.max(180, artFull + 16),
+                width: Math.max(180, artSize + 16),
                 alignSelf: 'stretch',
               }}
             >
@@ -2929,7 +3559,7 @@ function AppInner({
 
             <View style={{ flex: 1, marginLeft: 28, justifyContent: 'center', alignSelf: 'stretch', maxWidth: 520 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flex: 1, minWidth: 0, marginRight: spotifyListPill ? 12 : 0 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <MarqueeText
                     text={media.title}
                     style={[s.trackTitle, { fontSize: r.fs(23, 20, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 3 }]}
@@ -2945,7 +3575,6 @@ function AppInner({
                     align="left"
                   />
                 </View>
-                {spotifyListPill}
               </View>
 
               <View style={{ marginTop: r.isShortLandscape ? 10 : 16, marginBottom: r.isShortLandscape ? 4 : 8 }}>
@@ -2980,7 +3609,7 @@ function AppInner({
           </>
         ) : (
           <>
-            <View style={{ flex: 1, width: '100%', maxWidth: 460, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ flex: 1, width: '100%', maxWidth: 460, alignItems: 'center', justifyContent: 'center', paddingTop: portrait ? 8 : 0, paddingBottom: 4 }}>
               {artworkStage}
 
               <View style={{ width: '100%', alignItems: 'center', marginTop: 18 }}>
@@ -3278,29 +3907,31 @@ function AppInner({
             <View style={hVol ? { alignItems: 'center', width: '100%' } : { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch' }}>
               {!hVol && <VolumeSlider serverUrl={serverUrl} />}
 
-              <View style={[s.artCol, { width: hVol ? Math.min(contentW - 28, Math.max(artFull, 240)) : Math.max(200, artFull) }, !hVol && { alignSelf: 'stretch', justifyContent: 'center' }]}>
-                <Animated.View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
+              <View style={[s.artCol, { width: hVol ? Math.min(contentW - 28, Math.max(artSize, 240)) : Math.max(200, artSize) }, !hVol && { alignSelf: 'stretch', justifyContent: 'center' }]}>
+                <View style={[s.artworkContainer, { width: artSize, height: artSize }]}>
                   {media.artwork ? (
-                    <Animated.Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
+                    <Image source={{ uri: media.artwork }} style={[s.artwork, { width: artSize, height: artSize }]} />
                   ) : (
-                    <Animated.View style={[s.artwork, s.artworkEmpty, { width: artSize, height: artSize }]}>
-                      <Ionicons name={placeholderIcon(media, true)} size={Math.round(artFull * 0.45)} color={ACCENT} />
-                    </Animated.View>
+                    <View style={[s.artwork, s.artworkEmpty, { width: artSize, height: artSize }]}>
+                      <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.45)} color={ACCENT} />
+                    </View>
                   )}
-                </Animated.View>
-                <Animated.View style={{ height: lyricsGap }} />
-                <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
-                  {hasLyrics && !lyricsFullscreenVisible ? (
-                    <LyricsBox
-                      lyrics={lyrics}
-                      position={media.position}
-                      fetchedAt={media.fetchedAt}
-                      isPlaying={media.isPlaying}
-                      trackKey={lyricKey}
-                      onPress={openLyricsFullscreen}
-                    />
-                  ) : null}
-                </Animated.View>
+                </View>
+                <View style={{ height: lyricsSlotGap }} />
+                <View style={{ height: lyricsSlotH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
+                  <Animated.View style={{ flex: 1, width: '100%', justifyContent: 'center', opacity: lyrAnim }} pointerEvents={showInlineLyrics ? 'auto' : 'none'}>
+                    {showInlineLyrics ? (
+                      <LyricsBox
+                        lyrics={lyrics}
+                        position={media.position}
+                        fetchedAt={media.fetchedAt}
+                        isPlaying={media.isPlaying}
+                        trackKey={lyricKey}
+                        onPress={openLyricsFullscreen}
+                      />
+                    ) : null}
+                  </Animated.View>
+                </View>
               </View>
             </View>
 
@@ -3400,19 +4031,44 @@ function AppInner({
               classicUi && { marginTop: 10 },
               glassOn && {
                 overflow: 'hidden',
-                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+                backgroundColor: isLight ? 'rgba(255,255,255,0.72)' : 'rgba(6,10,18,0.46)',
+                ...getLiquidGlassBorder(!isLight),
                 shadowColor: isLight ? '#0F172A' : '#000000',
-                shadowOpacity: isLight ? 0.06 : 0.28,
-                shadowRadius: 10,
-                shadowOffset: { width: 0, height: 4 },
-                elevation: 4,
+                shadowOpacity: isLight ? 0.08 : 0.34,
+                shadowRadius: 12,
+                shadowOffset: { width: 0, height: 5 },
+                elevation: 5,
               },
             ]}
           >
-            {glassOn ? <GlassCardSheen radius={classicUi ? 999 : Math.min(shape.tile, 16)} isDark={!isLight} /> : null}
+            {glassOn ? (
+              <>
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={
+                    isLight
+                      ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,0)']
+                      : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+                  }
+                  locations={[0, 0.5, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={{ position: 'absolute', top: 0, left: 16, right: 16, height: 1 }}
+                />
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={
+                    isLight
+                      ? ['rgba(15,23,42,0)', 'rgba(15,23,42,0.10)', 'rgba(15,23,42,0)']
+                      : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.16)', 'rgba(255,255,255,0)']
+                  }
+                  locations={[0, 0.5, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={{ position: 'absolute', bottom: 0, left: 16, right: 16, height: 1 }}
+                />
+              </>
+            ) : null}
             <Ionicons name="search" size={16} color={C.sub} />
             <TextInput
               style={s.searchInput}
@@ -3568,7 +4224,35 @@ function AppInner({
       )}
 
       {toast ? (
-        <View style={[s.toast, classicUi && { bottom: portrait ? 92 : 22 }]} pointerEvents="none">
+        <View
+          style={[
+            s.toast,
+            classicUi && { bottom: portrait ? 92 : 22 },
+            C.isLiquidGlass && [
+              {
+                overflow: 'hidden',
+                backgroundColor: isLight ? 'rgba(248,250,255,0.88)' : 'rgba(14,18,28,0.86)',
+                shadowColor: '#000000',
+                shadowOpacity: isLight ? 0.2 : 0.52,
+                shadowRadius: 18,
+                shadowOffset: { width: 0, height: 8 },
+                elevation: 12,
+              },
+              getLiquidGlassBorder(!isLight),
+            ],
+          ]}
+          pointerEvents="none"
+        >
+          {C.isLiquidGlass ? (
+            <>
+              <BlurView
+                intensity={isLight ? 72 : 68}
+                tint={Platform.OS === 'ios' ? (isLight ? 'systemChromeMaterialLight' : 'systemChromeMaterialDark') : isLight ? 'light' : 'dark'}
+                style={StyleSheet.absoluteFill}
+              />
+              <GlassCardSheen radius={classicUi ? 14 : Math.min(shape.tile, 18)} isDark={!isLight} />
+            </>
+          ) : null}
           <Text style={s.toastText}>{toast}</Text>
         </View>
       ) : null}
@@ -3735,55 +4419,169 @@ function AppInner({
 
   const undoBanner = undo ? (
     <View
-      style={{
-        position: 'absolute',
-        top: 8,
-        alignSelf: 'center',
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingLeft: 16,
-        paddingRight: 6,
-        height: 44,
-        borderRadius: classicUi ? 14 : 20,
-        backgroundColor: C.card,
-        borderWidth: 1,
-        borderColor: classicUi ? C.hairline : C.line,
-        zIndex: 40,
-        maxWidth: '88%',
-      }}
+      style={[
+        {
+          position: 'absolute',
+          top: 8,
+          alignSelf: 'center',
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingLeft: 16,
+          paddingRight: 6,
+          height: 44,
+          borderRadius: classicUi ? 14 : 20,
+          backgroundColor: C.card,
+          borderWidth: 1,
+          borderColor: classicUi ? C.hairline : C.line,
+          zIndex: 40,
+          maxWidth: '88%',
+        },
+        C.isLiquidGlass && [
+          {
+            borderRadius: 999,
+            overflow: 'hidden',
+            backgroundColor: isLight ? 'rgba(248,250,255,0.88)' : 'rgba(14,18,28,0.86)',
+            shadowColor: '#000000',
+            shadowOpacity: isLight ? 0.22 : 0.56,
+            shadowRadius: 18,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 12,
+          },
+          getLiquidGlassBorder(!isLight),
+        ],
+      ]}
     >
-      <Text style={{ color: C.title, fontSize: 13, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
+      {C.isLiquidGlass ? (
+        <>
+          <BlurView
+            intensity={isLight ? 72 : 68}
+            tint={Platform.OS === 'ios' ? (isLight ? 'systemChromeMaterialLight' : 'systemChromeMaterialDark') : isLight ? 'light' : 'dark'}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+          <GlassCardSheen radius={999} isDark={!isLight} />
+        </>
+      ) : null}
+      <Text style={{ color: C.isLiquidGlass ? (isLight ? '#0f172a' : '#f8fafc') : C.title, fontSize: 13, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
         “{undo.label}” kaldırıldı
       </Text>
       <Pressable
         onPress={undoRemove}
         hitSlop={8}
-        style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 12, height: 32, paddingHorizontal: 12, borderRadius: classicUi ? 10 : 16, backgroundColor: ACCENT }}
+        style={[
+          {
+            flexDirection: 'row',
+            alignItems: 'center',
+            marginLeft: 12,
+            height: 32,
+            paddingHorizontal: 12,
+            borderRadius: C.isLiquidGlass ? 999 : classicUi ? 10 : 16,
+            backgroundColor: ACCENT,
+            overflow: 'hidden',
+          },
+          C.isLiquidGlass && {
+            borderWidth: 1,
+            borderTopColor: 'rgba(255,255,255,0.85)',
+            borderLeftColor: 'rgba(255,255,255,0.52)',
+            borderRightColor: ACCENT,
+            borderBottomColor: 'rgba(255,255,255,0.36)',
+          },
+        ]}
       >
-        <Ionicons name="arrow-undo" size={14} color={C.onAccent} />
-        <Text style={{ color: C.onAccent, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>Geri al</Text>
+        {C.isLiquidGlass ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.48, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
+        <Ionicons name="arrow-undo" size={14} color={C.isLiquidGlass ? '#ffffff' : C.onAccent} />
+        <Text style={{ color: C.isLiquidGlass ? '#ffffff' : C.onAccent, fontSize: 12.5, fontWeight: '700', marginLeft: 5 }}>Geri al</Text>
       </Pressable>
     </View>
   ) : null;
 
   if (classicUi) {
+    const classicSideOffset = !portrait && overlayHomeChrome ? (settings.ui.railLabels !== false ? 202 : 76) + 20 : 0;
+    const miniGlass = Boolean(C.isLiquidGlass);
+    const miniArtFrame = miniGlass
+      ? {
+          width: 44,
+          height: 44,
+          borderRadius: 12,
+          overflow: 'hidden',
+          borderWidth: 1.25,
+          borderTopColor: isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.54)',
+          borderLeftColor: isLight ? 'rgba(255,255,255,0.86)' : 'rgba(255,255,255,0.36)',
+          borderRightColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
+          borderBottomColor: isLight ? 'rgba(15,23,42,0.20)' : 'rgba(255,255,255,0.32)',
+        }
+      : null;
     const miniStrip = showMini ? (
       <View
-        style={{
-          height: 62,
-          marginHorizontal: 14,
-          marginBottom: 8,
-          paddingHorizontal: 10,
-          flexDirection: 'row',
-          alignItems: 'center',
-          backgroundColor: C.card,
-          borderRadius: 20,
-          borderWidth: 1,
-          borderColor: C.hairline,
-        }}
+        style={[
+          {
+            height: 62,
+            marginHorizontal: 14,
+            marginBottom: 8,
+            paddingHorizontal: 10,
+            flexDirection: 'row',
+            alignItems: 'center',
+            backgroundColor: C.card,
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: C.hairline,
+          },
+          miniGlass && {
+            overflow: 'hidden',
+            backgroundColor: isLight ? 'rgba(255,255,255,0.62)' : 'rgba(18,22,30,0.68)',
+            ...getLiquidGlassBorder(!isLight),
+            shadowColor: isLight ? '#0F172A' : '#000000',
+            shadowOpacity: isLight ? 0.10 : 0.46,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 6 },
+            elevation: 6,
+          },
+        ]}
       >
+        {miniGlass ? (
+          <CrossfadeArtGlow
+            uri={media.artwork}
+            isLight={isLight}
+            gradientColors={
+              isLight
+                ? ['rgba(255,255,255,0.48)', 'rgba(255,255,255,0.66)']
+                : ['rgba(10,14,22,0.42)', 'rgba(10,14,22,0.68)']
+            }
+          />
+        ) : null}
+        {miniGlass ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
         <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
-          {media.artwork ? (
+          {miniGlass ? (
+            <View style={miniArtFrame}>
+              {media.artwork ? (
+                <Image source={{ uri: media.artwork }} style={{ width: '100%', height: '100%', backgroundColor: C.key }} />
+              ) : (
+                <View style={{ flex: 1, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                  <Ionicons name={placeholderIcon(media, false)} size={22} color={ACCENT} />
+                </View>
+              )}
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    borderRadius: 11,
+                    borderWidth: 1,
+                    borderColor: isLight ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.18)',
+                  },
+                ]}
+              />
+            </View>
+          ) : media.artwork ? (
             <Image source={{ uri: media.artwork }} style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: C.key }} />
           ) : (
             <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: C.key, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}>
@@ -3799,53 +4597,79 @@ function AppInner({
             </Text>
           </View>
         </Pressable>
-        <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
+        <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={36} glassCircle style={{ marginHorizontal: 3 }} />
         <RoundBtn
           item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
           onAction={onAction}
           size={42}
           primary
+          glassCircle
           style={{ marginHorizontal: 4 }}
         />
-        <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
+        <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={36} glassCircle style={{ marginHorizontal: 3 }} />
       </View>
     ) : null;
 
     return (
       <SafeAreaView
-        style={{ flex: 1, flexDirection: portrait || overlayHomeChrome ? 'column' : 'row', backgroundColor: C.bg }}
+        style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: C.bg }}
         edges={['top', 'bottom', 'left', 'right']}
         onTouchStart={resetDimTimer}
       >
         <StatusBar hidden />
-        {C.isLiquidGlass ? <AmbientGlassBackdrop bg={C.bg} accent={ACCENT} isLight={isLight} /> : null}
+        {C.isLiquidGlass ? (
+          <>
+            <AmbientGlassBackdrop bg={C.bg} accent={ACCENT} isLight={isLight} />
+            {pageKey === 'media' && !ytVideoId ? (
+              <AlbumArtGlassBackdrop key="album-art-backdrop" uri={media.artwork} isLight={isLight} />
+            ) : null}
+          </>
+        ) : null}
 
-        {!portrait && !overlayHomeChrome && (
-          <ClassicSidebar
-            pageKey={pageKey}
-            railPages={railPages}
-            railLabels={settings.ui.railLabels !== false}
-            onToggleLabels={() => setUi({ railLabels: settings.ui.railLabels === false })}
-            onSelect={goPage}
-            onNewTab={openNewTab}
-            connected={connected}
-          />
+        {!portrait && (
+          <Animated.View
+            pointerEvents={overlayHomeChrome ? chromePE : 'auto'}
+            onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
+            style={[
+              overlayHomeChrome
+                ? { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48, flexDirection: 'row' }
+                : { zIndex: 48, flexDirection: 'row' },
+              chromeLeftStyle,
+            ]}
+          >
+            <ClassicSidebar
+              pageKey={pageKey}
+              railPages={railPages}
+              railLabels={settings.ui.railLabels !== false}
+              onToggleLabels={handleToggleClassicRailLabels}
+              onSelect={goPage}
+              onNewTab={openNewTab}
+              connected={connected}
+            />
+          </Animated.View>
         )}
 
         <View style={{ flex: 1, flexDirection: 'column', minWidth: 0 }}>
-          {!overlayHomeChrome && (
+          <Animated.View
+            pointerEvents={overlayHomeChrome ? chromePE : 'auto'}
+            onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
+            style={[
+              overlayHomeChrome ? { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 45 } : null,
+              chromeTopStyle,
+            ]}
+          >
             <ClassicHeader
-              title={classicHeaderInfo.title}
-              icon={classicHeaderInfo.icon}
               connected={connected}
-              stats={stats}
-              showStats={settings.ui.headerStats !== false}
               showBack={classicHeaderInfo.showBack}
-              onBack={() => goPage('controls_hub')}
-              onSearch={() => goPage(pageKey === 'search' ? 'controls_hub' : 'search')}
+              onBack={handleClassicBack}
+              onSearch={pageKey === 'media' ? undefined : handleClassicSearch}
               searchActive={pageKey === 'search'}
+              isHome={pageKey === 'home'}
+              hideHomeDot={!portrait}
+              isMedia={pageKey === 'media'}
+              onOpenList={pageKey === 'media' && !ytVideoId ? openSpotifyList : undefined}
             />
-          )}
+          </Animated.View>
 
           {portrait && isControlSubPage && (
             <ClassicCategoryStrip
@@ -3881,7 +4705,7 @@ function AppInner({
                   pointerEvents={chromePE}
                   onTouchStart={keepHomeChromeAlive}
                   style={[
-                    { position: 'absolute', left: 0, right: 0, bottom: portrait ? 82 : 0, zIndex: 42 },
+                    { position: 'absolute', left: classicSideOffset, right: 0, bottom: portrait ? 82 : 0, zIndex: 42 },
                     chromeBottomStyle,
                   ]}
                 >
@@ -3899,67 +4723,17 @@ function AppInner({
             )}
           </View>
 
-          {portrait && !overlayHomeChrome && (
-            <View pointerEvents="box-none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 45 }}>
+          {portrait && (
+            <Animated.View
+              pointerEvents={overlayHomeChrome && homeChromeHidden ? 'none' : 'box-none'}
+              onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
+              style={[
+                { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 45 },
+                chromeBottomStyle,
+              ]}
+            >
               <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
-            </View>
-          )}
-
-          {overlayHomeChrome && (
-            <>
-              <Animated.View
-                pointerEvents={chromePE}
-                onTouchStart={keepHomeChromeAlive}
-                style={[
-                  { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 45 },
-                  chromeTopStyle,
-                ]}
-              >
-                <ClassicHeader
-                  title={classicHeaderInfo.title}
-                  icon={classicHeaderInfo.icon}
-                  connected={connected}
-                  stats={stats}
-                  showStats={settings.ui.headerStats !== false}
-                  showBack={classicHeaderInfo.showBack}
-                  onBack={() => goPage('controls_hub')}
-                  onSearch={() => goPage(pageKey === 'search' ? 'controls_hub' : 'search')}
-                  searchActive={pageKey === 'search'}
-                />
-              </Animated.View>
-
-              {portrait ? (
-                <Animated.View
-                  pointerEvents={chromePE}
-                  onTouchStart={keepHomeChromeAlive}
-                  style={[
-                    { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 45 },
-                    chromeBottomStyle,
-                  ]}
-                >
-                  <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
-                </Animated.View>
-              ) : (
-                <Animated.View
-                  pointerEvents={chromePE}
-                  onTouchStart={keepHomeChromeAlive}
-                  style={[
-                    { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48, flexDirection: 'row' },
-                    chromeLeftStyle,
-                  ]}
-                >
-                  <ClassicSidebar
-                    pageKey={pageKey}
-                    railPages={railPages}
-                    railLabels={settings.ui.railLabels !== false}
-                    onToggleLabels={() => setUi({ railLabels: settings.ui.railLabels === false })}
-                    onSelect={goPage}
-                    onNewTab={openNewTab}
-                    connected={connected}
-                  />
-                </Animated.View>
-              )}
-            </>
+            </Animated.View>
           )}
         </View>
 
@@ -4521,12 +5295,41 @@ function AppInner({
             style={[
               s.mini,
               miniCompact && { height: 62, paddingHorizontal: 8 },
+              C.isLiquidGlass && {
+                overflow: 'hidden',
+                backgroundColor: isLight ? 'rgba(255,255,255,0.62)' : 'rgba(18,22,30,0.68)',
+                ...getLiquidGlassBorder(!isLight),
+              },
               overlayHomeChrome && [{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 42 }, chromeBottomStyle],
             ]}
           >
+            {C.isLiquidGlass ? (
+              <CrossfadeArtGlow
+                uri={media.artwork}
+                isLight={isLight}
+                gradientColors={
+                  isLight
+                    ? ['rgba(255,255,255,0.48)', 'rgba(255,255,255,0.66)']
+                    : ['rgba(10,14,22,0.42)', 'rgba(10,14,22,0.68)']
+                }
+              />
+            ) : null}
+            {C.isLiquidGlass ? <GlassCardSheen radius={Math.min(shape.card, 20)} isDark={!isLight} /> : null}
             <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
               {media.artwork ? (
-                <Image source={{ uri: media.artwork }} style={s.miniArt} />
+                <Image
+                  source={{ uri: media.artwork }}
+                  style={[
+                    s.miniArt,
+                    C.isLiquidGlass && {
+                      borderWidth: 1.25,
+                      borderTopColor: isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.54)',
+                      borderLeftColor: isLight ? 'rgba(255,255,255,0.86)' : 'rgba(255,255,255,0.36)',
+                      borderRightColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
+                      borderBottomColor: isLight ? 'rgba(15,23,42,0.20)' : 'rgba(255,255,255,0.32)',
+                    },
+                  ]}
+                />
               ) : (
                 <View style={[s.miniArt, s.artworkEmpty]}>
                   <Ionicons name={placeholderIcon(media, false)} size={22} color={ACCENT} />
@@ -4541,15 +5344,16 @@ function AppInner({
                 </Text>
               </View>
             </Pressable>
-            <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
+            <RoundBtn item={B('prev', 'Önceki', 'play-skip-back')} onAction={onAction} size={36} glassCircle style={{ marginHorizontal: 3 }} />
             <RoundBtn
               item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
               onAction={onAction}
               size={42}
               primary
+              glassCircle
               style={{ marginHorizontal: 4 }}
             />
-            <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={36} style={{ marginHorizontal: 2 }} />
+            <RoundBtn item={B('next', 'Sonraki', 'play-skip-forward')} onAction={onAction} size={36} glassCircle style={{ marginHorizontal: 3 }} />
           </Animated.View>
         )}
 

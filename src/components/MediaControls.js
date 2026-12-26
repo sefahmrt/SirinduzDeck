@@ -13,9 +13,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
-import { GlassCardSheen } from './LiquidGlass';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { fetchJson } from '../utils/api';
 import { useResponsive } from '../utils/responsive';
@@ -260,58 +261,79 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
     }
   }, [openMixer]);
 
+  const thumbSize = glassOn ? 22 : THUMB;
   const fillSize = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, span)] }), [p, span]);
   const thumbY = useMemo(
-    () => p.interpolate({ inputRange: [0, 1], outputRange: [Math.max(0, span - THUMB), 0] }),
-    [p, span]
+    () => p.interpolate({ inputRange: [0, 1], outputRange: [Math.max(0, span - thumbSize), 0] }),
+    [p, span, thumbSize]
   );
   const thumbX = useMemo(
-    () => p.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, span - THUMB)] }),
-    [p, span]
+    () => p.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, span - thumbSize)] }),
+    [p, span, thumbSize]
   );
 
   const glassCapsuleStyle = glassOn
     ? {
         overflow: 'hidden',
-        borderWidth: 1,
-        borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+        ...getLiquidGlassBorder(!isLight),
         shadowColor: isLight ? '#0F172A' : '#000000',
-        shadowOpacity: isLight ? 0.08 : 0.34,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 5 },
-        elevation: 5,
+        shadowOpacity: isLight ? 0.10 : 0.44,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 7 },
+        elevation: 6,
       }
     : null;
 
   const glassTrackBorder = glassOn
     ? {
         borderWidth: 1,
-        borderColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.16)',
+        borderColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
       }
     : null;
 
   const glassFillColors = isLight
-    ? ['rgba(255,255,255,0.52)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.42)', 'rgba(255,255,255,0.18)'];
+    ? ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.98)']
+    : ['rgba(255,255,255,0.50)', 'rgba(255,255,255,0.82)', 'rgba(255,255,255,0.96)'];
 
-  const glassThumbStyle = glassOn
+  const glassFillGlow = glassOn
     ? {
-        backgroundColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(225,232,244,0.92)',
-        borderWidth: 1,
-        borderTopColor: '#ffffff',
-        borderLeftColor: 'rgba(255,255,255,0.9)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.35)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(0,0,0,0.35)',
-        shadowColor: isLight ? '#0F172A' : '#000000',
-        shadowOpacity: isLight ? 0.18 : 0.45,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 4,
+        backgroundColor: 'transparent',
+        shadowColor: '#FFFFFF',
+        shadowOpacity: isLight ? 0.35 : 0.65,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 0 },
       }
     : null;
+
+  const glassDropletOuter = glassOn
+    ? {
+        width: thumbSize,
+        height: thumbSize,
+        borderRadius: thumbSize / 2,
+        backgroundColor: 'transparent',
+        borderWidth: 0,
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.24 : 0.62,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 6,
+      }
+    : null;
+
+  const glassDropletInner = {
+    borderRadius: thumbSize / 2,
+    overflow: 'hidden',
+    backgroundColor: isLight ? 'rgba(255,255,255,0.86)' : 'rgba(186,204,228,0.44)',
+    borderWidth: 1.5,
+    borderTopColor: 'rgba(255,255,255,0.98)',
+    borderLeftColor: 'rgba(255,255,255,0.76)',
+    borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.28)',
+    borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.44)',
+  };
+
+  const dropletSheenColors = isLight
+    ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.84)', 'rgba(255,255,255,0.20)', 'rgba(255,255,255,0)'];
 
   if (horizontal) {
     return (
@@ -337,13 +359,14 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
             {...pan.panHandlers}
           >
             <View style={[s.volTrackBgHor, glassTrackBorder]} pointerEvents="none">
-              <Animated.View style={[s.volTrackFillHor, { width: fillSize, overflow: 'hidden' }]}>
+              <Animated.View style={[s.volTrackFillHor, glassFillGlow, { width: fillSize, overflow: 'hidden' }]}>
                 {glassOn ? (
                   <LinearGradient
                     pointerEvents="none"
                     colors={glassFillColors}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 0, y: 1 }}
+                    locations={isLight ? [0, 1] : [0, 0.55, 1]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
                     style={StyleSheet.absoluteFill}
                   />
                 ) : null}
@@ -353,11 +376,25 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
               <Animated.View
                 style={[
                   s.volThumbHor,
-                  glassThumbStyle,
+                  glassDropletOuter,
+                  glassOn && { top: 8 },
                   { transform: [{ translateX: thumbX }] },
                 ]}
                 pointerEvents="none"
-              />
+              >
+                {glassOn ? (
+                  <View style={[StyleSheet.absoluteFill, glassDropletInner]}>
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={dropletSheenColors}
+                      locations={[0, 0.45, 1]}
+                      start={{ x: 0.15, y: 0.05 }}
+                      end={{ x: 0.85, y: 0.95 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  </View>
+                ) : null}
+              </Animated.View>
             ) : null}
           </View>
           <Ionicons name="volume-high" size={classicUi ? 22 : 20} color={C.sub} style={{ marginLeft: classicUi ? 12 : 10 }} />
@@ -404,13 +441,14 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
           {...pan.panHandlers}
         >
           <View style={[s.volTrackBgVert, glassTrackBorder]} pointerEvents="none">
-            <Animated.View style={[s.volTrackFillVert, { height: fillSize, overflow: 'hidden' }]}>
+            <Animated.View style={[s.volTrackFillVert, glassFillGlow, { height: fillSize, overflow: 'hidden' }]}>
               {glassOn ? (
                 <LinearGradient
                   pointerEvents="none"
                   colors={glassFillColors}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
+                  locations={isLight ? [0, 1] : [0, 0.55, 1]}
+                  start={{ x: 0.5, y: 1 }}
+                  end={{ x: 0.5, y: 0 }}
                   style={StyleSheet.absoluteFill}
                 />
               ) : null}
@@ -420,11 +458,25 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
             <Animated.View
               style={[
                 s.volThumbVert,
-                glassThumbStyle,
+                glassDropletOuter,
+                glassOn && { left: 7 },
                 { transform: [{ translateY: thumbY }] },
               ]}
               pointerEvents="none"
-            />
+            >
+              {glassOn ? (
+                <View style={[StyleSheet.absoluteFill, glassDropletInner]}>
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={dropletSheenColors}
+                    locations={[0, 0.45, 1]}
+                    start={{ x: 0.15, y: 0.05 }}
+                    end={{ x: 0.85, y: 0.95 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </View>
+              ) : null}
+            </Animated.View>
           ) : null}
         </View>
         <Ionicons name="volume-low" size={18} color={C.sub} style={{ marginTop: 4 }} />
@@ -577,47 +629,68 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
   ).current;
 
   const safeW = Math.max(1, width);
-  const thumbSize = glassOn ? 20 : classicUi ? 14 : THUMB;
+  const thumbSize = glassOn ? 22 : classicUi ? 14 : THUMB;
   const fillX = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [-safeW, 0] }), [p, safeW]);
   const thumbX = useMemo(
     () => p.interpolate({ inputRange: [0, 1], outputRange: [-thumbSize / 2, safeW - thumbSize / 2] }),
     [p, safeW, thumbSize]
   );
   const thumbScale = useMemo(
-    () => thumb.interpolate({ inputRange: [0, 1], outputRange: [glassOn ? 0.92 : 0.4, glassOn ? 1.12 : 1] }),
+    () => thumb.interpolate({ inputRange: [0, 1], outputRange: [glassOn ? 0.96 : 0.4, glassOn ? 1.12 : 1] }),
     [thumb, glassOn]
   );
 
   const glassTrackBorder = glassOn
     ? {
         borderWidth: 1,
-        borderColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.18)',
+        borderColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
       }
     : null;
 
   const glassFillColors = isLight
-    ? ['rgba(255,255,255,0.52)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0.9)', 'rgba(255,255,255,0.44)', 'rgba(255,255,255,0.2)'];
+    ? ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.98)']
+    : ['rgba(255,255,255,0.50)', 'rgba(255,255,255,0.82)', 'rgba(255,255,255,0.96)'];
 
-  const glassThumbStyle = glassOn
+  const glassFillGlow = glassOn
+    ? {
+        backgroundColor: 'transparent',
+        shadowColor: '#FFFFFF',
+        shadowOpacity: isLight ? 0.35 : 0.65,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 0 },
+      }
+    : null;
+
+  const glassDropletOuter = glassOn
     ? {
         width: thumbSize,
         height: thumbSize,
         borderRadius: thumbSize / 2,
-        top: classicUi ? 9 : 12,
-        backgroundColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(225,232,244,0.92)',
-        borderWidth: 1,
-        borderTopColor: '#ffffff',
-        borderLeftColor: 'rgba(255,255,255,0.9)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.35)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(0,0,0,0.35)',
+        top: classicUi ? 8 : 11,
+        backgroundColor: 'transparent',
+        borderWidth: 0,
         shadowColor: isLight ? '#0F172A' : '#000000',
-        shadowOpacity: isLight ? 0.18 : 0.45,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 4,
+        shadowOpacity: isLight ? 0.24 : 0.62,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 6,
       }
     : null;
+
+  const glassDropletInner = {
+    borderRadius: thumbSize / 2,
+    overflow: 'hidden',
+    backgroundColor: isLight ? 'rgba(255,255,255,0.86)' : 'rgba(186,204,228,0.44)',
+    borderWidth: 1.5,
+    borderTopColor: 'rgba(255,255,255,0.98)',
+    borderLeftColor: 'rgba(255,255,255,0.76)',
+    borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.28)',
+    borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.44)',
+  };
+
+  const dropletSheenColors = isLight
+    ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.84)', 'rgba(255,255,255,0.20)', 'rgba(255,255,255,0)'];
 
   if (classicUi) {
     return (
@@ -631,13 +704,14 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
           {...pan.panHandlers}
         >
           <View style={[s.progressBgClassic, glassTrackBorder]} pointerEvents="none">
-            <Animated.View style={[s.progressFillClassic, { width: '100%', overflow: 'hidden', transform: [{ translateX: fillX }] }]}>
+            <Animated.View style={[s.progressFillClassic, glassFillGlow, { width: '100%', overflow: 'hidden', transform: [{ translateX: fillX }] }]}>
               {glassOn ? (
                 <LinearGradient
                   pointerEvents="none"
                   colors={glassFillColors}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 0, y: 1 }}
+                  locations={isLight ? [0, 1] : [0, 0.55, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
                   style={StyleSheet.absoluteFill}
                 />
               ) : null}
@@ -647,10 +721,23 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
             pointerEvents="none"
             style={[
               s.thumbClassic,
-              glassThumbStyle,
+              glassDropletOuter,
               { opacity: glassOn ? 1 : thumb, transform: [{ translateX: thumbX }, { scale: thumbScale }] },
             ]}
-          />
+          >
+            {glassOn ? (
+              <View style={[StyleSheet.absoluteFill, glassDropletInner]}>
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={dropletSheenColors}
+                  locations={[0, 0.45, 1]}
+                  start={{ x: 0.15, y: 0.05 }}
+                  end={{ x: 0.85, y: 0.95 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </View>
+            ) : null}
+          </Animated.View>
         </View>
         <View style={s.progressTimeRowClassic}>
           <Text style={s.timeClassic}>{fmtTime(shown)}</Text>
@@ -672,13 +759,14 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
         {...pan.panHandlers}
       >
         <View style={[s.progressBg, glassTrackBorder]} pointerEvents="none">
-          <Animated.View style={[s.progressFill, { width: '100%', overflow: 'hidden', transform: [{ translateX: fillX }] }]}>
+          <Animated.View style={[s.progressFill, glassFillGlow, { width: '100%', overflow: 'hidden', transform: [{ translateX: fillX }] }]}>
             {glassOn ? (
               <LinearGradient
                 pointerEvents="none"
                 colors={glassFillColors}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 0, y: 1 }}
+                locations={isLight ? [0, 1] : [0, 0.55, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
                 style={StyleSheet.absoluteFill}
               />
             ) : null}
@@ -688,10 +776,23 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
           pointerEvents="none"
           style={[
             s.thumb,
-            glassThumbStyle,
+            glassDropletOuter,
             { opacity: glassOn ? 1 : thumb, transform: [{ translateX: thumbX }, { scale: thumbScale }] },
           ]}
-        />
+        >
+          {glassOn ? (
+            <View style={[StyleSheet.absoluteFill, glassDropletInner]}>
+              <LinearGradient
+                pointerEvents="none"
+                colors={dropletSheenColors}
+                locations={[0, 0.45, 1]}
+                start={{ x: 0.15, y: 0.05 }}
+                end={{ x: 0.85, y: 0.95 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          ) : null}
+        </Animated.View>
       </View>
       <Text style={s.timeSmall}>{fmtTime(duration || 0)}</Text>
     </View>
@@ -1033,52 +1134,85 @@ export const LyricsBox = React.memo(function LyricsBox({
   );
 });
 
-const SpotifyTrackRow = React.memo(function SpotifyTrackRow({ item, index, isCur, isLast, classicUi, C, ACCENT, onPress }) {
+const SpotifyTrackRow = React.memo(function SpotifyTrackRow({ item, index, isCur, isLast, classicUi, C, ACCENT, glassOn, isDark, onPress }) {
+  const rowTitle = glassOn ? (isCur ? ACCENT : isDark ? '#f8fafc' : '#0f172a') : isCur ? ACCENT : C.title;
+  const rowSub = glassOn ? (isDark ? 'rgba(203,213,225,0.74)' : 'rgba(71,85,105,0.78)') : C.sub;
   return (
     <Pressable
       onPress={() => onPress(item, index)}
       style={
-        classicUi
-          ? {
-              flexDirection: 'row',
-              alignItems: 'center',
-              paddingHorizontal: 14,
-              paddingVertical: 11,
-              backgroundColor: isCur ? C.accentSoft : 'transparent',
-              borderBottomWidth: isLast ? 0 : 1,
-              borderBottomColor: C.hairline,
-            }
-          : {
-              flexDirection: 'row',
-              alignItems: 'center',
-              padding: 10,
-              marginBottom: 6,
-              borderRadius: 12,
-              backgroundColor: isCur ? C.subtleStrong : C.key,
-              borderWidth: isCur ? 1.5 : 1,
-              borderColor: isCur ? ACCENT : C.line,
-            }
+        glassOn
+          ? [
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                marginBottom: 6,
+                borderRadius: 14,
+                overflow: 'hidden',
+                backgroundColor: isCur
+                  ? isDark
+                    ? 'rgba(255,255,255,0.12)'
+                    : 'rgba(255,255,255,0.88)'
+                  : isDark
+                    ? 'rgba(255,255,255,0.05)'
+                    : 'rgba(255,255,255,0.58)',
+              },
+              isCur
+                ? {
+                    borderWidth: 1.5,
+                    borderColor: ACCENT,
+                    shadowColor: ACCENT,
+                    shadowOpacity: isDark ? 0.34 : 0.18,
+                    shadowRadius: 8,
+                    shadowOffset: { width: 0, height: 2 },
+                    elevation: 4,
+                  }
+                : getLiquidGlassBorder(isDark),
+            ]
+          : classicUi
+            ? {
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: 14,
+                paddingVertical: 11,
+                backgroundColor: isCur ? C.accentSoft : 'transparent',
+                borderBottomWidth: isLast ? 0 : 1,
+                borderBottomColor: C.hairline,
+              }
+            : {
+                flexDirection: 'row',
+                alignItems: 'center',
+                padding: 10,
+                marginBottom: 6,
+                borderRadius: 12,
+                backgroundColor: isCur ? C.subtleStrong : C.key,
+                borderWidth: isCur ? 1.5 : 1,
+                borderColor: isCur ? ACCENT : C.line,
+              }
       }
     >
+      {glassOn ? <GlassCardSheen radius={14} isDark={isDark} /> : null}
       {item.artwork ? (
-        <Image source={{ uri: item.artwork }} style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: C.card }} />
+        <Image source={{ uri: item.artwork }} style={{ width: 42, height: 42, borderRadius: 9, backgroundColor: C.card }} />
       ) : (
-        <View style={{ width: 42, height: 42, borderRadius: 8, backgroundColor: classicUi ? C.subtle : C.card, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: classicUi ? C.hairline : C.line }}>
-          <Ionicons name="musical-note" size={18} color={isCur ? ACCENT : C.sub} />
+        <View style={{ width: 42, height: 42, borderRadius: 9, backgroundColor: classicUi ? C.subtle : C.card, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: glassOn ? (isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)') : classicUi ? C.hairline : C.line }}>
+          <Ionicons name="musical-note" size={18} color={isCur ? ACCENT : rowSub} />
         </View>
       )}
       <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
-        <Text style={{ color: isCur ? ACCENT : C.title, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
+        <Text style={{ color: rowTitle, fontSize: 13.5, fontWeight: '700' }} numberOfLines={1}>
           {item.title}
         </Text>
-        <Text style={{ color: C.sub, fontSize: 11.5, marginTop: 2 }} numberOfLines={1}>
+        <Text style={{ color: rowSub, fontSize: 11.5, marginTop: 2 }} numberOfLines={1}>
           {item.artist}
         </Text>
       </View>
-      <Text style={{ color: C.sub, fontSize: 11.5, marginRight: 8, fontVariant: ['tabular-nums'] }}>
+      <Text style={{ color: rowSub, fontSize: 11.5, marginRight: 8, fontVariant: ['tabular-nums'] }}>
         {fmtTime(item.duration || 0)}
       </Text>
-      <Ionicons name={isCur ? 'volume-high' : 'play'} size={17} color={isCur ? ACCENT : C.sub} />
+      <Ionicons name={isCur ? 'volume-high' : 'play'} size={17} color={isCur ? ACCENT : rowSub} />
     </Pressable>
   );
 });
@@ -1086,7 +1220,9 @@ const SpotifyTrackRow = React.memo(function SpotifyTrackRow({ item, index, isCur
 export const SpotifyListModal = React.memo(function SpotifyListModal({
   visible, onClose, onRefresh, loading, selectedPlaylist, listData, onPlayTrack,
 }) {
-  const { C, ACCENT, shape, classicUi } = useTheme();
+  const { C, ACCENT, shape, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
+  const isDark = !isLight;
   const r = useResponsive();
   const trackCount = listData.tracks ? listData.tracks.length : 0;
   const keyExtractor = useCallback((item, i) => `${item.uri}_${i}`, []);
@@ -1100,18 +1236,35 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
         classicUi={classicUi}
         C={C}
         ACCENT={ACCENT}
+        glassOn={glassOn}
+        isDark={isDark}
         onPress={onPlayTrack}
       />
     ),
-    [listData.currentUri, trackCount, classicUi, C, ACCENT, onPlayTrack]
+    [listData.currentUri, trackCount, classicUi, C, ACCENT, glassOn, isDark, onPlayTrack]
   );
 
   if (!visible) return null;
 
   const padH = Math.max(12, r.insets.left + 10, r.insets.right + 10);
   const padV = Math.max(12, r.insets.top + 8, r.insets.bottom + 8);
-  const cardRadius = classicUi ? 20 : Math.min(shape.card, 24);
-  const borderCol = classicUi ? C.hairline : C.line;
+  const cardRadius = glassOn ? 24 : classicUi ? 20 : Math.min(shape.card, 24);
+  const borderCol = glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : classicUi ? C.hairline : C.line;
+  const titleColor = glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title;
+  const iconColor = glassOn ? (isDark ? '#e2e8f0' : '#334155') : C.sub;
+  const subColor = glassOn ? (isDark ? 'rgba(203,213,225,0.78)' : 'rgba(71,85,105,0.80)') : C.sub;
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isDark
+        ? 'systemChromeMaterialDark'
+        : 'systemChromeMaterialLight'
+      : isDark
+        ? 'dark'
+        : 'light';
+
+  const headerBtnSheen = isDark
+    ? ['rgba(255,255,255,0.26)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.90)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)'];
 
   return (
     <Modal
@@ -1122,75 +1275,197 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', paddingHorizontal: padH, paddingVertical: padV, justifyContent: 'center', alignItems: 'center' }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.56)',
+          paddingHorizontal: padH,
+          paddingVertical: padV,
+          justifyContent: 'center',
+          alignItems: 'center',
+        }}
+      >
+        {glassOn ? (
+          <>
+            <BlurView
+              intensity={isDark ? 34 : 42}
+              tint={blurTint}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: isDark ? 'rgba(4,7,14,0.72)' : 'rgba(15,23,42,0.36)' },
+              ]}
+            />
+          </>
+        ) : null}
         <Pressable onPress={onClose} style={StyleSheet.absoluteFillObject} />
         <View
-          style={{
-            flex: 1,
-            width: '100%',
-            maxWidth: 680,
-            backgroundColor: C.card,
-            borderRadius: cardRadius,
-            borderWidth: 1,
-            borderColor: borderCol,
-            overflow: 'hidden',
-            zIndex: 1,
-          }}
+          style={[
+            {
+              flex: 1,
+              width: '100%',
+              maxWidth: 680,
+              borderRadius: cardRadius,
+              zIndex: 1,
+            },
+            glassOn && {
+              shadowColor: '#000000',
+              shadowOpacity: isDark ? 0.68 : 0.28,
+              shadowRadius: 32,
+              shadowOffset: { width: 0, height: 18 },
+              elevation: 20,
+            },
+          ]}
         >
           <View
-            style={{
-              height: 52,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingHorizontal: 16,
-              backgroundColor: C.card,
-              borderBottomWidth: 1,
-              borderBottomColor: borderCol,
-            }}
+            style={[
+              {
+                flex: 1,
+                backgroundColor: glassOn ? 'transparent' : C.card,
+                borderRadius: cardRadius,
+                borderWidth: 1,
+                borderColor: glassOn ? undefined : borderCol,
+                overflow: 'hidden',
+              },
+              glassOn && getLiquidGlassBorder(isDark),
+            ]}
           >
-            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 8 }}>
-              <Ionicons name="musical-notes" size={18} color={ACCENT} />
-              <Text style={{ color: C.title, fontSize: r.fs(16, 14, 17), fontWeight: '700', marginLeft: 8 }} numberOfLines={1}>
-                {(selectedPlaylist && selectedPlaylist.name) || listData.contextName || 'Liste'}
-              </Text>
-            </View>
-            <Pressable
-              onPress={onRefresh}
-              hitSlop={8}
-              style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.subtle, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center', marginRight: 8 }}
-            >
-              <Ionicons name="refresh" size={16} color={C.sub} />
-            </Pressable>
-            <Pressable
-              onPress={onClose}
-              hitSlop={8}
-              style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: C.subtle, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}
-            >
-              <Ionicons name="close" size={18} color={C.sub} />
-            </Pressable>
-          </View>
+            {glassOn ? (
+              <>
+                <BlurView
+                  intensity={isDark ? 80 : 85}
+                  tint={blurTint}
+                  style={[StyleSheet.absoluteFill, { borderRadius: cardRadius }]}
+                  pointerEvents="none"
+                />
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      borderRadius: cardRadius,
+                      backgroundColor: isDark ? 'rgba(14,18,28,0.86)' : 'rgba(248,250,255,0.90)',
+                    },
+                  ]}
+                />
+                <GlassCardSheen radius={cardRadius} isDark={isDark} />
+              </>
+            ) : null}
 
-          {loading ? (
-            <Text style={{ color: C.sub, fontSize: 13.5, padding: 24, textAlign: 'center' }}>Yükleniyor…</Text>
-          ) : listData.error ? (
-            <Text style={{ color: C.sub, fontSize: 13.5, padding: 24, textAlign: 'center' }}>{listData.error}</Text>
-          ) : !listData.tracks.length ? (
-            <Text style={{ color: C.sub, fontSize: 13.5, padding: 24, textAlign: 'center' }}>
-              Liste boş veya aktif parça bulunamadı.
-            </Text>
-          ) : (
-            <FlatList
-              data={listData.tracks}
-              keyExtractor={keyExtractor}
-              renderItem={renderItem}
-              contentContainerStyle={{ padding: classicUi ? 0 : 10 }}
-              showsVerticalScrollIndicator={false}
-              removeClippedSubviews={Platform.OS === 'android'}
-              initialNumToRender={12}
-              windowSize={7}
-            />
-          )}
+            <View
+              style={{
+                height: 54,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 16,
+                backgroundColor: glassOn ? 'transparent' : C.card,
+                borderBottomWidth: 1,
+                borderBottomColor: borderCol,
+              }}
+            >
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginRight: 8 }}>
+                <Ionicons name="musical-notes" size={18} color={ACCENT} />
+                <Text style={{ color: titleColor, fontSize: r.fs(16, 14, 17), fontWeight: '700', marginLeft: 8 }} numberOfLines={1}>
+                  {(selectedPlaylist && selectedPlaylist.name) || listData.contextName || 'Liste'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={onRefresh}
+                hitSlop={8}
+                style={[
+                  {
+                    width: 34,
+                    height: 34,
+                    borderRadius: glassOn ? 17 : 10,
+                    backgroundColor: glassOn
+                      ? isDark
+                        ? 'rgba(255,255,255,0.10)'
+                        : 'rgba(255,255,255,0.68)'
+                      : C.subtle,
+                    borderWidth: 1,
+                    borderColor: glassOn ? undefined : C.hairline,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    marginRight: 8,
+                    overflow: 'hidden',
+                  },
+                  glassOn && getLiquidGlassBorder(isDark),
+                ]}
+              >
+                {glassOn ? (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={headerBtnSheen}
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0.3, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+                <Ionicons name="refresh" size={16} color={iconColor} />
+              </Pressable>
+              <Pressable
+                onPress={onClose}
+                hitSlop={8}
+                style={[
+                  {
+                    width: 34,
+                    height: 34,
+                    borderRadius: glassOn ? 17 : 10,
+                    backgroundColor: glassOn
+                      ? isDark
+                        ? 'rgba(255,255,255,0.10)'
+                        : 'rgba(255,255,255,0.68)'
+                      : C.subtle,
+                    borderWidth: 1,
+                    borderColor: glassOn ? undefined : C.hairline,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    overflow: 'hidden',
+                  },
+                  glassOn && getLiquidGlassBorder(isDark),
+                ]}
+              >
+                {glassOn ? (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={headerBtnSheen}
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0.3, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+                <Ionicons name="close" size={18} color={iconColor} />
+              </Pressable>
+            </View>
+
+            {loading ? (
+              <Text style={{ color: subColor, fontSize: 13.5, padding: 24, textAlign: 'center' }}>Yükleniyor…</Text>
+            ) : listData.error ? (
+              <Text style={{ color: subColor, fontSize: 13.5, padding: 24, textAlign: 'center' }}>{listData.error}</Text>
+            ) : !listData.tracks.length ? (
+              <Text style={{ color: subColor, fontSize: 13.5, padding: 24, textAlign: 'center' }}>
+                Liste boş veya aktif parça bulunamadı.
+              </Text>
+            ) : (
+              <FlatList
+                data={listData.tracks}
+                keyExtractor={keyExtractor}
+                renderItem={renderItem}
+                contentContainerStyle={{ padding: glassOn ? 10 : classicUi ? 0 : 10 }}
+                showsVerticalScrollIndicator={false}
+                removeClippedSubviews={Platform.OS === 'android'}
+                initialNumToRender={12}
+                windowSize={7}
+              />
+            )}
+          </View>
         </View>
       </View>
     </Modal>

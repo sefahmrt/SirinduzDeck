@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, PanResponder, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme, isHex } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
 
@@ -10,6 +13,24 @@ const SAVED_KEY = 'sirinduzdeck:custom_colors_v1';
 const THUMB = 26;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function parseRgb(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(String(hex || ''));
+  if (!m) return [10, 132, 255];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixWhite(hex, ratio) {
+  const [r, g, b] = parseRgb(hex);
+  const ch = (v) => Math.min(255, Math.round(v + (255 - v) * ratio));
+  return `rgb(${ch(r)},${ch(g)},${ch(b)})`;
+}
+
+function withAlpha(hex, alpha) {
+  const [r, g, b] = parseRgb(hex);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
 
 export function hslToHex(h, s, l) {
   const sat = s / 100;
@@ -45,7 +66,19 @@ export function hexToHsl(hex) {
   return { h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) };
 }
 
-const HslSlider = React.memo(function HslSlider({ label, value, max, stops, onChange, border, textColor }) {
+const HslSlider = React.memo(function HslSlider({
+  label,
+  value,
+  max,
+  stops,
+  thumbColor,
+  onChange,
+  border,
+  textColor,
+  valueColor,
+  glassOn,
+  isDark,
+}) {
   const [width, setWidth] = useState(0);
   const widthRef = useRef(0);
   const maxRef = useRef(max);
@@ -75,11 +108,25 @@ const HslSlider = React.memo(function HslSlider({ label, value, max, stops, onCh
 
   const left = width > 0 ? clamp(value / max, 0, 1) * (width - THUMB) : 0;
 
+  const trackRim = glassOn
+    ? {
+        borderWidth: 1,
+        borderTopColor: isDark ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.94)',
+        borderLeftColor: isDark ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.78)',
+        borderRightColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.14)',
+        borderBottomColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)',
+      }
+    : { borderColor: border };
+
+  const dropletSheenColors = isDark
+    ? ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)'];
+
   return (
     <View style={styles.sliderBlock}>
       <View style={styles.sliderHead}>
         <Text style={[styles.sliderLabel, { color: textColor }]}>{label}</Text>
-        <Text style={[styles.sliderValue, { color: textColor }]}>{value}</Text>
+        <Text style={[styles.sliderValue, { color: valueColor || textColor }]}>{value}</Text>
       </View>
       <View
         style={styles.sliderTouch}
@@ -90,21 +137,62 @@ const HslSlider = React.memo(function HslSlider({ label, value, max, stops, onCh
         }}
         {...pan.panHandlers}
       >
-        <View style={[styles.sliderTrack, { borderColor: border }]} pointerEvents="none">
-          {stops.map((c, i) => (
-            <View key={i} style={{ flex: 1, backgroundColor: c }} />
-          ))}
+        <View style={[styles.sliderTrack, glassOn && styles.sliderTrackGlass, trackRim]} pointerEvents="none">
+          <LinearGradient
+            colors={stops}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={StyleSheet.absoluteFill}
+          />
+          {glassOn ? (
+            <LinearGradient
+              colors={['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0)']}
+              locations={[0, 0.45, 1]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={styles.trackGloss}
+            />
+          ) : null}
         </View>
-        <View pointerEvents="none" style={[styles.thumb, { left, borderColor: '#ffffff', backgroundColor: stops[Math.round((stops.length - 1) * clamp(value / max, 0, 1))] }]} />
+        {glassOn ? (
+          <View pointerEvents="none" style={[styles.glassThumbOuter, { left }]}>
+            <View
+              style={[
+                styles.glassThumbInner,
+                {
+                  backgroundColor: isDark ? 'rgba(220,232,248,0.28)' : 'rgba(255,255,255,0.68)',
+                  borderTopColor: 'rgba(255,255,255,0.98)',
+                  borderLeftColor: 'rgba(255,255,255,0.82)',
+                  borderRightColor: isDark ? 'rgba(255,255,255,0.32)' : 'rgba(15,23,42,0.18)',
+                  borderBottomColor: isDark ? 'rgba(255,255,255,0.48)' : 'rgba(15,23,42,0.24)',
+                },
+              ]}
+            >
+              <View style={[styles.glassThumbCore, { backgroundColor: thumbColor }]} />
+              <LinearGradient
+                pointerEvents="none"
+                colors={dropletSheenColors}
+                locations={[0, 0.45, 1]}
+                start={{ x: 0.15, y: 0.05 }}
+                end={{ x: 0.85, y: 0.95 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          </View>
+        ) : (
+          <View pointerEvents="none" style={[styles.thumb, { left, borderColor: '#ffffff', backgroundColor: thumbColor }]} />
+        )}
       </View>
     </View>
   );
 });
 
-const hueStops = Array.from({ length: 37 }, (_, i) => hslToHex(i * 10, 100, 50));
+const hueStops = [0, 60, 120, 180, 240, 300, 360].map((h) => hslToHex(h, 100, 50));
 
 const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial, onApply, onClose }) {
-  const { C, ACCENT, classicUi } = useTheme();
+  const { C, ACCENT, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
+  const isDark = !isLight;
   const r = useResponsive();
   const [hsl, setHsl] = useState(() => hexToHsl(initial));
   const [hexText, setHexText] = useState(initial || '');
@@ -143,7 +231,12 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
   const onL = useCallback((v) => setChannel('l', clamp(v, 8, 92)), [setChannel]);
 
   const sStops = useMemo(() => [hslToHex(hsl.h, 0, hsl.l), hslToHex(hsl.h, 50, hsl.l), hslToHex(hsl.h, 100, hsl.l)], [hsl.h, hsl.l]);
-  const lStops = useMemo(() => [hslToHex(hsl.h, hsl.s, 8), hslToHex(hsl.h, hsl.s, 30), hslToHex(hsl.h, hsl.s, 50), hslToHex(hsl.h, hsl.s, 70), hslToHex(hsl.h, hsl.s, 92)], [hsl.h, hsl.s]);
+  const lStops = useMemo(
+    () => [hslToHex(hsl.h, hsl.s, 8), hslToHex(hsl.h, hsl.s, 30), hslToHex(hsl.h, hsl.s, 50), hslToHex(hsl.h, hsl.s, 70), hslToHex(hsl.h, hsl.s, 92)],
+    [hsl.h, hsl.s]
+  );
+  const hueThumbColor = useMemo(() => hslToHex(hsl.h, 100, 50), [hsl.h]);
+  const satThumbColor = useMemo(() => hslToHex(hsl.h, hsl.s, hsl.l), [hsl.h, hsl.s, hsl.l]);
 
   const onHexInput = useCallback((v) => {
     setHexText(v);
@@ -165,43 +258,250 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
 
   if (!visible) return null;
 
-  const border = classicUi ? C.hairline : C.line;
-  const radius = classicUi ? 20 : 18;
+  const border = glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : classicUi ? C.hairline : C.line;
+  const radius = glassOn ? 24 : classicUi ? 20 : 18;
   const padH = Math.max(14, r.insets.left + 12, r.insets.right + 12);
   const padV = Math.max(14, r.insets.top + 8, r.insets.bottom + 8);
   const wide = r.isLandscape && r.width >= 620;
   const maxW = wide ? Math.min(r.width - padH * 2, 680) : Math.min(r.width - padH * 2, 420);
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isDark
+        ? 'systemChromeMaterialDark'
+        : 'systemChromeMaterialLight'
+      : isDark
+        ? 'dark'
+        : 'light';
+
+  const previewTextColor = hsl.l > 58 ? '#101014' : '#ffffff';
+  const labelColor = glassOn ? (isDark ? 'rgba(226,232,240,0.88)' : 'rgba(30,41,59,0.84)') : C.sub;
+  const valueColor = glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.sub;
+  const onAccentColor = C.accentFg || C.onAccent || '#ffffff';
 
   const preview = (
     <View style={wide ? { flex: 1, marginRight: 16 } : null}>
-      <View style={[styles.preview, { backgroundColor: hex, borderColor: border, height: wide ? 120 : 72 }]}>
-        <Text style={[styles.previewText, { color: hsl.l > 58 ? '#101014' : '#ffffff' }]}>{hex.toUpperCase()}</Text>
+      <View
+        style={[
+          styles.previewOuter,
+          glassOn && {
+            borderRadius: 16,
+            shadowColor: hex,
+            shadowOpacity: isDark ? 0.52 : 0.34,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 6 },
+            elevation: 8,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.preview,
+            {
+              backgroundColor: hex,
+              height: wide ? 120 : 76,
+              borderRadius: glassOn ? 16 : 14,
+              borderColor: glassOn ? undefined : border,
+            },
+            glassOn && {
+              borderWidth: 1.5,
+              borderTopColor: mixWhite(hex, 0.72),
+              borderLeftColor: mixWhite(hex, 0.44),
+              borderRightColor: withAlpha(hex, 0.72),
+              borderBottomColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.18)',
+            },
+          ]}
+        >
+          {glassOn ? (
+            <>
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+                locations={[0, 0.44, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={styles.previewGloss}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.72)', 'rgba(255,255,255,0)']}
+                locations={[0, 0.5, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={styles.previewTopGlint}
+              />
+            </>
+          ) : null}
+          <Text
+            style={[
+              styles.previewText,
+              { color: previewTextColor },
+              glassOn && {
+                textShadowColor: hsl.l > 58 ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.36)',
+                textShadowOffset: { width: 0, height: 1 },
+                textShadowRadius: 3,
+              },
+            ]}
+          >
+            {hex.toUpperCase()}
+          </Text>
+        </View>
       </View>
-      <TextInput
-        style={[styles.input, { color: C.title, borderColor: border, backgroundColor: C.key }]}
-        value={hexText}
-        onChangeText={onHexInput}
-        placeholder="#rrggbb"
-        placeholderTextColor={C.dim}
-        autoCapitalize="none"
-        autoCorrect={false}
-        maxLength={7}
-      />
+
+      {glassOn ? (
+        <View
+          style={[
+            styles.inputGlassWrap,
+            getLiquidGlassBorder(isDark),
+            {
+              backgroundColor: isDark ? 'rgba(6,10,18,0.46)' : 'rgba(255,255,255,0.72)',
+            },
+          ]}
+        >
+          <LinearGradient
+            pointerEvents="none"
+            colors={
+              isDark
+                ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+                : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,0)']
+            }
+            locations={[0, 0.5, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={styles.inputTopGlint}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={
+              isDark
+                ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.16)', 'rgba(255,255,255,0)']
+                : ['rgba(15,23,42,0)', 'rgba(15,23,42,0.10)', 'rgba(15,23,42,0)']
+            }
+            locations={[0, 0.5, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={styles.inputBottomGlint}
+          />
+          <TextInput
+            style={[styles.inputGlassText, { color: isDark ? '#f8fafc' : '#0f172a' }]}
+            value={hexText}
+            onChangeText={onHexInput}
+            placeholder="#rrggbb"
+            placeholderTextColor={isDark ? 'rgba(148,163,184,0.68)' : 'rgba(71,85,105,0.58)'}
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={7}
+          />
+        </View>
+      ) : (
+        <TextInput
+          style={[styles.input, { color: C.title, borderColor: border, backgroundColor: C.key }]}
+          value={hexText}
+          onChangeText={onHexInput}
+          placeholder="#rrggbb"
+          placeholderTextColor={C.dim}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={7}
+        />
+      )}
+
       {saved.length > 0 ? (
         <View style={styles.savedRow}>
-          {saved.map((c) => (
-            <Pressable key={c} onPress={() => pickSaved(c)} style={[styles.savedDot, { backgroundColor: c, borderColor: c === hex ? C.title : border }]} />
-          ))}
+          {saved.map((c) => {
+            const active = c.toLowerCase() === hex.toLowerCase();
+            if (glassOn) {
+              return (
+                <Pressable
+                  key={c}
+                  onPress={() => pickSaved(c)}
+                  hitSlop={4}
+                  style={[
+                    styles.savedRingGlass,
+                    active && {
+                      borderColor: mixWhite(c, 0.56),
+                      shadowColor: c,
+                      shadowOpacity: 0.9,
+                      shadowRadius: 8,
+                      shadowOffset: { width: 0, height: 0 },
+                      elevation: 5,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.savedOrbCore,
+                      {
+                        backgroundColor: c,
+                        borderColor: isDark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.16)',
+                      },
+                    ]}
+                  >
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']}
+                      locations={[0, 0.45, 1]}
+                      start={{ x: 0.25, y: 0 }}
+                      end={{ x: 0.75, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  </View>
+                </Pressable>
+              );
+            }
+            return (
+              <Pressable
+                key={c}
+                onPress={() => pickSaved(c)}
+                style={[styles.savedDot, { backgroundColor: c, borderColor: active ? C.title : border }]}
+              />
+            );
+          })}
         </View>
       ) : null}
     </View>
   );
 
   const sliders = (
-    <View style={wide ? { flex: 1.2 } : null}>
-      <HslSlider label="Ton" value={hsl.h} max={360} stops={hueStops} onChange={onH} border={border} textColor={C.sub} />
-      <HslSlider label="Doygunluk" value={hsl.s} max={100} stops={sStops} onChange={onS} border={border} textColor={C.sub} />
-      <HslSlider label="Parlaklık" value={hsl.l} max={100} stops={lStops} onChange={onL} border={border} textColor={C.sub} />
+    <View style={wide ? { flex: 1.2 } : styles.slidersCol}>
+      <HslSlider
+        label="Ton"
+        value={hsl.h}
+        max={360}
+        stops={hueStops}
+        thumbColor={hueThumbColor}
+        onChange={onH}
+        border={border}
+        textColor={labelColor}
+        valueColor={valueColor}
+        glassOn={glassOn}
+        isDark={isDark}
+      />
+      <HslSlider
+        label="Doygunluk"
+        value={hsl.s}
+        max={100}
+        stops={sStops}
+        thumbColor={satThumbColor}
+        onChange={onS}
+        border={border}
+        textColor={labelColor}
+        valueColor={valueColor}
+        glassOn={glassOn}
+        isDark={isDark}
+      />
+      <HslSlider
+        label="Parlaklık"
+        value={hsl.l}
+        max={100}
+        stops={lStops}
+        thumbColor={satThumbColor}
+        onChange={onL}
+        border={border}
+        textColor={labelColor}
+        valueColor={valueColor}
+        glassOn={glassOn}
+        isDark={isDark}
+      />
     </View>
   );
 
@@ -214,28 +514,222 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
-      <View style={[styles.dim, { paddingHorizontal: padH, paddingVertical: padV }]}>
+      <View
+        style={[
+          styles.dim,
+          {
+            paddingHorizontal: padH,
+            paddingVertical: padV,
+            backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.62)',
+          },
+        ]}
+      >
+        {glassOn ? (
+          <>
+            <BlurView
+              intensity={isDark ? 34 : 42}
+              tint={blurTint}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: isDark ? 'rgba(4,7,14,0.72)' : 'rgba(15,23,42,0.36)',
+                },
+              ]}
+            />
+          </>
+        ) : null}
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.card, { maxWidth: maxW, maxHeight: r.height - padV * 2, borderRadius: radius, borderColor: border, backgroundColor: C.card }]}>
-          <View style={[styles.header, { borderBottomColor: border }]}>
-            <Text style={[styles.title, { color: C.title, fontSize: r.fs(16, 15, 19) }]}>Özel Renk</Text>
-            <Pressable onPress={onClose} hitSlop={8} style={[styles.closeBtn, { backgroundColor: C.subtle, borderColor: border }]}>
-              <Ionicons name="close" size={18} color={C.sub} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            <View style={wide ? { flexDirection: 'row' } : null}>
-              {preview}
-              {sliders}
+        <View
+          style={[
+            styles.cardShadow,
+            { maxWidth: maxW, maxHeight: r.height - padV * 2, borderRadius: radius },
+            glassOn && {
+              shadowColor: '#000000',
+              shadowOpacity: isDark ? 0.68 : 0.28,
+              shadowRadius: 32,
+              shadowOffset: { width: 0, height: 18 },
+              elevation: 20,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.card,
+              {
+                borderRadius: radius,
+                borderColor: glassOn ? undefined : border,
+                backgroundColor: glassOn ? 'transparent' : C.card,
+              },
+              glassOn && getLiquidGlassBorder(isDark),
+            ]}
+          >
+            {glassOn ? (
+              <>
+                <BlurView
+                  intensity={isDark ? 80 : 85}
+                  tint={blurTint}
+                  style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+                  pointerEvents="none"
+                />
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      borderRadius: radius,
+                      backgroundColor: isDark ? 'rgba(14,18,28,0.84)' : 'rgba(248,250,255,0.88)',
+                    },
+                  ]}
+                />
+                <GlassCardSheen radius={radius} isDark={isDark} />
+              </>
+            ) : null}
+
+            <View style={[styles.header, { borderBottomColor: border }]}>
+              <Text
+                style={[
+                  styles.title,
+                  {
+                    color: glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title,
+                    fontSize: r.fs(16.5, 15, 19),
+                  },
+                ]}
+              >
+                Özel Renk
+              </Text>
+              <Pressable
+                onPress={onClose}
+                hitSlop={8}
+                style={[
+                  styles.closeBtn,
+                  glassOn
+                    ? [
+                        styles.closeBtnGlass,
+                        getLiquidGlassBorder(isDark),
+                        {
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.68)',
+                        },
+                      ]
+                    : { backgroundColor: C.subtle, borderColor: border },
+                ]}
+              >
+                {glassOn ? (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={
+                      isDark
+                        ? ['rgba(255,255,255,0.26)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)']
+                        : ['rgba(255,255,255,0.90)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+                    }
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0.3, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+                <Ionicons
+                  name="close"
+                  size={18}
+                  color={glassOn ? (isDark ? '#e2e8f0' : '#334155') : C.sub}
+                />
+              </Pressable>
             </View>
-          </ScrollView>
-          <View style={[styles.actions, { borderTopColor: border }]}>
-            <Pressable onPress={onClose} style={[styles.btn, { borderColor: border, backgroundColor: C.subtle }]}>
-              <Text style={[styles.btnText, { color: C.text }]}>Vazgeç</Text>
-            </Pressable>
-            <Pressable onPress={apply} style={[styles.btn, { borderColor: ACCENT, backgroundColor: ACCENT, marginLeft: 8 }]}>
-              <Text style={[styles.btnText, { color: C.accentFg || C.onAccent }]}>Uygula</Text>
-            </Pressable>
+
+            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <View style={wide ? { flexDirection: 'row' } : null}>
+                {preview}
+                {sliders}
+              </View>
+            </ScrollView>
+
+            <View style={[styles.actions, { borderTopColor: border }]}>
+              <Pressable
+                onPress={onClose}
+                style={[
+                  styles.btn,
+                  glassOn
+                    ? [
+                        styles.btnGlass,
+                        getLiquidGlassBorder(isDark),
+                        {
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.66)',
+                        },
+                      ]
+                    : { borderColor: border, backgroundColor: C.subtle },
+                ]}
+              >
+                {glassOn ? <GlassCardSheen radius={999} isDark={isDark} /> : null}
+                <Text
+                  style={[
+                    styles.btnText,
+                    { color: glassOn ? (isDark ? '#f1f5f9' : '#0f172a') : C.text },
+                  ]}
+                >
+                  Vazgeç
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={apply}
+                style={[
+                  styles.applyOuter,
+                  glassOn && {
+                    borderRadius: 999,
+                    shadowColor: ACCENT,
+                    shadowOpacity: isDark ? 0.62 : 0.36,
+                    shadowRadius: 14,
+                    shadowOffset: { width: 0, height: 4 },
+                    elevation: 8,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.btn,
+                    {
+                      borderColor: ACCENT,
+                      backgroundColor: ACCENT,
+                    },
+                    glassOn && {
+                      borderRadius: 999,
+                      borderWidth: 1.5,
+                      borderTopColor: isDark ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.95)',
+                      borderLeftColor: isDark ? 'rgba(255,255,255,0.58)' : 'rgba(255,255,255,0.68)',
+                      borderRightColor: ACCENT,
+                      borderBottomColor: isDark ? 'rgba(255,255,255,0.42)' : ACCENT,
+                      overflow: 'hidden',
+                    },
+                  ]}
+                >
+                  {glassOn ? (
+                    <>
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                        locations={[0, 0.48, 1]}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
+                        locations={[0, 0.5, 1]}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.applyTopGlint}
+                      />
+                    </>
+                  ) : null}
+                  <Text style={[styles.btnText, { color: onAccentColor }]}>Uygula</Text>
+                </View>
+              </Pressable>
+            </View>
           </View>
         </View>
       </View>
@@ -244,26 +738,211 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
 });
 
 const styles = StyleSheet.create({
-  dim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', alignItems: 'center' },
+  dim: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  cardShadow: { width: '100%' },
   card: { width: '100%', borderWidth: 1, overflow: 'hidden' },
-  header: { height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderBottomWidth: 1 },
-  title: { fontWeight: '700' },
-  closeBtn: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  body: { padding: 16 },
-  preview: { borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  previewText: { fontSize: 15, fontWeight: '700', letterSpacing: 1, fontVariant: ['tabular-nums'] },
-  input: { height: 42, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 0, marginBottom: 10 },
-  savedRow: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 6 },
-  savedDot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, marginRight: 8, marginBottom: 8 },
-  sliderBlock: { marginBottom: 12 },
-  sliderHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  sliderLabel: { fontSize: 12, fontWeight: '700' },
-  sliderValue: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  header: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    borderBottomWidth: 1,
+  },
+  title: { fontWeight: '700', letterSpacing: 0.1 },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeBtnGlass: {
+    borderRadius: 17,
+    overflow: 'hidden',
+  },
+  body: { padding: 18 },
+  previewOuter: { marginBottom: 12 },
+  preview: {
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  previewGloss: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '58%',
+  },
+  previewTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 16,
+    right: 16,
+    height: 1.5,
+  },
+  previewText: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+    fontVariant: ['tabular-nums'],
+  },
+  input: {
+    height: 44,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 0,
+    marginBottom: 12,
+    fontSize: 14.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  inputGlassWrap: {
+    height: 44,
+    borderRadius: 14,
+    marginBottom: 12,
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  inputTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 1,
+  },
+  inputBottomGlint: {
+    position: 'absolute',
+    bottom: 0,
+    left: 14,
+    right: 14,
+    height: 1,
+  },
+  inputGlassText: {
+    height: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 0,
+    fontSize: 14.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  savedRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    marginTop: 2,
+    marginBottom: 8,
+  },
+  savedDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    marginRight: 8,
+    marginBottom: 8,
+  },
+  savedRingGlass: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    marginRight: 8,
+    marginBottom: 8,
+    borderWidth: 1.75,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedOrbCore: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    overflow: 'hidden',
+    borderWidth: 1,
+  },
+  slidersCol: { marginTop: 4 },
+  sliderBlock: { marginBottom: 14 },
+  sliderHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  sliderLabel: { fontSize: 12.5, fontWeight: '700', letterSpacing: 0.2 },
+  sliderValue: { fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
   sliderTouch: { height: 36, justifyContent: 'center' },
-  sliderTrack: { height: 16, borderRadius: 8, borderWidth: 1, overflow: 'hidden', flexDirection: 'row' },
-  thumb: { position: 'absolute', top: 5, width: THUMB, height: THUMB, borderRadius: THUMB / 2, borderWidth: 3 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1 },
-  btn: { minWidth: 92, height: 40, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  sliderTrack: { height: 16, borderRadius: 999, borderWidth: 1, overflow: 'hidden' },
+  sliderTrackGlass: { height: 18 },
+  trackGloss: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '52%',
+  },
+  thumb: {
+    position: 'absolute',
+    top: 5,
+    width: THUMB,
+    height: THUMB,
+    borderRadius: THUMB / 2,
+    borderWidth: 3,
+  },
+  glassThumbOuter: {
+    position: 'absolute',
+    top: 5,
+    width: THUMB,
+    height: THUMB,
+    borderRadius: THUMB / 2,
+    shadowColor: '#000000',
+    shadowOpacity: 0.56,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 7,
+  },
+  glassThumbInner: {
+    flex: 1,
+    borderRadius: THUMB / 2,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  glassThumbCore: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.42)',
+  },
+  actions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    borderTopWidth: 1,
+  },
+  btn: {
+    minWidth: 96,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+  },
+  btnGlass: {
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  applyOuter: { marginLeft: 10 },
+  applyTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 1.5,
+  },
   btnText: { fontSize: 13.5, fontWeight: '700' },
 });
 

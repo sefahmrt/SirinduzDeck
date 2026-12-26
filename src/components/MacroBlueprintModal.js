@@ -4,6 +4,7 @@ import {
   Image,
   Modal,
   PanResponder,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -12,8 +13,11 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { IconImagePicker } from './IconImagePicker';
 import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
@@ -1505,8 +1509,127 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
   onSaveMacros,
   showToast,
 }) {
-  const { C, ACCENT, RED } = useTheme();
+  const { C, ACCENT, RED, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
+  const isDark = !isLight;
   const r = useResponsive();
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isDark
+        ? 'systemChromeMaterialDark'
+        : 'systemChromeMaterialLight'
+      : isDark
+        ? 'dark'
+        : 'light';
+  const glassTitle = glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title;
+  const glassSub = glassOn ? (isDark ? 'rgba(203,213,225,0.78)' : 'rgba(71,85,105,0.80)') : C.sub;
+  const glassText = glassOn ? (isDark ? '#e2e8f0' : '#1e293b') : C.text;
+  const glassBorderCol = glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : C.hairline;
+  const glassInputBg = glassOn ? (isDark ? 'rgba(6,10,18,0.46)' : 'rgba(255,255,255,0.72)') : C.key;
+  const glassSurfaceBg = glassOn ? (isDark ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.62)') : C.card || C.key;
+  const glassBtnBg = glassOn ? (isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.68)') : C.subtle;
+  const glassAccentRim = glassOn
+    ? {
+        borderRadius: 999,
+        borderWidth: 1.5,
+        borderTopColor: isDark ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.95)',
+        borderLeftColor: isDark ? 'rgba(255,255,255,0.58)' : 'rgba(255,255,255,0.68)',
+        borderRightColor: ACCENT,
+        borderBottomColor: isDark ? 'rgba(255,255,255,0.42)' : ACCENT,
+        shadowColor: ACCENT,
+        shadowOpacity: isDark ? 0.56 : 0.34,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 7,
+        overflow: 'hidden',
+      }
+    : null;
+  const glassAccentGloss = glassOn ? (
+    <>
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+        locations={[0, 0.48, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
+        locations={[0, 0.5, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', top: 0, left: 12, right: 12, height: 1.5 }}
+      />
+    </>
+  ) : null;
+  const glassInputGlints = glassOn ? (
+    <>
+      <LinearGradient
+        pointerEvents="none"
+        colors={
+          isDark
+            ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+            : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,0)']
+        }
+        locations={[0, 0.5, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', top: 0, left: 14, right: 14, height: 1 }}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={
+          isDark
+            ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.16)', 'rgba(255,255,255,0)']
+            : ['rgba(15,23,42,0)', 'rgba(15,23,42,0.10)', 'rgba(15,23,42,0)']
+        }
+        locations={[0, 0.5, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', bottom: 0, left: 14, right: 14, height: 1 }}
+      />
+    </>
+  ) : null;
+  const glassSheetBackdrop = glassOn ? (
+    <>
+      <BlurView
+        intensity={isDark ? 34 : 42}
+        tint={blurTint}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: isDark ? 'rgba(4,7,14,0.72)' : 'rgba(15,23,42,0.36)' },
+        ]}
+      />
+    </>
+  ) : null;
+  const glassSheetLayers = glassOn ? (
+    <>
+      <BlurView
+        intensity={isDark ? 80 : 85}
+        tint={blurTint}
+        style={[StyleSheet.absoluteFill, { borderRadius: 24 }]}
+        pointerEvents="none"
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            borderRadius: 24,
+            backgroundColor: isDark ? 'rgba(14,18,28,0.86)' : 'rgba(248,250,255,0.90)',
+          },
+        ]}
+      />
+      <GlassCardSheen radius={24} isDark={isDark} />
+    </>
+  ) : null;
 
   const [viewMode, setViewMode] = useState('library');
   const [tplOpen, setTplOpen] = useState(false);
@@ -2146,12 +2269,32 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         style={[
           st.optChip,
           {
-            backgroundColor: active ? ACCENT : C.subtle,
-            borderColor: active ? ACCENT : C.hairline,
+            backgroundColor: active ? ACCENT : glassBtnBg,
+            borderColor: active ? ACCENT : glassBorderCol,
           },
+          glassOn && { borderRadius: 999, overflow: 'hidden' },
+          glassOn && !active && getLiquidGlassBorder(isDark),
+          glassOn &&
+            active && {
+              borderWidth: 1.5,
+              borderTopColor: isDark ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.95)',
+              borderLeftColor: isDark ? 'rgba(255,255,255,0.58)' : 'rgba(255,255,255,0.68)',
+              borderRightColor: ACCENT,
+              borderBottomColor: isDark ? 'rgba(255,255,255,0.42)' : ACCENT,
+            },
         ]}
       >
-        <Text style={{ color: active ? C.onAccent : C.text, fontSize: 12.5, fontWeight: '700' }}>
+        {glassOn && active ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={['rgba(255,255,255,0.40)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
+        <Text style={{ color: active ? (glassOn ? '#ffffff' : C.onAccent) : glassText, fontSize: 12.5, fontWeight: '700' }}>
           {label}
         </Text>
       </Pressable>
@@ -3102,16 +3245,41 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
     return (
       <View style={{ flex: 1 }}>
-        <View style={[st.topBar, { borderBottomColor: C.hairline, backgroundColor: C.rail || C.card || C.bg }]}>
+        <View
+          style={[
+            st.topBar,
+            {
+              borderBottomColor: glassBorderCol,
+              backgroundColor: glassOn
+                ? isDark
+                  ? 'rgba(14,18,28,0.84)'
+                  : 'rgba(248,250,255,0.88)'
+                : C.rail || C.card || C.bg,
+              overflow: 'hidden',
+            },
+          ]}
+        >
+          {glassOn ? (
+            <>
+              <BlurView intensity={isDark ? 68 : 76} tint={blurTint} style={StyleSheet.absoluteFill} pointerEvents="none" />
+              <GlassCardSheen radius={0} isDark={isDark} />
+            </>
+          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-            <View style={[st.brandBadge, { backgroundColor: ACCENT + '22' }]}>
+            <View
+              style={[
+                st.brandBadge,
+                { backgroundColor: ACCENT + '22' },
+                glassOn && getLiquidGlassBorder(isDark),
+              ]}
+            >
               <Ionicons name="git-network-outline" size={20} color={ACCENT} />
             </View>
             <View style={{ flex: 1, marginLeft: 10 }}>
-              <Text style={{ color: C.title, fontSize: compact ? 15.5 : 17.5, fontWeight: '800' }} numberOfLines={1}>
+              <Text style={{ color: glassTitle, fontSize: compact ? 15.5 : 17.5, fontWeight: '800' }} numberOfLines={1}>
                 Çoklu Tuş & Akış Makroları
               </Text>
-              <Text style={{ color: C.sub, fontSize: 11.5 }} numberOfLines={1}>
+              <Text style={{ color: glassSub, fontSize: 11.5 }} numberOfLines={1}>
                 Unreal Blueprint Görsel Düğüm Stüdyosu
               </Text>
             </View>
@@ -3121,7 +3289,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             {runState.running && (
               <Pressable
                 onPress={handleEmergencyStop}
-                style={[st.toolBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)', marginRight: 6 }]}
+                style={[st.toolBtn, { backgroundColor: 'rgba(255,69,58,0.16)', borderColor: 'rgba(255,69,58,0.38)', marginRight: 6 }, glassOn && { borderRadius: 999 }]}
               >
                 <Ionicons name="hand-left" size={14} color={RED} />
                 <Text style={[st.toolBtnText, { color: RED }]}>Acil Durdur</Text>
@@ -3129,32 +3297,48 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             )}
             <Pressable
               onPress={handleCreateNew}
-              style={[st.toolBtn, { backgroundColor: ACCENT, borderColor: ACCENT, marginRight: 6 }]}
+              style={[
+                st.toolBtn,
+                { backgroundColor: ACCENT, borderColor: ACCENT, marginRight: 6 },
+                glassAccentRim,
+              ]}
             >
-              <Ionicons name="add" size={17} color={C.onAccent} />
-              <Text style={[st.toolBtnText, { color: C.onAccent }]}>Yeni Makro</Text>
+              {glassAccentGloss}
+              <Ionicons name="add" size={17} color={glassOn ? '#ffffff' : C.onAccent} />
+              <Text style={[st.toolBtnText, { color: glassOn ? '#ffffff' : C.onAccent }]}>Yeni Makro</Text>
             </Pressable>
             <Pressable
               onPress={onClose}
-              style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}
+              style={[
+                st.iconBtn,
+                { backgroundColor: glassBtnBg, borderColor: glassBorderCol },
+                glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 17, overflow: 'hidden' }],
+              ]}
             >
-              <Ionicons name="close" size={19} color={C.title} />
+              <Ionicons name="close" size={19} color={glassTitle} />
             </Pressable>
           </View>
         </View>
 
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 28 }} showsVerticalScrollIndicator={false}>
-          <Text style={[st.sectionHeader, { color: C.sub }]}>
+          <Text style={[st.sectionHeader, { color: glassSub }]}>
             KAYITLI MAKROLAR ({list.length})
           </Text>
 
           {list.length === 0 ? (
-            <View style={[st.emptyCard, { backgroundColor: C.card || C.key, borderColor: C.hairline }]}>
+            <View
+              style={[
+                st.emptyCard,
+                { backgroundColor: glassSurfaceBg, borderColor: glassBorderCol, overflow: 'hidden' },
+                glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 20 }],
+              ]}
+            >
+              {glassOn ? <GlassCardSheen radius={20} isDark={isDark} /> : null}
               <Ionicons name="git-network-outline" size={34} color={ACCENT} />
-              <Text style={{ color: C.title, fontSize: 15, fontWeight: '700', marginTop: 8 }}>
+              <Text style={{ color: glassTitle, fontSize: 15, fontWeight: '700', marginTop: 8 }}>
                 Henüz kayıtlı bir makronuz yok
               </Text>
-              <Text style={{ color: C.sub, fontSize: 12.5, textAlign: 'center', marginTop: 4, maxWidth: 340 }}>
+              <Text style={{ color: glassSub, fontSize: 12.5, textAlign: 'center', marginTop: 4, maxWidth: 340 }}>
                 “+ Yeni Makro” butonuna dokunarak sıfırdan bir Blueprint akışı tasarlayın veya aşağıdaki hazır şablonlardan birini açın.
               </Text>
             </View>
@@ -3174,13 +3358,19 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                   style={[
                     st.macroRow,
                     {
-                      backgroundColor: C.card || C.key,
-                      borderColor: isActive ? '#22c55e' : C.hairline,
+                      backgroundColor: glassSurfaceBg,
+                      borderColor: isActive ? '#22c55e' : glassBorderCol,
                       flexDirection: compact ? 'column' : 'row',
                       alignItems: compact ? 'stretch' : 'center',
+                      overflow: 'hidden',
                     },
+                    glassOn && [
+                      { borderRadius: 18 },
+                      !isActive && getLiquidGlassBorder(isDark),
+                    ],
                   ]}
                 >
+                  {glassOn ? <GlassCardSheen radius={18} isDark={isDark} /> : null}
                   <Pressable
                     onPress={() => openMacroInEditor(m)}
                     style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}
@@ -3194,7 +3384,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     </View>
                     <View style={{ flex: 1, marginLeft: 12 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Text style={{ color: C.title, fontSize: 15.5, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>
+                        <Text style={{ color: glassTitle, fontSize: 15.5, fontWeight: '800', flexShrink: 1 }} numberOfLines={1}>
                           {m.name}
                         </Text>
                         {hasInfinite && (
@@ -3270,26 +3460,29 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             style={[
               st.macroRow,
               {
-                backgroundColor: C.card || C.key,
-                borderColor: tplOpen ? ACCENT : C.hairline,
+                backgroundColor: glassSurfaceBg,
+                borderColor: tplOpen ? ACCENT : glassBorderCol,
                 marginTop: 18,
                 flexDirection: 'row',
                 alignItems: 'center',
+                overflow: 'hidden',
               },
+              glassOn && [{ borderRadius: 18 }, !tplOpen && getLiquidGlassBorder(isDark)],
             ]}
           >
+            {glassOn ? <GlassCardSheen radius={18} isDark={isDark} /> : null}
             <View style={[st.macroIconBox, { backgroundColor: ACCENT + '22', borderColor: ACCENT }]}>
               <Ionicons name="sparkles-outline" size={22} color={ACCENT} />
             </View>
             <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={{ color: C.title, fontSize: 15, fontWeight: '800' }}>
+              <Text style={{ color: glassTitle, fontSize: 15, fontWeight: '800' }}>
                 Hazır Şablonlar ({STARTER_TEMPLATES.length})
               </Text>
-              <Text style={{ color: C.sub, fontSize: 12, marginTop: 2 }}>
+              <Text style={{ color: glassSub, fontSize: 12, marginTop: 2 }}>
                 Tek dokunuşla kaydedip düzenleyiciyi aç
               </Text>
             </View>
-            <Ionicons name={tplOpen ? 'chevron-up' : 'chevron-down'} size={20} color={C.title} />
+            <Ionicons name={tplOpen ? 'chevron-up' : 'chevron-down'} size={20} color={glassTitle} />
           </Pressable>
 
           {tplOpen && (
@@ -3305,17 +3498,23 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                   <Pressable
                     key={g}
                     onPress={() => setTplGroup(g)}
-                    style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 7,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      marginRight: 8,
-                      backgroundColor: on ? ACCENT : C.subtle,
-                      borderColor: on ? ACCENT : C.hairline,
-                    }}
+                    style={[
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 7,
+                        borderRadius: 999,
+                        borderWidth: 1,
+                        marginRight: 8,
+                        backgroundColor: on ? ACCENT : glassBtnBg,
+                        borderColor: on ? ACCENT : glassBorderCol,
+                        overflow: 'hidden',
+                      },
+                      glassOn && !on && getLiquidGlassBorder(isDark),
+                      glassOn && on && glassAccentRim,
+                    ]}
                   >
-                    <Text style={{ color: on ? C.onAccent : C.title, fontSize: 12, fontWeight: '700' }}>{g}</Text>
+                    {glassOn && on ? glassAccentGloss : null}
+                    <Text style={{ color: on ? (glassOn ? '#ffffff' : C.onAccent) : glassTitle, fontSize: 12, fontWeight: '700' }}>{g}</Text>
                   </Pressable>
                 );
               })}
@@ -3328,20 +3527,23 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               style={[
                 st.macroRow,
                 {
-                  backgroundColor: C.card || C.key,
-                  borderColor: C.hairline,
+                  backgroundColor: glassSurfaceBg,
+                  borderColor: glassBorderCol,
                   flexDirection: compact ? 'column' : 'row',
                   alignItems: compact ? 'stretch' : 'center',
+                  overflow: 'hidden',
                 },
+                glassOn && [{ borderRadius: 18 }, getLiquidGlassBorder(isDark)],
               ]}
             >
+              {glassOn ? <GlassCardSheen radius={18} isDark={isDark} /> : null}
               <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
                 <View style={[st.macroIconBox, { backgroundColor: tpl.color + '22', borderColor: tpl.color }]}>
                   <Ionicons name={tpl.icon} size={22} color={tpl.color} />
                 </View>
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Text style={{ color: C.title, fontSize: 15, fontWeight: '800', marginRight: 8 }}>{tpl.name}</Text>
+                    <Text style={{ color: glassTitle, fontSize: 15, fontWeight: '800', marginRight: 8 }}>{tpl.name}</Text>
                     <View
                       style={{
                         paddingHorizontal: 8,
@@ -3362,15 +3564,15 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                           borderRadius: 999,
                           borderWidth: 1,
                           marginLeft: 6,
-                          backgroundColor: C.subtle,
-                          borderColor: C.hairline,
+                          backgroundColor: glassBtnBg,
+                          borderColor: glassBorderCol,
                         }}
                       >
-                        <Text style={{ color: C.sub, fontSize: 10, fontWeight: '700' }}>∞ Toggle</Text>
+                        <Text style={{ color: glassSub, fontSize: 10, fontWeight: '700' }}>∞ Toggle</Text>
                       </View>
                     )}
                   </View>
-                  <Text style={{ color: C.sub, fontSize: 12, marginTop: 2 }}>{tpl.desc}</Text>
+                  <Text style={{ color: glassSub, fontSize: 12, marginTop: 2 }}>{tpl.desc}</Text>
                 </View>
               </View>
               <Pressable
@@ -3383,9 +3585,22 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     alignSelf: compact ? 'flex-end' : 'center',
                     marginTop: compact ? 10 : 0,
                     marginLeft: compact ? 0 : 10,
+                    overflow: 'hidden',
+                  },
+                  glassOn && {
+                    borderRadius: 999,
+                    borderWidth: 1.25,
+                    borderTopColor: 'rgba(255,255,255,0.72)',
+                    borderLeftColor: 'rgba(255,255,255,0.44)',
+                    shadowColor: tpl.color,
+                    shadowOpacity: isDark ? 0.5 : 0.3,
+                    shadowRadius: 10,
+                    shadowOffset: { width: 0, height: 3 },
+                    elevation: 5,
                   },
                 ]}
               >
+                {glassOn ? glassAccentGloss : null}
                 <Ionicons name="sparkles-outline" size={14} color="#ffffff" />
                 <Text style={[st.rowBtnText, { color: '#ffffff' }]}>Şablonu Aç</Text>
               </Pressable>
@@ -3420,22 +3635,37 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           style={[
             st.editorHeader,
             {
-              borderBottomColor: C.hairline,
-              backgroundColor: C.rail || C.card || C.bg,
+              borderBottomColor: glassBorderCol,
+              backgroundColor: glassOn
+                ? isDark
+                  ? 'rgba(14,18,28,0.84)'
+                  : 'rgba(248,250,255,0.88)'
+                : C.rail || C.card || C.bg,
               flexDirection: compactToolbar ? 'column' : 'row',
               alignItems: compactToolbar ? 'stretch' : 'center',
+              overflow: 'hidden',
             },
           ]}
         >
+          {glassOn ? (
+            <>
+              <BlurView intensity={isDark ? 68 : 76} tint={blurTint} style={StyleSheet.absoluteFill} pointerEvents="none" />
+              <GlassCardSheen radius={0} isDark={isDark} />
+            </>
+          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', flex: compactToolbar ? 0 : 1 }}>
             <Pressable
               onPress={() => {
                 setConnectFrom(null);
                 setViewMode('library');
               }}
-              style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.hairline, marginRight: 8 }]}
+              style={[
+                st.iconBtn,
+                { backgroundColor: glassBtnBg, borderColor: glassBorderCol, marginRight: 8 },
+                glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 17, overflow: 'hidden' }],
+              ]}
             >
-              <Ionicons name="arrow-back" size={18} color={C.title} />
+              <Ionicons name="arrow-back" size={18} color={glassTitle} />
             </Pressable>
 
             <Pressable
@@ -3456,21 +3686,28 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               )}
             </Pressable>
 
-            <TextInput
-              style={[
-                st.nameInput,
-                {
-                  color: C.title,
-                  borderColor: C.hairline,
-                  backgroundColor: C.key,
-                },
-              ]}
-              value={draft.name}
-              onChangeText={(v) => setDraft((p) => (p ? { ...p, name: v } : p))}
-              placeholder="Makro adı"
-              placeholderTextColor={C.dim}
-              maxLength={45}
-            />
+            <View style={{ flex: 1, overflow: 'hidden', borderRadius: glassOn ? 14 : 12 }}>
+              {glassOn ? glassInputGlints : null}
+              <TextInput
+                style={[
+                  st.nameInput,
+                  {
+                    flex: 0,
+                    width: '100%',
+                    color: glassTitle,
+                    borderColor: glassBorderCol,
+                    backgroundColor: glassInputBg,
+                    borderRadius: glassOn ? 14 : 12,
+                  },
+                  glassOn && getLiquidGlassBorder(isDark),
+                ]}
+                value={draft.name}
+                onChangeText={(v) => setDraft((p) => (p ? { ...p, name: v } : p))}
+                placeholder="Makro adı"
+                placeholderTextColor={glassSub}
+                maxLength={45}
+              />
+            </View>
           </View>
 
           <View
@@ -3483,15 +3720,29 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           >
             <Pressable
               onPress={handleTestDraft}
-              style={[st.toolBtn, { backgroundColor: '#16a34a', borderColor: '#16a34a' }]}
+              style={[
+                st.toolBtn,
+                { backgroundColor: '#16a34a', borderColor: '#16a34a', overflow: 'hidden' },
+                glassOn && {
+                  borderRadius: 999,
+                  borderWidth: 1.25,
+                  borderTopColor: 'rgba(255,255,255,0.72)',
+                  borderLeftColor: 'rgba(255,255,255,0.42)',
+                },
+              ]}
             >
+              {glassOn ? glassAccentGloss : null}
               <Ionicons name="play" size={14} color="#ffffff" />
               <Text style={[st.toolBtnText, { color: '#ffffff' }]}>Test Et</Text>
             </Pressable>
 
             <Pressable
               onPress={handleEmergencyStop}
-              style={[st.toolBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)', marginLeft: 6 }]}
+              style={[
+                st.toolBtn,
+                { backgroundColor: 'rgba(255,69,58,0.16)', borderColor: 'rgba(255,69,58,0.38)', marginLeft: 6 },
+                glassOn && { borderRadius: 999 },
+              ]}
             >
               <Ionicons name="hand-left" size={14} color={RED} />
               <Text style={[st.toolBtnText, { color: RED }]}>Acil Durdur</Text>
@@ -3499,10 +3750,15 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
             <Pressable
               onPress={handleSaveDraft}
-              style={[st.toolBtn, { backgroundColor: ACCENT, borderColor: ACCENT, marginLeft: 6 }]}
+              style={[
+                st.toolBtn,
+                { backgroundColor: ACCENT, borderColor: ACCENT, marginLeft: 6 },
+                glassAccentRim,
+              ]}
             >
-              <Ionicons name="save-outline" size={15} color={C.onAccent} />
-              <Text style={[st.toolBtnText, { color: C.onAccent }]}>Kaydet</Text>
+              {glassAccentGloss}
+              <Ionicons name="save-outline" size={15} color={glassOn ? '#ffffff' : C.onAccent} />
+              <Text style={[st.toolBtnText, { color: glassOn ? '#ffffff' : C.onAccent }]}>Kaydet</Text>
             </Pressable>
           </View>
         </View>
@@ -3669,10 +3925,15 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
             <Pressable
               onPress={() => setDrawerOpen(true)}
-              style={[st.addNodeFab, { backgroundColor: ACCENT }]}
+              style={[
+                st.addNodeFab,
+                { backgroundColor: ACCENT },
+                glassAccentRim,
+              ]}
             >
-              <Ionicons name="add-circle" size={19} color={C.onAccent} />
-              <Text style={{ color: C.onAccent, fontSize: 13.5, fontWeight: '800', marginLeft: 6 }}>
+              {glassAccentGloss}
+              <Ionicons name="add-circle" size={19} color={glassOn ? '#ffffff' : C.onAccent} />
+              <Text style={{ color: glassOn ? '#ffffff' : C.onAccent, fontSize: 13.5, fontWeight: '800', marginLeft: 6 }}>
                 + Düğüm Ekle
               </Text>
             </Pressable>
@@ -3680,30 +3941,65 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         </View>
 
         {drawerOpen && (
-          <View style={st.sheetOverlay}>
+          <View style={[st.sheetOverlay, glassOn && { backgroundColor: 'transparent' }]}>
+            {glassSheetBackdrop}
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawerOpen(false)} />
-            <View style={[st.sheetCard, { backgroundColor: C.card, borderColor: C.hairline }]}>
-              <View style={[st.sheetHead, { borderBottomColor: C.hairline }]}>
-                <Text style={{ color: C.title, fontSize: 16, fontWeight: '700', flex: 1 }}>
+            <View
+              style={[
+                st.sheetCard,
+                {
+                  backgroundColor: glassOn ? 'transparent' : C.card,
+                  borderColor: glassOn ? undefined : C.hairline,
+                  borderRadius: glassOn ? 24 : 20,
+                },
+                glassOn && [
+                  getLiquidGlassBorder(isDark),
+                  {
+                    shadowColor: '#000000',
+                    shadowOpacity: isDark ? 0.68 : 0.28,
+                    shadowRadius: 32,
+                    shadowOffset: { width: 0, height: 18 },
+                    elevation: 20,
+                  },
+                ],
+              ]}
+            >
+              {glassSheetLayers}
+              <View style={[st.sheetHead, { borderBottomColor: glassBorderCol }]}>
+                <Text style={{ color: glassTitle, fontSize: 16, fontWeight: '700', flex: 1 }}>
                   Tuvale Düğüm Ekle
                 </Text>
-                <Pressable onPress={() => setDrawerOpen(false)} style={[st.iconBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}>
-                  <Ionicons name="close" size={18} color={C.title} />
+                <Pressable
+                  onPress={() => setDrawerOpen(false)}
+                  style={[
+                    st.iconBtn,
+                    { backgroundColor: glassBtnBg, borderColor: glassBorderCol },
+                    glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 17, overflow: 'hidden' }],
+                  ]}
+                >
+                  <Ionicons name="close" size={18} color={glassTitle} />
                 </Pressable>
               </View>
 
-              <View style={[st.searchBox, { backgroundColor: C.key, borderColor: C.hairline, marginTop: 10 }]}>
-                <Ionicons name="search-outline" size={16} color={C.sub} />
+              <View
+                style={[
+                  st.searchBox,
+                  { backgroundColor: glassInputBg, borderColor: glassBorderCol, marginTop: 10, overflow: 'hidden' },
+                  glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 14 }],
+                ]}
+              >
+                {glassInputGlints}
+                <Ionicons name="search-outline" size={16} color={glassSub} />
                 <TextInput
-                  style={[st.searchInput, { color: C.title }]}
+                  style={[st.searchInput, { color: glassTitle }]}
                   value={drawerSearch}
                   onChangeText={setDrawerSearch}
                   placeholder="Düğüm ara..."
-                  placeholderTextColor={C.dim}
+                  placeholderTextColor={glassSub}
                 />
                 {drawerSearch ? (
                   <Pressable onPress={() => setDrawerSearch('')}>
-                    <Ionicons name="close-circle" size={16} color={C.sub} />
+                    <Ionicons name="close-circle" size={16} color={glassSub} />
                   </Pressable>
                 ) : null}
               </View>
@@ -3719,13 +4015,21 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                         style={[
                           st.catTab,
                           {
-                            backgroundColor: active ? cat.color : C.subtle,
-                            borderColor: active ? cat.color : C.hairline,
+                            backgroundColor: active ? cat.color : glassBtnBg,
+                            borderColor: active ? cat.color : glassBorderCol,
+                            overflow: 'hidden',
                           },
+                          glassOn && !active && getLiquidGlassBorder(isDark),
+                          glassOn &&
+                            active && {
+                              borderTopColor: 'rgba(255,255,255,0.72)',
+                              borderLeftColor: 'rgba(255,255,255,0.44)',
+                            },
                         ]}
                       >
-                        <Ionicons name={cat.icon} size={15} color={active ? '#ffffff' : C.sub} />
-                        <Text style={{ color: active ? '#ffffff' : C.text, fontSize: 12.5, fontWeight: '700', marginLeft: 6 }}>
+                        {glassOn && active ? glassAccentGloss : null}
+                        <Ionicons name={cat.icon} size={15} color={active ? '#ffffff' : glassSub} />
+                        <Text style={{ color: active ? '#ffffff' : glassText, fontSize: 12.5, fontWeight: '700', marginLeft: 6 }}>
                           {cat.title}
                         </Text>
                       </Pressable>
@@ -3736,7 +4040,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 12, paddingTop: dq ? 10 : 0 }}>
                 {drawerNodes.length === 0 ? (
-                  <Text style={{ color: C.dim, fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
+                  <Text style={{ color: glassSub, fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
                     Aramanızla eşleşen düğüm bulunamadı.
                   </Text>
                 ) : (
@@ -3748,18 +4052,21 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                         style={[
                           st.drawerNodeItem,
                           {
-                            backgroundColor: C.key,
-                            borderColor: C.hairline,
+                            backgroundColor: glassSurfaceBg,
+                            borderColor: glassBorderCol,
                             width: r.width > 560 ? '48.8%' : '100%',
+                            overflow: 'hidden',
                           },
+                          glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 16 }],
                         ]}
                       >
+                        {glassOn ? <GlassCardSheen radius={16} isDark={isDark} /> : null}
                         <View style={[st.drawerNodeBadge, { backgroundColor: d.color }]}>
                           <Ionicons name={d.icon} size={18} color="#ffffff" />
                         </View>
                         <View style={{ flex: 1, marginLeft: 10 }}>
-                          <Text style={{ color: C.title, fontSize: 14, fontWeight: '800' }}>{d.title}</Text>
-                          <Text style={{ color: C.sub, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>
+                          <Text style={{ color: glassTitle, fontSize: 14, fontWeight: '800' }}>{d.title}</Text>
+                          <Text style={{ color: glassSub, fontSize: 11.5, marginTop: 1 }} numberOfLines={1}>
                             {getNodeSubtitle({ type: d.type, params: d.defaultParams })}
                           </Text>
                         </View>
@@ -3774,10 +4081,31 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         )}
 
         {inspectorNode && (
-          <View style={st.sheetOverlay}>
+          <View style={[st.sheetOverlay, glassOn && { backgroundColor: 'transparent' }]}>
+            {glassSheetBackdrop}
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setInspectorNodeId(null)} />
-            <View style={[st.sheetCard, { backgroundColor: C.card, borderColor: C.hairline }]}>
-              <View style={[st.sheetHead, { borderBottomColor: C.hairline }]}>
+            <View
+              style={[
+                st.sheetCard,
+                {
+                  backgroundColor: glassOn ? 'transparent' : C.card,
+                  borderColor: glassOn ? undefined : C.hairline,
+                  borderRadius: glassOn ? 24 : 20,
+                },
+                glassOn && [
+                  getLiquidGlassBorder(isDark),
+                  {
+                    shadowColor: '#000000',
+                    shadowOpacity: isDark ? 0.68 : 0.28,
+                    shadowRadius: 32,
+                    shadowOffset: { width: 0, height: 18 },
+                    elevation: 20,
+                  },
+                ],
+              ]}
+            >
+              {glassSheetLayers}
+              <View style={[st.sheetHead, { borderBottomColor: glassBorderCol }]}>
                 <View
                   style={[
                     st.drawerNodeBadge,
@@ -3790,14 +4118,15 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                     color="#ffffff"
                   />
                 </View>
-                <Text style={{ color: C.title, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>
+                <Text style={{ color: glassTitle, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>
                   {(NODE_DEFS[inspectorNode.type] || NODE_DEFS.delay).title} Ayarları
                 </Text>
                 <Pressable
                   onPress={() => setInspectorNodeId(null)}
-                  style={[st.toolBtn, { backgroundColor: ACCENT, borderColor: ACCENT }]}
+                  style={[st.toolBtn, { backgroundColor: ACCENT, borderColor: ACCENT }, glassAccentRim]}
                 >
-                  <Text style={[st.toolBtnText, { color: C.onAccent, marginLeft: 0 }]}>Tamam</Text>
+                  {glassAccentGloss}
+                  <Text style={[st.toolBtnText, { color: glassOn ? '#ffffff' : C.onAccent, marginLeft: 0 }]}>Tamam</Text>
                 </Pressable>
               </View>
 
@@ -3805,17 +4134,25 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 {renderInspectorFields()}
 
                 {inspectorNode.type !== 'start' && (
-                  <View style={[st.inspectorFooter, { borderTopColor: C.hairline }]}>
+                  <View style={[st.inspectorFooter, { borderTopColor: glassBorderCol }]}>
                     <Pressable
                       onPress={duplicateInspectorNode}
-                      style={[st.rowBtn, { backgroundColor: C.subtle, borderColor: C.hairline }]}
+                      style={[
+                        st.rowBtn,
+                        { backgroundColor: glassBtnBg, borderColor: glassBorderCol },
+                        glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 999 }],
+                      ]}
                     >
-                      <Ionicons name="copy-outline" size={15} color={C.title} />
-                      <Text style={[st.rowBtnText, { color: C.title }]}>Düğümü Kopyala</Text>
+                      <Ionicons name="copy-outline" size={15} color={glassTitle} />
+                      <Text style={[st.rowBtnText, { color: glassTitle }]}>Düğümü Kopyala</Text>
                     </Pressable>
                     <Pressable
                       onPress={deleteInspectorNode}
-                      style={[st.rowBtn, { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)' }]}
+                      style={[
+                        st.rowBtn,
+                        { backgroundColor: 'rgba(255,69,58,0.16)', borderColor: 'rgba(255,69,58,0.38)' },
+                        glassOn && { borderRadius: 999 },
+                      ]}
                     >
                       <Ionicons name="trash-outline" size={15} color={RED} />
                       <Text style={[st.rowBtnText, { color: RED }]}>Düğümü Sil</Text>
@@ -3828,18 +4165,40 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         )}
 
         {metaSheetOpen && (
-          <View style={st.sheetOverlay}>
+          <View style={[st.sheetOverlay, glassOn && { backgroundColor: 'transparent' }]}>
+            {glassSheetBackdrop}
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setMetaSheetOpen(false)} />
-            <View style={[st.sheetCard, { backgroundColor: C.card, borderColor: C.hairline }]}>
-              <View style={[st.sheetHead, { borderBottomColor: C.hairline }]}>
-                <Text style={{ color: C.title, fontSize: 16, fontWeight: '700', flex: 1 }}>
+            <View
+              style={[
+                st.sheetCard,
+                {
+                  backgroundColor: glassOn ? 'transparent' : C.card,
+                  borderColor: glassOn ? undefined : C.hairline,
+                  borderRadius: glassOn ? 24 : 20,
+                },
+                glassOn && [
+                  getLiquidGlassBorder(isDark),
+                  {
+                    shadowColor: '#000000',
+                    shadowOpacity: isDark ? 0.68 : 0.28,
+                    shadowRadius: 32,
+                    shadowOffset: { width: 0, height: 18 },
+                    elevation: 20,
+                  },
+                ],
+              ]}
+            >
+              {glassSheetLayers}
+              <View style={[st.sheetHead, { borderBottomColor: glassBorderCol }]}>
+                <Text style={{ color: glassTitle, fontSize: 16, fontWeight: '700', flex: 1 }}>
                   Makro Özellikleri
                 </Text>
                 <Pressable
                   onPress={() => setMetaSheetOpen(false)}
-                  style={[st.toolBtn, { backgroundColor: ACCENT, borderColor: ACCENT }]}
+                  style={[st.toolBtn, { backgroundColor: ACCENT, borderColor: ACCENT }, glassAccentRim]}
                 >
-                  <Text style={[st.toolBtnText, { color: C.onAccent, marginLeft: 0 }]}>Tamam</Text>
+                  {glassAccentGloss}
+                  <Text style={[st.toolBtnText, { color: glassOn ? '#ffffff' : C.onAccent, marginLeft: 0 }]}>Tamam</Text>
                 </Pressable>
               </View>
               <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingVertical: 12 }}>

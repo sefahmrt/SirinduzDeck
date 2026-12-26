@@ -8,7 +8,8 @@ import {
   View,
 } from 'react-native';
 import { Pressable } from '../components/Press';
-import { GlassCardSheen } from '../components/LiquidGlass';
+import { GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from '../themes/theme';
 import { PixelTexture } from '../themes/PixelBackground';
@@ -126,16 +127,48 @@ const DashWidget = React.memo(function DashWidget({
   onDragStart, onDragMove, onDragEnd, cardStyle, editing, overlay, children,
 }) {
   const { C, shape: pxShape, classicUi: isClassic, isLight } = useTheme();
+  const isLiquidGlass = Boolean(C.isLiquidGlass);
   const hasBitmapTexture = Boolean(pxShape.pixel || pxShape.skin === 'spider' || isKit(pxShape.skin));
-  const showGlassSheen = Boolean(C.isLiquidGlass && !hasBitmapTexture);
+  const showGlassSheen = Boolean(isLiquidGlass && !hasBitmapTexture);
   const glassRadius = pxShape.pixel ? 0 : isClassic ? 20 : pxShape.card;
   const pos = useRef(new Animated.ValueXY({ x: rect.x, y: rect.y })).current;
   const scale = useRef(new Animated.Value(1)).current;
-  const st = useRef({ active: false, timer: null, startX: 0, startY: 0, scroll0: 0, g: { dx: 0, dy: 0, moveY: 0 } });
+  const liftAnim = useRef(new Animated.Value(0)).current;
+  const velX = useRef(new Animated.Value(0)).current;
+  const velY = useRef(new Animated.Value(0)).current;
+  const stretchX = useRef(new Animated.Value(0)).current;
+  const stretchY = useRef(new Animated.Value(0)).current;
+  const st = useRef({
+    active: false,
+    timer: null,
+    idleTimer: null,
+    startX: 0,
+    startY: 0,
+    scroll0: 0,
+    lastDx: 0,
+    lastDy: 0,
+    lastT: 0,
+    smVx: 0,
+    smVy: 0,
+    smSx: 0,
+    smSy: 0,
+    g: { dx: 0, dy: 0, moveY: 0 },
+  });
   const rectRef = useRef(rect);
   rectRef.current = rect;
   const cb = useRef({});
-  cb.current = { onDragStart, onDragMove, onDragEnd, locked, haptics, scrollGet, registerUpdate, editing };
+  cb.current = { onDragStart, onDragMove, onDragEnd, locked, haptics, scrollGet, registerUpdate, editing, isLiquidGlass };
+
+  const fluid = useMemo(() => ({
+    liftScale: liftAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.045] }),
+    scaleX: stretchX.interpolate({ inputRange: [-0.08, 0, 0.08], outputRange: [0.92, 1, 1.08], extrapolate: 'clamp' }),
+    scaleY: stretchY.interpolate({ inputRange: [-0.08, 0, 0.08], outputRange: [0.92, 1, 1.08], extrapolate: 'clamp' }),
+    rotate: velX.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-5.5deg', '0deg', '5.5deg'], extrapolate: 'clamp' }),
+    sheenX: velX.interpolate({ inputRange: [-1, 1], outputRange: [-12, 12], extrapolate: 'clamp' }),
+    sheenY: velY.interpolate({ inputRange: [-1, 1], outputRange: [-12, 12], extrapolate: 'clamp' }),
+    sheenOpacity: liftAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+    rimOpacity: liftAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 0.85], extrapolate: 'clamp' }),
+  }), [liftAnim, velX, velY, stretchX, stretchY]);
 
   useEffect(() => {
     if (!st.current.active) {
@@ -148,7 +181,10 @@ const DashWidget = React.memo(function DashWidget({
     }
   }, [rect.x, rect.y, pos]);
 
-  useEffect(() => () => clearTimeout(st.current.timer), []);
+  useEffect(() => () => {
+    clearTimeout(st.current.timer);
+    clearTimeout(st.current.idleTimer);
+  }, []);
 
   const update = () => {
     const t = st.current;
@@ -163,11 +199,26 @@ const DashWidget = React.memo(function DashWidget({
   const finish = () => {
     const t = st.current;
     clearTimeout(t.timer);
+    clearTimeout(t.idleTimer);
     if (!t.active) return;
     t.active = false;
+    t.smVx = 0;
+    t.smVy = 0;
+    t.smSx = 0;
+    t.smSy = 0;
     cb.current.registerUpdate(null);
     const target = cb.current.onDragEnd(id) || rectRef.current;
-    Animated.spring(scale, { toValue: 1, useNativeDriver: true, friction: 7 }).start();
+    if (cb.current.isLiquidGlass) {
+      Animated.parallel([
+        Animated.spring(liftAnim, { toValue: 0, useNativeDriver: true, tension: 165, friction: 8 }),
+        Animated.spring(velX, { toValue: 0, useNativeDriver: true, tension: 165, friction: 8 }),
+        Animated.spring(velY, { toValue: 0, useNativeDriver: true, tension: 165, friction: 8 }),
+        Animated.spring(stretchX, { toValue: 0, useNativeDriver: true, tension: 165, friction: 8 }),
+        Animated.spring(stretchY, { toValue: 0, useNativeDriver: true, tension: 165, friction: 8 }),
+      ]).start();
+    } else {
+      Animated.spring(scale, { toValue: 1, useNativeDriver: true, friction: 7 }).start();
+    }
     Animated.spring(pos, {
       toValue: { x: target.x, y: target.y },
       useNativeDriver: true,
@@ -190,10 +241,26 @@ const DashWidget = React.memo(function DashWidget({
           t.startX = rectRef.current.x;
           t.startY = rectRef.current.y;
           t.scroll0 = cb.current.scrollGet();
+          t.lastDx = 0;
+          t.lastDy = 0;
+          t.lastT = Date.now();
+          t.smVx = 0;
+          t.smVy = 0;
+          t.smSx = 0;
+          t.smSy = 0;
           t.g = { dx: 0, dy: 0, moveY: 0 };
+          clearTimeout(t.idleTimer);
           pos.stopAnimation();
           if (cb.current.haptics) Haptics.selectionAsync().catch(() => {});
-          Animated.spring(scale, { toValue: 1.04, useNativeDriver: true, friction: 6 }).start();
+          if (cb.current.isLiquidGlass) {
+            velX.setValue(0);
+            velY.setValue(0);
+            stretchX.setValue(0);
+            stretchY.setValue(0);
+            Animated.spring(liftAnim, { toValue: 1, useNativeDriver: true, tension: 210, friction: 14 }).start();
+          } else {
+            Animated.spring(scale, { toValue: 1.04, useNativeDriver: true, friction: 6 }).start();
+          }
           cb.current.registerUpdate(update);
           cb.current.onDragStart(id);
         }, cb.current.editing ? 130 : 340);
@@ -205,6 +272,45 @@ const DashWidget = React.memo(function DashWidget({
           return;
         }
         t.g = { dx: g.dx, dy: g.dy, moveY: g.moveY };
+        if (cb.current.isLiquidGlass) {
+          const now = Date.now();
+          const dt = Math.max(8, Math.min(64, now - (t.lastT || now)));
+          const instVx = (g.dx - t.lastDx) / dt;
+          const instVy = (g.dy - t.lastDy) / dt;
+          t.lastDx = g.dx;
+          t.lastDy = g.dy;
+          t.lastT = now;
+          const rawVx = instVx * 0.55 + (g.vx || 0) * 0.45;
+          const rawVy = instVy * 0.55 + (g.vy || 0) * 0.45;
+          const nx = Math.max(-1, Math.min(1, rawVx / 1.45));
+          const ny = Math.max(-1, Math.min(1, rawVy / 1.45));
+          t.smVx += (nx - t.smVx) * 0.28;
+          t.smVy += (ny - t.smVy) * 0.28;
+          const ax = Math.abs(t.smVx);
+          const ay = Math.abs(t.smVy);
+          const targetSx = Math.max(-0.055, Math.min(0.08, ax * 0.08 - ay * 0.055));
+          const targetSy = Math.max(-0.055, Math.min(0.08, ay * 0.08 - ax * 0.055));
+          t.smSx += (targetSx - t.smSx) * 0.34;
+          t.smSy += (targetSy - t.smSy) * 0.34;
+          velX.setValue(t.smVx);
+          velY.setValue(t.smVy);
+          stretchX.setValue(t.smSx);
+          stretchY.setValue(t.smSy);
+          clearTimeout(t.idleTimer);
+          t.idleTimer = setTimeout(() => {
+            if (!st.current.active || !cb.current.isLiquidGlass) return;
+            st.current.smVx = 0;
+            st.current.smVy = 0;
+            st.current.smSx = 0;
+            st.current.smSy = 0;
+            Animated.parallel([
+              Animated.spring(velX, { toValue: 0, useNativeDriver: true, tension: 150, friction: 8.5 }),
+              Animated.spring(velY, { toValue: 0, useNativeDriver: true, tension: 150, friction: 8.5 }),
+              Animated.spring(stretchX, { toValue: 0, useNativeDriver: true, tension: 150, friction: 8.5 }),
+              Animated.spring(stretchY, { toValue: 0, useNativeDriver: true, tension: 150, friction: 8.5 }),
+            ]).start();
+          }, 65);
+        }
         update();
       },
       onPanResponderRelease: finish,
@@ -213,33 +319,97 @@ const DashWidget = React.memo(function DashWidget({
   ).current;
 
   const innerPad = StyleSheet.flatten(cardStyle).padding || 0;
+  const innerTransform = isLiquidGlass
+    ? [
+        { scale: fluid.liftScale },
+        { scaleX: fluid.scaleX },
+        { scaleY: fluid.scaleY },
+        { rotate: fluid.rotate },
+      ]
+    : [{ scale }];
+
+  const sheenColors = isLight
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.48)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)'];
 
   return (
     <Animated.View
       style={[
-        cardStyle,
         {
-          padding: 0,
           position: 'absolute',
           left: 0,
           top: 0,
           width: rect.w,
           height: rect.h,
-          zIndex: dragging ? 20 : 2,
-          opacity: dragging ? 0.94 : 1,
-          transform: [{ translateX: pos.x }, { translateY: pos.y }, { scale }],
+          zIndex: dragging ? (isLiquidGlass ? 30 : 20) : 2,
+          transform: [{ translateX: pos.x }, { translateY: pos.y }],
         },
-        dragging && { elevation: 16 },
+        dragging && isLiquidGlass && {
+          shadowColor: isLight ? '#0F172A' : '#000000',
+          shadowOpacity: isLight ? 0.22 : 0.58,
+          shadowRadius: 24,
+          shadowOffset: { width: 0, height: 14 },
+        },
       ]}
     >
-      {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
-      {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
-      {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
-      {showGlassSheen ? <GlassCardSheen radius={glassRadius} isDark={!isLight} /> : null}
-      <View {...pan.panHandlers} pointerEvents={editing ? 'box-only' : 'auto'} style={{ flex: 1, padding: innerPad }}>
-        {children}
-      </View>
-      {overlay}
+      <Animated.View
+        style={[
+          cardStyle,
+          {
+            flex: 1,
+            padding: 0,
+            opacity: dragging ? (isLiquidGlass ? 0.97 : 0.94) : 1,
+            transform: innerTransform,
+          },
+          dragging && { elevation: isLiquidGlass ? 20 : 16 },
+        ]}
+      >
+        {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
+        {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
+        {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
+        {showGlassSheen ? <GlassCardSheen radius={glassRadius} isDark={!isLight} /> : null}
+        <View {...pan.panHandlers} pointerEvents={editing ? 'box-only' : 'auto'} style={{ flex: 1, padding: innerPad }}>
+          {children}
+        </View>
+        {showGlassSheen && dragging ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, overflow: 'hidden' }]}>
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: -16,
+                bottom: -16,
+                left: -16,
+                right: -16,
+                opacity: fluid.sheenOpacity,
+                transform: [{ translateX: fluid.sheenX }, { translateY: fluid.sheenY }],
+              }}
+            >
+              <LinearGradient
+                pointerEvents="none"
+                colors={sheenColors}
+                locations={[0.08, 0.42, 0.64, 0.92]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  borderRadius: glassRadius,
+                  borderWidth: 1.5,
+                  borderColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.6)',
+                  opacity: fluid.rimOpacity,
+                },
+              ]}
+            />
+          </View>
+        ) : null}
+        {overlay}
+      </Animated.View>
     </Animated.View>
   );
 });
@@ -284,11 +454,13 @@ const Home = React.memo(function Home({
         ...surface(appTheme, classicUi ? 20 : shape.card),
         ...(C.isLiquidGlass && !hasBitmapTexture
           ? {
-              borderWidth: 1,
-              borderTopColor: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.28)',
-              borderLeftColor: isLight ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.18)',
-              borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.14)',
-              borderBottomColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.2)',
+              backgroundColor: isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.66)',
+              ...getLiquidGlassBorder(!isLight),
+              shadowColor: isLight ? '#0F172A' : '#000000',
+              shadowOpacity: isLight ? 0.08 : 0.42,
+              shadowRadius: 14,
+              shadowOffset: { width: 0, height: 6 },
+              elevation: 5,
             }
           : classicUi
             ? { borderWidth: 1, borderColor: C.hairline }
@@ -846,7 +1018,7 @@ const Home = React.memo(function Home({
     );
   };
 
-  const themeBits = useMemo(() => ({ C, ACCENT, shape }), [C, ACCENT, shape]);
+  const themeBits = useMemo(() => ({ C, ACCENT, shape, isLight }), [C, ACCENT, shape, isLight]);
 
   const renderWidget = (id, r) => {
     const base = {
@@ -855,6 +1027,7 @@ const Home = React.memo(function Home({
       ACCENT,
       RED,
       shape,
+      isLight,
       theme: themeBits,
       w: r.w,
       h: r.h,
@@ -918,43 +1091,8 @@ const Home = React.memo(function Home({
         return <Wg.VolumeWidget {...base} serverUrl={serverUrl} onCmd={onCmd} />;
       case 'shortcut':
         return <Wg.ShortcutWidget {...base} cfg={settings.shortcut} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
-      case 'clipboard': {
-        const tiny = r.wUnits <= 0.5 && r.hUnits <= 0.5;
-        const wide = r.wUnits >= 2;
-        return (
-          <Pressable
-            onPress={() => onCmd('clipboard_sync', 'Pano Senkron')}
-            style={{
-              flex: 1,
-              flexDirection: wide ? 'row' : 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: tiny ? 0 : wide ? 10 : 6,
-              padding: tiny ? 4 : 10,
-            }}
-          >
-            <View
-              style={{
-                width: tiny ? 28 : 40,
-                height: tiny ? 28 : 40,
-                borderRadius: tiny ? 9 : 12,
-                backgroundColor: C.accentSoft || `${ACCENT}22`,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {renderIcon(itemMap.clipboard_sync || { id: 'clipboard_sync', icon: 'clipboard-outline' }, tiny ? 16 : 20, ACCENT)}
-            </View>
-            {!tiny && (
-              <View style={{ alignItems: wide ? 'flex-start' : 'center' }}>
-                <Text style={{ color: C.title, fontSize: 13, fontWeight: '700' }} numberOfLines={1}>
-                  Pano Senkron
-                </Text>
-              </View>
-            )}
-          </Pressable>
-        );
-      }
+      case 'clipboard':
+        return <Wg.ClipboardWidget {...base} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
       case 'quick':
       case 'power':
       case 'apps':
@@ -1033,22 +1171,69 @@ const Home = React.memo(function Home({
           contentContainerStyle={{ height: totalH }}
         >
           {ghostFrame && (
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                left: ghostFrame.x,
-                top: ghostFrame.y,
-                width: ghostFrame.w,
-                height: ghostFrame.h,
-                borderRadius: shape.pixel ? 0 : classicUi ? 20 : shape.card,
-                borderWidth: 1.5,
-                borderStyle: 'dashed',
-                borderColor: ACCENT,
-                backgroundColor: C.accentSoft || `${ACCENT}24`,
-                zIndex: 1,
-              }}
-            />
+            C.isLiquidGlass ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: ghostFrame.x,
+                  top: ghostFrame.y,
+                  width: ghostFrame.w,
+                  height: ghostFrame.h,
+                  borderRadius: shape.pixel ? 0 : classicUi ? 20 : shape.card,
+                  borderWidth: 1.5,
+                  borderColor: `${ACCENT}B8`,
+                  backgroundColor: isLight ? 'rgba(255,255,255,0.34)' : 'rgba(18,24,36,0.32)',
+                  shadowColor: ACCENT,
+                  shadowOpacity: isLight ? 0.24 : 0.44,
+                  shadowRadius: 14,
+                  shadowOffset: { width: 0, height: 0 },
+                  elevation: 4,
+                  zIndex: 1,
+                }}
+              >
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      borderRadius: Math.max(0, (shape.pixel ? 0 : classicUi ? 20 : shape.card) - 1.5),
+                      overflow: 'hidden',
+                    },
+                  ]}
+                >
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={
+                      isLight
+                        ? [`${ACCENT}26`, 'rgba(255,255,255,0.28)', `${ACCENT}14`]
+                        : [`${ACCENT}30`, 'rgba(255,255,255,0.06)', `${ACCENT}18`]
+                    }
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: ghostFrame.x,
+                  top: ghostFrame.y,
+                  width: ghostFrame.w,
+                  height: ghostFrame.h,
+                  borderRadius: shape.pixel ? 0 : classicUi ? 20 : shape.card,
+                  borderWidth: 1.5,
+                  borderStyle: 'dashed',
+                  borderColor: ACCENT,
+                  backgroundColor: C.accentSoft || `${ACCENT}24`,
+                  zIndex: 1,
+                }}
+              />
+            )
           )}
 
           {local.map((id) => {

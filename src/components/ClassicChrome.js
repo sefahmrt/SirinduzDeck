@@ -3,21 +3,35 @@ import { Animated, Easing, FlatList, ScrollView, StyleSheet, Text, View } from '
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
-import { LiquidGlass, GlassCardSheen } from './LiquidGlass';
+import { LiquidGlass, GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
+
+function withAlpha(color, alpha) {
+  const s = String(color || '').trim();
+  const hex = /^#?([0-9a-f]{6})/i.exec(s);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+  if (rgb) {
+    return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
+  }
+  return `rgba(56,189,248,${alpha})`;
+}
 
 const PRIMARY_KEYS = ['home', 'media', 'prefs'];
 
 const BOTTOM_TABS = [
-  { key: 'home', label: 'Ana Ekran', icon: 'home-outline', iconOn: 'home' },
-  { key: 'media', label: 'Çalıyor', icon: 'musical-notes-outline', iconOn: 'musical-notes' },
+  { key: 'home', label: 'Ana Sayfa', icon: 'home-outline', iconOn: 'home' },
+  { key: 'media', label: 'Oynatıcı', icon: 'musical-notes-outline', iconOn: 'musical-notes' },
   { key: 'controls', label: 'Kontroller', icon: 'grid-outline', iconOn: 'grid' },
   { key: 'prefs', label: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
 ];
 
 export const ClassicHeader = React.memo(function ClassicHeader({
-  title, connected, showBack, onBack, onSearch, searchActive,
+  connected, showBack, onBack, onSearch, searchActive, isHome, hideHomeDot, isMedia, onOpenList,
 }) {
   const { C, ACCENT, RED, isLight } = useTheme();
   const r = useResponsive();
@@ -25,6 +39,99 @@ export const ClassicHeader = React.memo(function ClassicHeader({
   const glassOn = Boolean(C.isLiquidGlass);
   const dotColor = connected ? C.green : RED;
   const dotGlow = connected ? 'rgba(48,209,88,0.28)' : 'rgba(255,69,58,0.28)';
+
+  if (isHome) {
+    if (hideHomeDot) return null;
+    return (
+      <View
+        pointerEvents="none"
+        style={[
+          cs.headerHome,
+          {
+            paddingHorizontal: compact ? 14 : 18,
+            paddingTop: r.isShortLandscape ? 8 : 12,
+            paddingBottom: 4,
+          },
+        ]}
+      >
+        <View
+          accessibilityLabel={connected ? 'Bağlı' : 'Çevrimdışı'}
+          style={[cs.homeDotHalo, { backgroundColor: dotGlow }]}
+        >
+          <View
+            style={[
+              cs.homeDot,
+              {
+                backgroundColor: dotColor,
+                shadowColor: dotColor,
+              },
+            ]}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  if (isMedia) {
+    return (
+      <View
+        pointerEvents={onOpenList ? 'box-none' : 'none'}
+        style={[
+          cs.headerMedia,
+          {
+            paddingHorizontal: compact ? 14 : 18,
+            paddingTop: r.isShortLandscape ? 4 : 8,
+            paddingBottom: 4,
+          },
+        ]}
+      >
+        {!onOpenList ? (
+          <View style={cs.listPillSpacer} />
+        ) : glassOn ? (
+          <LiquidGlass
+            radius={999}
+            isInteractive
+            isDark={!isLight}
+            style={[cs.listPillGlass, isLight ? cs.lightPillShadow : cs.darkPillShadow]}
+            contentStyle={cs.listPillGlassInner}
+          >
+            <Pressable
+              onPress={onOpenList}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Çalma listesi"
+              style={cs.listPillPress}
+            >
+              <Ionicons name="list" size={16} color={C.title} />
+              <Text style={[cs.listPillText, { color: C.title }]} numberOfLines={1}>
+                Liste
+              </Text>
+            </Pressable>
+          </LiquidGlass>
+        ) : (
+          <Pressable
+            onPress={onOpenList}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Çalma listesi"
+            style={[
+              cs.listPill,
+              isLight ? cs.lightPillShadow : cs.darkPillShadow,
+              {
+                backgroundColor: C.card,
+                borderColor: C.hairline,
+              },
+            ]}
+          >
+            <Ionicons name="list" size={16} color={C.title} />
+            <Text style={[cs.listPillText, { color: C.title }]} numberOfLines={1}>
+              Liste
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
 
   const statusContent = (
     <>
@@ -51,8 +158,8 @@ export const ClassicHeader = React.memo(function ClassicHeader({
         cs.header,
         {
           paddingHorizontal: compact ? 14 : 18,
-          paddingTop: r.isShortLandscape ? 6 : 10,
-          paddingBottom: r.isShortLandscape ? 6 : 8,
+          paddingTop: r.isShortLandscape ? 4 : 8,
+          paddingBottom: r.isShortLandscape ? 4 : 6,
         },
       ]}
     >
@@ -94,23 +201,6 @@ export const ClassicHeader = React.memo(function ClassicHeader({
             </Pressable>
           )
         ) : null}
-        <View style={cs.headerTitles}>
-          <Text style={[cs.headerKicker, { color: C.sub }]} numberOfLines={1}>
-            SirinduzDeck
-          </Text>
-          <Text
-            style={[
-              cs.headerTitle,
-              {
-                color: C.title,
-                fontSize: r.isShortLandscape ? 22 : r.fs(27, 24, 28),
-              },
-            ]}
-            numberOfLines={1}
-          >
-            {title}
-          </Text>
-        </View>
       </View>
 
       <View style={cs.headerRight}>
@@ -203,7 +293,8 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   const slideAnimRef = useRef(null);
   const stretchAnimRef = useRef(null);
   const measuredRef = useRef(false);
-  const prevIndexRef = useRef(activeIndex);
+  const prevIndexRef = useRef(null);
+  const prevSlotWRef = useRef(0);
   const iconScales = useRef(BOTTOM_TABS.map(() => new Animated.Value(1))).current;
 
   useEffect(() => {
@@ -216,18 +307,21 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   useEffect(() => {
     if (slotW <= 0) return;
     const targetX = activeIndex * slotW;
-    if (!measuredRef.current) {
+    if (!measuredRef.current || prevIndexRef.current === null) {
       measuredRef.current = true;
       prevIndexRef.current = activeIndex;
+      prevSlotWRef.current = slotW;
       indicatorX.setValue(targetX);
       stretchAnim.setValue(0);
       return;
     }
     const prevIdx = prevIndexRef.current;
-    if (prevIdx !== activeIndex) {
+    const slotChanged = Math.abs(prevSlotWRef.current - slotW) > 0.5;
+    prevSlotWRef.current = slotW;
+    if (typeof prevIdx === 'number' && prevIdx >= 0 && prevIdx !== activeIndex) {
       prevIndexRef.current = activeIndex;
       const dist = Math.min(3, Math.abs(activeIndex - prevIdx));
-      setJumpDist(dist);
+      setJumpDist((prev) => (prev === dist ? prev : dist));
 
       if (slideAnimRef.current) {
         slideAnimRef.current.stop();
@@ -240,7 +334,11 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         useNativeDriver: true,
       });
       slideAnimRef.current = slideAnim;
-      slideAnim.start();
+      slideAnim.start(({ finished }) => {
+        if (finished && slideAnimRef.current === slideAnim) {
+          slideAnimRef.current = null;
+        }
+      });
 
       if (stretchAnimRef.current) {
         stretchAnimRef.current.stop();
@@ -262,7 +360,11 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         }),
       ]);
       stretchAnimRef.current = stretchSeq;
-      stretchSeq.start();
+      stretchSeq.start(({ finished }) => {
+        if (finished && stretchAnimRef.current === stretchSeq) {
+          stretchAnimRef.current = null;
+        }
+      });
 
       const pulse = iconScales[activeIndex];
       if (pulse) {
@@ -275,7 +377,11 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
           useNativeDriver: true,
         }).start();
       }
-    } else {
+    } else if (slotChanged) {
+      if (slideAnimRef.current) {
+        slideAnimRef.current.stop();
+        slideAnimRef.current = null;
+      }
       indicatorX.setValue(targetX);
     }
   }, [activeIndex, slotW, indicatorX, stretchAnim, iconScales]);
@@ -301,27 +407,47 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   });
   const sheenOpacity = stretchAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.76, 1],
+    outputRange: [0.85, 1],
     extrapolate: 'clamp',
   });
 
   const glassOn = Boolean(C.isLiquidGlass);
-  const pillColors = isLight
-    ? ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.24)', 'rgba(255,255,255,0.06)']
-    : ['rgba(255,255,255,0.32)', 'rgba(255,255,255,0.09)', 'rgba(255,255,255,0.02)'];
+  const dockBezelColors = isLight
+    ? ['rgba(255,255,255,0.95)', 'rgba(255,255,255,0.42)', 'rgba(15,23,42,0.08)', 'rgba(255,255,255,0.78)']
+    : ['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0.34)'];
+  const dockInnerTopSheen = isLight
+    ? ['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0)'];
+  const dockInnerBottomSheen = isLight
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.34)']
+    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.11)'];
+  const pillRimColors = isLight
+    ? ['rgba(255,255,255,1)', 'rgba(255,255,255,0.52)', 'rgba(15,23,42,0.08)', 'rgba(255,255,255,0.88)']
+    : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0.45)'];
+  const pillBodyColors = isLight
+    ? ['rgba(255,255,255,0.82)', 'rgba(255,255,255,0.48)', 'rgba(255,255,255,0.68)']
+    : ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0.10)'];
+  const pillDomeTopColors = isLight
+    ? ['rgba(255,255,255,0.64)', 'rgba(255,255,255,0.16)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.24)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)'];
+  const pillDomeBottomColors = isLight
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.44)']
+    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.14)'];
 
-  const pillSurfaceStyle = glassOn
+  const pillSurfaceStyle = {
+    backgroundColor: C.accentSoft,
+    borderColor: C.hairline,
+  };
+
+  const pillGlowStyle = glassOn
     ? {
-        backgroundColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.14)',
-        borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.42)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.84)' : 'rgba(255,255,255,0.26)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.14)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.2)',
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.12 : 0.34,
+        shadowRadius: isLight ? 8 : 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 5,
       }
-    : {
-        backgroundColor: C.accentSoft,
-        borderColor: C.hairline,
-      };
+    : null;
 
   const trackContent = (
     <View style={cs.bottomTrack} onLayout={onTrackLayout}>
@@ -329,8 +455,8 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         <Animated.View
           pointerEvents="none"
           style={[
-            cs.bottomActivePill,
-            pillSurfaceStyle,
+            cs.bottomActivePillOuter,
+            pillGlowStyle,
             {
               width: slotW,
               transform: [
@@ -342,23 +468,65 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
           ]}
         >
           {glassOn ? (
-            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
-              <LinearGradient
-                pointerEvents="none"
-                colors={pillColors}
-                locations={[0, 0.45, 1]}
-                start={{ x: 0.1, y: 0 }}
-                end={{ x: 0.9, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </Animated.View>
-          ) : null}
+            <LinearGradient
+              pointerEvents="none"
+              colors={pillRimColors}
+              locations={[0, 0.34, 0.68, 1]}
+              start={{ x: 0.08, y: 0 }}
+              end={{ x: 0.92, y: 1 }}
+              style={cs.bottomActivePillBezel}
+            >
+              <View style={cs.bottomActivePillGlassBody}>
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={pillBodyColors}
+                  locations={[0, 0.5, 1]}
+                  start={{ x: 0.1, y: 0 }}
+                  end={{ x: 0.9, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { backgroundColor: withAlpha(ACCENT, isLight ? 0.06 : 0.07) },
+                  ]}
+                />
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={pillDomeTopColors}
+                    locations={[0, 0.24, 0.52]}
+                    start={{ x: 0.04, y: 0 }}
+                    end={{ x: 0.44, y: 0.56 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={pillDomeBottomColors}
+                    locations={[0.52, 0.78, 1]}
+                    start={{ x: 0.56, y: 0.46 }}
+                    end={{ x: 0.96, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                </Animated.View>
+              </View>
+            </LinearGradient>
+          ) : (
+            <View style={[cs.bottomActivePillInner, pillSurfaceStyle]} />
+          )}
         </Animated.View>
       ) : null}
 
       {BOTTOM_TABS.map((t, idx) => {
         const active = idx === activeIndex;
-        const activeColor = glassOn ? (isLight ? ACCENT : C.title) : ACCENT;
+        const activeColor = glassOn ? (isLight ? '#0F172A' : '#FFFFFF') : ACCENT;
+        const inactiveColor = glassOn
+          ? isLight
+            ? 'rgba(15,23,42,0.52)'
+            : 'rgba(255,255,255,0.62)'
+          : C.sub;
+        const iconSize = glassOn ? r.ic(22) : r.ic(20);
         return (
           <Pressable
             key={t.key}
@@ -368,15 +536,19 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             style={cs.bottomTab}
           >
             <Animated.View style={{ transform: [{ scale: iconScales[idx] }] }}>
-              <Ionicons name={active ? t.iconOn : t.icon} size={r.ic(20)} color={active ? activeColor : C.sub} />
+              <Ionicons
+                name={active ? t.iconOn : t.icon}
+                size={iconSize}
+                color={active ? activeColor : inactiveColor}
+              />
             </Animated.View>
             <Text
               style={[
                 cs.bottomLabel,
                 {
-                  color: active ? activeColor : C.sub,
-                  fontSize: r.fs(10.5, 9.5, 11.5),
-                  fontWeight: active ? '600' : '500',
+                  color: active ? activeColor : inactiveColor,
+                  fontSize: glassOn ? r.fs(11.5, 10.5, 12) : r.fs(10.5, 9.5, 11.5),
+                  fontWeight: active ? '600' : glassOn ? '400' : '500',
                 },
               ]}
               numberOfLines={1}
@@ -408,18 +580,49 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   }
 
   return (
-    <LiquidGlass
-      radius={999}
-      isInteractive
-      isDark={!isLight}
+    <View
       style={[
-        cs.bottomBar,
-        isLight ? cs.lightDockShadow : cs.darkDockShadow,
+        cs.bottomBarGlass,
+        isLight ? cs.lightGlassDockShadow : cs.darkGlassDockShadow,
       ]}
-      contentStyle={cs.bottomBarInner}
     >
-      {trackContent}
-    </LiquidGlass>
+      <LinearGradient
+        colors={dockBezelColors}
+        locations={[0, 0.34, 0.68, 1]}
+        start={{ x: 0.06, y: 0 }}
+        end={{ x: 0.94, y: 1 }}
+        style={cs.bottomBarGlassBezel}
+      >
+        <LiquidGlass
+          radius={999}
+          isInteractive
+          isDark={!isLight}
+          rim={false}
+          intensity={isLight ? 68 : 58}
+          tintColor={isLight ? 'rgba(255,255,255,0.42)' : 'rgba(18,24,38,0.24)'}
+          style={cs.bottomBarGlassSurface}
+          contentStyle={cs.bottomBarGlassInner}
+        >
+          <LinearGradient
+            pointerEvents="none"
+            colors={dockInnerTopSheen}
+            locations={[0, 0.36, 0.72]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0.55, y: 0.95 }}
+            style={[StyleSheet.absoluteFill, cs.pillRadius]}
+          />
+          <LinearGradient
+            pointerEvents="none"
+            colors={dockInnerBottomSheen}
+            locations={[0.35, 0.72, 1]}
+            start={{ x: 0.45, y: 0.05 }}
+            end={{ x: 1, y: 1 }}
+            style={[StyleSheet.absoluteFill, cs.pillRadius]}
+          />
+          {trackContent}
+        </LiquidGlass>
+      </LinearGradient>
+    </View>
   );
 });
 
@@ -456,8 +659,8 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       map[p.key] = p;
     });
     const coreList = [
-      { key: 'home', title: 'Ana Ekran', icon: 'home-outline', iconOn: 'home' },
-      ...(map.media ? [{ ...map.media, iconOn: 'musical-notes' }] : []),
+      { key: 'home', title: 'Ana Sayfa', icon: 'home-outline', iconOn: 'home' },
+      ...(map.media ? [{ ...map.media, title: 'Oynatıcı', iconOn: 'musical-notes' }] : []),
       ...(map.search ? [{ ...map.search, iconOn: 'search' }] : []),
       { key: 'prefs', title: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
     ];
@@ -579,21 +782,38 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
 
   const glassOn = Boolean(C.isLiquidGlass);
   const sidePillColors = isLight
-    ? ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.24)', 'rgba(255,255,255,0.06)']
-    : ['rgba(255,255,255,0.32)', 'rgba(255,255,255,0.09)', 'rgba(255,255,255,0.02)'];
+    ? ['rgba(255,255,255,0.94)', withAlpha(ACCENT, 0.14), 'rgba(255,255,255,0.68)']
+    : ['rgba(255,255,255,0.28)', withAlpha(ACCENT, 0.18), 'rgba(255,255,255,0.16)'];
+  const sideTopGlint = isLight
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,1)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.84)', 'rgba(255,255,255,0.32)', 'rgba(255,255,255,0)'];
+  const sideBottomGlint = isLight
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.38)', 'rgba(255,255,255,0)'];
 
   const sidePillSurface = glassOn
     ? {
-        backgroundColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.14)',
-        borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.42)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.84)' : 'rgba(255,255,255,0.26)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.14)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.2)',
+        backgroundColor: isLight ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.12)',
+        borderWidth: 1.5,
+        borderTopColor: isLight ? 'rgba(255,255,255,1)' : 'rgba(255,255,255,0.72)',
+        borderLeftColor: isLight ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.44)',
+        borderRightColor: isLight ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.22)',
+        borderBottomColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.34)',
       }
     : {
         backgroundColor: C.accentSoft,
         borderColor: C.hairline,
       };
+
+  const sidePillGlow = glassOn
+    ? {
+        shadowColor: isLight ? ACCENT : '#FFFFFF',
+        shadowOpacity: isLight ? 0.16 : 0.22,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 4,
+      }
+    : null;
 
   const renderRow = (item) => {
     const active = pageKey === item.key;
@@ -694,8 +914,8 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
             <Animated.View
               pointerEvents="none"
               style={[
-                cs.sideActivePill,
-                sidePillSurface,
+                cs.sideActivePillOuter,
+                sidePillGlow,
                 {
                   height: pillH,
                   transform: [
@@ -706,18 +926,36 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
                 },
               ]}
             >
-              {glassOn ? (
-                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={sidePillColors}
-                    locations={[0, 0.45, 1]}
-                    start={{ x: 0.1, y: 0 }}
-                    end={{ x: 0.9, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-                </Animated.View>
-              ) : null}
+              <View style={[cs.sideActivePillInner, sidePillSurface]}>
+                {glassOn ? (
+                  <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={sidePillColors}
+                      locations={[0, 0.48, 1]}
+                      start={{ x: 0.12, y: 0 }}
+                      end={{ x: 0.88, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={sideTopGlint}
+                      locations={isLight ? [0, 0.5, 1] : [0, 0.35, 0.68, 1]}
+                      start={{ x: 0, y: 0.5 }}
+                      end={{ x: 1, y: 0.5 }}
+                      style={cs.sidePillTopGlint}
+                    />
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={sideBottomGlint}
+                      locations={[0, 0.5, 1]}
+                      start={{ x: 0, y: 0.5 }}
+                      end={{ x: 1, y: 0.5 }}
+                      style={cs.sidePillBottomGlint}
+                    />
+                  </Animated.View>
+                ) : null}
+              </View>
             </Animated.View>
           ) : null}
 
@@ -786,9 +1024,11 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     <LiquidGlass
       radius={28}
       isDark={!isLight}
+      intensity={isLight ? 78 : 72}
+      tintColor={isLight ? 'rgba(255,255,255,0.52)' : 'rgba(12,18,30,0.40)'}
       style={[
         cs.sidebar,
-        isLight ? cs.lightDockShadow : cs.darkDockShadow,
+        isLight ? cs.lightGlassDockShadow : cs.darkGlassDockShadow,
         { width: sideW },
       ]}
       contentStyle={cs.sidebarInner}
@@ -812,21 +1052,15 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
     [categories]
   );
 
-  const inactiveGlassBorder = glassOn
-    ? {
-        borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.18)',
-      }
-    : null;
+  const inactiveGlassBorder = glassOn ? getLiquidGlassBorder(!isLight) : null;
 
   const activeGlassBorder = glassOn
     ? {
-        borderTopColor: isLight ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.55)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.35)',
-        borderRightColor: ACCENT,
-        borderBottomColor: ACCENT,
+        borderWidth: 1.5,
+        borderTopColor: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.88)',
+        borderLeftColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.58)',
+        borderRightColor: withAlpha(ACCENT, 0.85),
+        borderBottomColor: isLight ? withAlpha(ACCENT, 0.72) : 'rgba(255,255,255,0.42)',
       }
     : null;
 
@@ -848,13 +1082,38 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
               { shadowColor: ACCENT },
             ],
             {
-              backgroundColor: active ? ACCENT : C.card,
+              backgroundColor: active
+                ? ACCENT
+                : glassOn
+                  ? (isLight ? 'rgba(255,255,255,0.54)' : 'rgba(22,27,36,0.62)')
+                  : C.card,
               borderColor: active ? ACCENT : C.hairline,
             },
             glassOn ? (active ? activeGlassBorder : inactiveGlassBorder) : null,
           ]}
         >
-          {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+          {glassOn && active ? (
+            <>
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                locations={[0, 0.48, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
+                locations={[0, 0.5, 1]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={{ position: 'absolute', top: 0, left: 10, right: 10, height: 1.5 }}
+              />
+            </>
+          ) : glassOn ? (
+            <GlassCardSheen radius={999} isDark={!isLight} />
+          ) : null}
           {isNew ? (
             <Ionicons name="add" size={18} color={ACCENT} />
           ) : (
@@ -906,14 +1165,7 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
   const cardW = Math.floor((Math.max(r.width, 280) - pad * 2 - gap * (cols - 1)) / cols);
 
   const glassOn = Boolean(C.isLiquidGlass);
-  const hubGlassBorder = glassOn
-    ? {
-        borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
-      }
-    : null;
+  const hubGlassBorder = glassOn ? getLiquidGlassBorder(!isLight) : null;
 
   const renderCard = (cat) => (
     <Pressable
@@ -924,7 +1176,7 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
         isLight ? cs.lightCardShadow : glassOn ? cs.darkGlassCardShadow : null,
         {
           width: cardW,
-          backgroundColor: C.card,
+          backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)') : C.card,
           borderColor: C.hairline,
           opacity: pressed ? 0.78 : 1,
         },
@@ -941,7 +1193,9 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
             cs.hubCardTitle,
             { color: C.title, fontSize: r.fs(13.5, 12.5, 15) },
           ]}
-          numberOfLines={2}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
         >
           {cat.title}
         </Text>
@@ -969,7 +1223,10 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
           cs.hubSearch,
           glassOn && cs.glassOverflow,
           glassOn ? (isLight ? cs.lightPillShadow : cs.darkPillShadow) : null,
-          { backgroundColor: C.card, borderColor: C.hairline },
+          {
+            backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.56)' : 'rgba(20,25,34,0.66)') : C.card,
+            borderColor: C.hairline,
+          },
           hubGlassBorder,
         ]}
       >
@@ -999,7 +1256,10 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
             cs.hubEmptyRow,
             glassOn && cs.glassOverflow,
             isLight ? cs.lightCardShadow : glassOn ? cs.darkGlassCardShadow : null,
-            { backgroundColor: C.card, borderColor: C.hairline },
+            {
+              backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)') : C.card,
+              borderColor: C.hairline,
+            },
             hubGlassBorder,
           ]}
         >
@@ -1032,6 +1292,34 @@ const cs = StyleSheet.create({
     justifyContent: 'space-between',
     backgroundColor: 'transparent',
   },
+  headerHome: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    backgroundColor: 'transparent',
+  },
+  headerMedia: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    backgroundColor: 'transparent',
+  },
+  homeDotHalo: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    shadowOpacity: 0.85,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
+  },
   headerLeft: {
     flex: 1,
     flexDirection: 'row',
@@ -1039,24 +1327,40 @@ const cs = StyleSheet.create({
     minWidth: 0,
     marginRight: 10,
   },
-  headerTitles: {
-    flex: 1,
-    minWidth: 0,
-  },
-  headerKicker: {
-    fontSize: 12,
-    fontWeight: '500',
-    letterSpacing: 0.1,
-    marginBottom: 1,
-  },
-  headerTitle: {
-    fontWeight: '700',
-    letterSpacing: -0.5,
-    flexShrink: 1,
-  },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  listPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  listPillGlass: {
+    height: 34,
+    borderRadius: 999,
+  },
+  listPillSpacer: {
+    height: 34,
+  },
+  listPillGlassInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  listPillPress: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 34,
+    paddingHorizontal: 14,
+  },
+  listPillText: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginLeft: 6,
   },
   backBtn: {
     width: 34,
@@ -1158,11 +1462,29 @@ const cs = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
-  bottomBarInner: {
+  bottomBarGlass: {
+    marginHorizontal: 18,
+    marginBottom: 10,
+    height: 66,
+    borderRadius: 999,
+  },
+  bottomBarGlassBezel: {
+    flex: 1,
+    borderRadius: 999,
+    padding: 1.25,
+  },
+  bottomBarGlassSurface: {
+    flex: 1,
+  },
+  bottomBarGlassInner: {
+    borderWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     paddingVertical: 5,
+  },
+  pillRadius: {
+    borderRadius: 999,
   },
   bottomTrack: {
     flex: 1,
@@ -1171,15 +1493,29 @@ const cs = StyleSheet.create({
     alignItems: 'center',
     position: 'relative',
   },
-  bottomActivePill: {
+  bottomActivePillOuter: {
     position: 'absolute',
     left: 0,
     top: 0,
     bottom: 0,
     borderRadius: 999,
+    zIndex: 0,
+  },
+  bottomActivePillInner: {
+    flex: 1,
+    borderRadius: 999,
     borderWidth: 1,
     overflow: 'hidden',
-    zIndex: 0,
+  },
+  bottomActivePillBezel: {
+    flex: 1,
+    borderRadius: 999,
+    padding: 1.5,
+  },
+  bottomActivePillGlassBody: {
+    flex: 1,
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   bottomTab: {
     flex: 1,
@@ -1208,15 +1544,33 @@ const cs = StyleSheet.create({
   sideTrack: {
     position: 'relative',
   },
-  sideActivePill: {
+  sideActivePillOuter: {
     position: 'absolute',
     left: 6,
     right: 6,
     top: 0,
     borderRadius: 18,
+    zIndex: 0,
+  },
+  sideActivePillInner: {
+    flex: 1,
+    borderRadius: 18,
     borderWidth: 1,
     overflow: 'hidden',
-    zIndex: 0,
+  },
+  sidePillTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 10,
+    right: 10,
+    height: 1.5,
+  },
+  sidePillBottomGlint: {
+    position: 'absolute',
+    bottom: 0,
+    left: 12,
+    right: 12,
+    height: 1,
   },
   sideRowWrap: {
     marginHorizontal: 6,
@@ -1341,16 +1695,16 @@ const cs = StyleSheet.create({
     marginRight: 4,
   },
   activeChipGlowDark: {
-    shadowOpacity: 0.42,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
+    shadowOpacity: 0.62,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
   activeChipGlowLight: {
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
+    shadowOpacity: 0.36,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5,
   },
   catPillText: {
     fontSize: 13,
@@ -1473,6 +1827,20 @@ const cs = StyleSheet.create({
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 8 },
     elevation: 8,
+  },
+  lightGlassDockShadow: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.14,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 10,
+  },
+  darkGlassDockShadow: {
+    shadowColor: '#000000',
+    shadowOpacity: 0.56,
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 14,
   },
   hubIconBox: {
     width: 38,

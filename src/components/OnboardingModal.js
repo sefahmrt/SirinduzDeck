@@ -8,8 +8,11 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
 
@@ -68,83 +71,161 @@ const SLIDES = [
   },
 ];
 
-const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, palette, r }) {
+const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, palette, r, glassOn, isDark, blurTint }) {
   const isLand = r.isLandscape;
   const cardMaxW = isLand ? Math.min(pageW - 48, 720) : Math.min(pageW - 36, 440);
   const iconBoxSize = isLand ? (r.isShortLandscape ? 78 : 96) : r.isCompact ? 88 : 104;
   const iconSize = Math.round(iconBoxSize * 0.46);
   const titleSize = r.fs(isLand ? 22 : 24, 19, 28);
   const bodySize = r.fs(isLand ? 14.5 : 15.5, 13.5, 17);
+  const cardRadius = glassOn ? 24 : 20;
+
+  const cardInner = (
+    <>
+      <View
+        style={[
+          styles.iconWell,
+          {
+            width: iconBoxSize,
+            height: iconBoxSize,
+            borderRadius: glassOn ? 22 : 16,
+            backgroundColor: glassOn
+              ? isDark
+                ? 'rgba(255,255,255,0.09)'
+                : 'rgba(255,255,255,0.72)'
+              : palette.accentSoft,
+            borderColor: glassOn ? undefined : palette.accentLine,
+            marginBottom: isLand ? 0 : 22,
+            marginRight: isLand ? 24 : 0,
+            overflow: 'hidden',
+          },
+          glassOn && getLiquidGlassBorder(isDark),
+        ]}
+      >
+        {glassOn ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={
+              isDark
+                ? ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)']
+                : ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+            }
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.25, y: 0 }}
+            end={{ x: 0.75, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
+        <Ionicons name={item.icon} size={iconSize} color={palette.accent} />
+      </View>
+
+      <View style={{ flex: isLand ? 1 : 0, alignItems: isLand ? 'flex-start' : 'center', width: isLand ? undefined : '100%' }}>
+        <View
+          style={[
+            styles.stepPill,
+            {
+              backgroundColor: glassOn
+                ? isDark
+                  ? 'rgba(255,255,255,0.08)'
+                  : 'rgba(255,255,255,0.68)'
+                : palette.pillBg,
+              borderColor: glassOn ? undefined : palette.line,
+              overflow: 'hidden',
+            },
+            glassOn && getLiquidGlassBorder(isDark),
+          ]}
+        >
+          <Text style={[styles.stepText, { color: palette.sub, fontSize: r.fs(11.5, 10.5, 13) }]}>
+            {index + 1} / {total} · {item.badge}
+          </Text>
+        </View>
+
+        <Text
+          style={[
+            styles.title,
+            {
+              color: palette.title,
+              fontSize: titleSize,
+              lineHeight: Math.round(titleSize * 1.28),
+              textAlign: isLand ? 'left' : 'center',
+              marginTop: isLand ? 10 : 12,
+            },
+          ]}
+        >
+          {item.title}
+        </Text>
+
+        <Text
+          style={[
+            styles.body,
+            {
+              color: palette.sub,
+              fontSize: bodySize,
+              lineHeight: Math.round(bodySize * 1.48),
+              textAlign: isLand ? 'left' : 'center',
+              marginTop: isLand ? 8 : 10,
+            },
+          ]}
+        >
+          {item.body}
+        </Text>
+      </View>
+    </>
+  );
 
   return (
     <View style={[styles.slideWrap, { width: pageW, paddingHorizontal: isLand ? 24 : 18 }]}>
       <View
         style={[
-          styles.card,
-          {
-            width: cardMaxW,
-            backgroundColor: palette.card,
-            borderColor: palette.line,
-            flexDirection: isLand ? 'row' : 'column',
-            alignItems: 'center',
-            paddingHorizontal: isLand ? 24 : 22,
-            paddingVertical: isLand ? (r.isShortLandscape ? 18 : 24) : 28,
+          { width: cardMaxW, borderRadius: cardRadius },
+          glassOn && {
+            shadowColor: '#000000',
+            shadowOpacity: isDark ? 0.68 : 0.28,
+            shadowRadius: 32,
+            shadowOffset: { width: 0, height: 18 },
+            elevation: 20,
           },
         ]}
       >
         <View
           style={[
-            styles.iconWell,
+            styles.card,
             {
-              width: iconBoxSize,
-              height: iconBoxSize,
-              borderRadius: 16,
-              backgroundColor: palette.accentSoft,
-              borderColor: palette.accentLine,
-              marginBottom: isLand ? 0 : 22,
-              marginRight: isLand ? 24 : 0,
+              width: '100%',
+              borderRadius: cardRadius,
+              backgroundColor: glassOn ? 'transparent' : palette.card,
+              borderColor: glassOn ? undefined : palette.line,
+              flexDirection: isLand ? 'row' : 'column',
+              alignItems: 'center',
+              paddingHorizontal: isLand ? 24 : 22,
+              paddingVertical: isLand ? (r.isShortLandscape ? 18 : 24) : 28,
+              overflow: 'hidden',
             },
+            glassOn && getLiquidGlassBorder(isDark),
           ]}
         >
-          <Ionicons name={item.icon} size={iconSize} color={palette.accent} />
-        </View>
-
-        <View style={{ flex: isLand ? 1 : 0, alignItems: isLand ? 'flex-start' : 'center', width: isLand ? undefined : '100%' }}>
-            <View style={[styles.stepPill, { backgroundColor: palette.pillBg, borderColor: palette.line }]}>
-              <Text style={[styles.stepText, { color: palette.sub, fontSize: r.fs(11.5, 10.5, 13) }]}>
-                {index + 1} / {total} · {item.badge}
-              </Text>
-            </View>
-
-          <Text
-            style={[
-              styles.title,
-              {
-                color: palette.title,
-                fontSize: titleSize,
-                lineHeight: Math.round(titleSize * 1.28),
-                textAlign: isLand ? 'left' : 'center',
-                marginTop: isLand ? 10 : 12,
-              },
-            ]}
-          >
-            {item.title}
-          </Text>
-
-          <Text
-            style={[
-              styles.body,
-              {
-                color: palette.sub,
-                fontSize: bodySize,
-                lineHeight: Math.round(bodySize * 1.48),
-                textAlign: isLand ? 'left' : 'center',
-                marginTop: isLand ? 8 : 10,
-              },
-            ]}
-          >
-            {item.body}
-          </Text>
+          {glassOn ? (
+            <>
+              <BlurView
+                intensity={isDark ? 80 : 85}
+                tint={blurTint}
+                style={[StyleSheet.absoluteFill, { borderRadius: cardRadius }]}
+                pointerEvents="none"
+              />
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    borderRadius: cardRadius,
+                    backgroundColor: isDark ? 'rgba(14,18,28,0.86)' : 'rgba(248,250,255,0.90)',
+                  },
+                ]}
+              />
+              <GlassCardSheen radius={cardRadius} isDark={isDark} />
+            </>
+          ) : null}
+          {cardInner}
         </View>
       </View>
     </View>
@@ -152,28 +233,39 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
 });
 
 const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplete }) {
-  const { C, ACCENT } = useTheme();
+  const { C, ACCENT, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
+  const isDark = !isLight;
   const r = useResponsive();
   const listRef = useRef(null);
   const [index, setIndex] = useState(0);
   const indexRef = useRef(0);
   indexRef.current = index;
 
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isDark
+        ? 'systemChromeMaterialDark'
+        : 'systemChromeMaterialLight'
+      : isDark
+        ? 'dark'
+        : 'light';
+
   const palette = useMemo(
     () => ({
       bg: C.bg,
       card: C.card,
-      title: C.title,
-      sub: C.sub,
-      line: C.hairline,
+      title: glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title,
+      sub: glassOn ? (isDark ? 'rgba(203,213,225,0.82)' : 'rgba(51,65,85,0.82)') : C.sub,
+      line: glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : C.hairline,
       accent: ACCENT,
       accentSoft: C.accentSoft,
       accentLine: C.hairline,
       pillBg: C.subtle,
-      dotOff: C.track || C.hairline,
-      onAccent: C.onAccent,
+      dotOff: glassOn ? (isDark ? 'rgba(255,255,255,0.26)' : 'rgba(15,23,42,0.20)') : C.track || C.hairline,
+      onAccent: glassOn ? '#ffffff' : C.onAccent,
     }),
-    [C, ACCENT]
+    [C, ACCENT, glassOn, isDark]
   );
 
   const pageW = Math.max(1, r.width - r.insets.left - r.insets.right);
@@ -247,9 +339,19 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
 
   const renderItem = useCallback(
     ({ item, index: idx }) => (
-      <SlideItem item={item} index={idx} total={SLIDES.length} pageW={pageW} palette={palette} r={r} />
+      <SlideItem
+        item={item}
+        index={idx}
+        total={SLIDES.length}
+        pageW={pageW}
+        palette={palette}
+        r={r}
+        glassOn={glassOn}
+        isDark={isDark}
+        blurTint={blurTint}
+      />
     ),
-    [pageW, palette, r]
+    [pageW, palette, r, glassOn, isDark, blurTint]
   );
 
   if (!visible) return null;
@@ -263,6 +365,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
   return (
     <Modal
       visible={visible}
+      transparent={glassOn}
       animationType="fade"
       statusBarTranslucent
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
@@ -272,7 +375,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
         style={[
           styles.root,
           {
-            backgroundColor: palette.bg,
+            backgroundColor: glassOn ? 'transparent' : palette.bg,
             paddingTop: padTop,
             paddingBottom: padBottom,
             paddingLeft: padLeft,
@@ -280,9 +383,41 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
           },
         ]}
       >
+        {glassOn ? (
+          <>
+            <BlurView
+              intensity={isDark ? 34 : 42}
+              tint={blurTint}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                { backgroundColor: isDark ? 'rgba(4,7,14,0.72)' : 'rgba(15,23,42,0.36)' },
+              ]}
+            />
+          </>
+        ) : null}
+
         <View style={[styles.header, { paddingHorizontal: r.isLandscape ? 24 : 20, minHeight: r.isShortLandscape ? 42 : 50 }]}>
           <View style={styles.brandRow}>
-            <View style={[styles.brandMark, { backgroundColor: palette.accentSoft, borderColor: palette.accentLine }]}>
+            <View
+              style={[
+                styles.brandMark,
+                {
+                  backgroundColor: glassOn
+                    ? isDark
+                      ? 'rgba(255,255,255,0.10)'
+                      : 'rgba(255,255,255,0.70)'
+                    : palette.accentSoft,
+                  borderColor: glassOn ? undefined : palette.accentLine,
+                  overflow: 'hidden',
+                },
+                glassOn && getLiquidGlassBorder(isDark),
+              ]}
+            >
               <Ionicons name="apps-outline" size={16} color={palette.accent} />
             </View>
             <Text style={[styles.brandText, { color: palette.title, fontSize: r.fs(14.5, 13, 16) }]}>
@@ -293,9 +428,18 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
           <Pressable
             onPress={finish}
             hitSlop={10}
-            style={({ pressed }) => [styles.skipBtn, { opacity: pressed ? 0.6 : 1 }]}
+            style={({ pressed }) => [
+              styles.skipBtn,
+              glassOn && [
+                styles.skipBtnGlass,
+                getLiquidGlassBorder(isDark),
+                { backgroundColor: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.68)' },
+              ],
+              { opacity: pressed ? 0.65 : 1 },
+            ]}
           >
-            <Text style={[styles.skipText, { color: palette.sub, fontSize: r.fs(14, 13, 15.5) }]}>Atla</Text>
+            {glassOn ? <GlassCardSheen radius={999} isDark={isDark} /> : null}
+            <Text style={[styles.skipText, { color: palette.title, fontSize: r.fs(13.5, 12.5, 15) }]}>Atla</Text>
           </Pressable>
         </View>
 
@@ -343,6 +487,14 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
                       width: active ? 24 : 8,
                       backgroundColor: active ? palette.accent : palette.dotOff,
                     },
+                    glassOn &&
+                      active && {
+                        shadowColor: palette.accent,
+                        shadowOpacity: isDark ? 0.75 : 0.45,
+                        shadowRadius: 8,
+                        shadowOffset: { width: 0, height: 0 },
+                        elevation: 4,
+                      },
                   ]}
                 />
               );
@@ -352,24 +504,66 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
           <Pressable
             onPress={handleNext}
             style={({ pressed }) => [
-              styles.nextBtn,
-              {
-                backgroundColor: palette.accent,
-                opacity: pressed ? 0.85 : 1,
-                minWidth: r.isCompact ? 112 : 128,
-                height: r.isShortLandscape ? 40 : 44,
+              glassOn && {
+                borderRadius: 999,
+                shadowColor: palette.accent,
+                shadowOpacity: isDark ? 0.62 : 0.36,
+                shadowRadius: 14,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 8,
               },
+              { opacity: pressed ? 0.86 : 1 },
             ]}
           >
-            <Text style={[styles.nextText, { color: palette.onAccent, fontSize: r.fs(14.5, 13.5, 16) }]}>
-              {isLast ? 'Başla' : 'İleri'}
-            </Text>
-            <Ionicons
-              name={isLast ? 'checkmark' : 'arrow-forward'}
-              size={17}
-              color={palette.onAccent}
-              style={{ marginLeft: 6 }}
-            />
+            <View
+              style={[
+                styles.nextBtn,
+                {
+                  backgroundColor: palette.accent,
+                  minWidth: r.isCompact ? 112 : 128,
+                  height: r.isShortLandscape ? 40 : 44,
+                },
+                glassOn && {
+                  borderRadius: 999,
+                  borderWidth: 1.5,
+                  borderTopColor: isDark ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.95)',
+                  borderLeftColor: isDark ? 'rgba(255,255,255,0.58)' : 'rgba(255,255,255,0.68)',
+                  borderRightColor: palette.accent,
+                  borderBottomColor: isDark ? 'rgba(255,255,255,0.42)' : palette.accent,
+                  overflow: 'hidden',
+                },
+              ]}
+            >
+              {glassOn ? (
+                <>
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                    locations={[0, 0.48, 1]}
+                    start={{ x: 0.5, y: 0 }}
+                    end={{ x: 0.5, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0, y: 0.5 }}
+                    end={{ x: 1, y: 0.5 }}
+                    style={styles.nextTopGlint}
+                  />
+                </>
+              ) : null}
+              <Text style={[styles.nextText, { color: palette.onAccent, fontSize: r.fs(14.5, 13.5, 16) }]}>
+                {isLast ? 'Başla' : 'İleri'}
+              </Text>
+              <Ionicons
+                name={isLast ? 'checkmark' : 'arrow-forward'}
+                size={17}
+                color={palette.onAccent}
+                style={{ marginLeft: 6 }}
+              />
+            </View>
           </Pressable>
         </View>
       </View>
@@ -409,6 +603,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     justifyContent: 'center',
     alignItems: 'flex-end',
+  },
+  skipBtnGlass: {
+    minHeight: 36,
+    minWidth: 62,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    alignItems: 'center',
+    overflow: 'hidden',
   },
   skipText: {
     fontWeight: '600',
@@ -468,6 +670,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 20,
     borderRadius: 12,
+  },
+  nextTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 1.5,
   },
   nextText: {
     fontWeight: '700',

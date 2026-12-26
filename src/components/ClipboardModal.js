@@ -12,12 +12,15 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { File, Paths } from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import { Pressable } from './Press';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { getClipboard, getClipboardFileUrl, setClipboard } from '../utils/api';
 
@@ -52,6 +55,82 @@ function sanitizeFileName(name, fallbackId) {
   return cleaned || `dosya_${fallbackId || Date.now()}`;
 }
 
+function PrimaryActionButton({
+  onPress,
+  disabled,
+  glassOn,
+  isDark,
+  accent,
+  accentText,
+  outerStyle,
+  style,
+  children,
+}) {
+  if (!glassOn) {
+    return (
+      <Pressable
+        onPress={onPress}
+        disabled={disabled}
+        style={[styles.primaryBtn, outerStyle, style, { backgroundColor: accent, opacity: disabled ? 0.5 : 1 }]}
+      >
+        {children}
+      </Pressable>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={[
+        outerStyle,
+        {
+          borderRadius: 999,
+          opacity: disabled ? 0.5 : 1,
+          shadowColor: accent,
+          shadowOpacity: isDark ? 0.62 : 0.36,
+          shadowRadius: 14,
+          shadowOffset: { width: 0, height: 4 },
+          elevation: 8,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.primaryBtn,
+          styles.primaryBtnGlass,
+          style,
+          {
+            backgroundColor: accent,
+            borderTopColor: isDark ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.95)',
+            borderLeftColor: isDark ? 'rgba(255,255,255,0.58)' : 'rgba(255,255,255,0.68)',
+            borderRightColor: accent,
+            borderBottomColor: isDark ? 'rgba(255,255,255,0.42)' : accent,
+          },
+        ]}
+      >
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.48, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.5, 1]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={styles.primaryTopGlint}
+        />
+        {children}
+      </View>
+    </Pressable>
+  );
+}
+
 export default function ClipboardModal({ visible, onClose, theme }) {
   const { width, height } = useWindowDimensions();
   const isLandscape = width > height;
@@ -71,18 +150,32 @@ export default function ClipboardModal({ visible, onClose, theme }) {
 
   const ctxC = (ctxTheme && ctxTheme.C) || {};
   const c = theme || {};
+  const glassOn = Boolean(ctxC.isLiquidGlass);
+  const isDark = !(ctxTheme && ctxTheme.isLight);
   const bg = ctxC.card || c.card || c.surface || '#151922';
   const surface = ctxC.bg || c.cardAlt || c.surface2 || c.bg || '#090b0f';
   const inputBg = ctxC.key || bg;
   const subtleBg = ctxC.subtle || 'rgba(255,255,255,0.055)';
-  const border = ctxC.hairline || c.border || 'rgba(255,255,255,0.08)';
-  const text = ctxC.title || ctxC.text || c.text || '#f5f7fb';
-  const bodyText = ctxC.text || c.text || '#e4e8f0';
-  const muted = ctxC.sub || c.muted || c.sub || '#9ba3b4';
+  const rawBorder = ctxC.hairline || c.border || 'rgba(255,255,255,0.08)';
+  const border = glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : rawBorder;
+  const text = glassOn ? (isDark ? '#f8fafc' : '#0f172a') : (ctxC.title || ctxC.text || c.text || '#f5f7fb');
+  const bodyText = glassOn ? (isDark ? '#e2e8f0' : '#1e293b') : (ctxC.text || c.text || '#e4e8f0');
+  const muted = glassOn
+    ? (isDark ? 'rgba(203,213,225,0.72)' : 'rgba(71,85,105,0.74)')
+    : (ctxC.sub || c.muted || c.sub || '#9ba3b4');
   const accent = (ctxTheme && ctxTheme.ACCENT) || c.accent || '#3b82f6';
-  const accentText = ctxC.onAccent || c.accentText || '#ffffff';
+  const accentText = glassOn ? '#ffffff' : (ctxC.onAccent || c.accentText || '#ffffff');
   const okColor = ctxC.green || c.ok || c.green || '#30d158';
   const errColor = (ctxTheme && ctxTheme.RED) || c.danger || c.red || '#ff453a';
+  const radius = glassOn ? 24 : 20;
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isDark
+        ? 'systemChromeMaterialDark'
+        : 'systemChromeMaterialLight'
+      : isDark
+        ? 'dark'
+        : 'light';
 
   const showFeedback = useCallback((msg, type = 'ok') => {
     setFeedback({ msg, type });
@@ -312,336 +405,615 @@ export default function ClipboardModal({ visible, onClose, theme }) {
   const modalMaxHeight = '88%';
   const previewHeight = isLandscape ? 105 : 150;
 
+  const sectionGlassStyle = glassOn
+    ? [
+        styles.sectionGlass,
+        getLiquidGlassBorder(isDark),
+        {
+          backgroundColor: isDark ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.62)',
+        },
+      ]
+    : { backgroundColor: surface, borderColor: border };
+
+  const secondaryGlassStyle = glassOn
+    ? [
+        styles.secondaryBtnGlass,
+        getLiquidGlassBorder(isDark),
+        {
+          backgroundColor: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.68)',
+        },
+      ]
+    : { backgroundColor: subtleBg, borderColor: border };
+
+  const secondarySheenColors = isDark
+    ? ['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.24)', 'rgba(255,255,255,0)'];
+
+  const inputTopGlintColors = isDark
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,0)'];
+
+  const inputBottomGlintColors = isDark
+    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.16)', 'rgba(255,255,255,0)']
+    : ['rgba(15,23,42,0)', 'rgba(15,23,42,0.10)', 'rgba(15,23,42,0)'];
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
+      onRequestClose={onClose}
+    >
       <KeyboardAvoidingView
-        style={styles.backdrop}
+        style={[
+          styles.backdrop,
+          { backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.62)' },
+        ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
+        {glassOn ? (
+          <>
+            <BlurView
+              intensity={isDark ? 34 : 42}
+              tint={blurTint}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: isDark ? 'rgba(4,7,14,0.72)' : 'rgba(15,23,42,0.36)',
+                },
+              ]}
+            />
+          </>
+        ) : null}
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View
           style={[
-            styles.card,
+            styles.cardShadow,
             {
-              backgroundColor: bg,
-              borderColor: border,
               width: modalMaxWidth,
               maxHeight: modalMaxHeight,
+              borderRadius: radius,
+            },
+            glassOn && {
+              shadowColor: '#000000',
+              shadowOpacity: isDark ? 0.68 : 0.28,
+              shadowRadius: 32,
+              shadowOffset: { width: 0, height: 18 },
+              elevation: 20,
             },
           ]}
         >
-          <View style={[styles.header, { borderBottomColor: border }]}>
-            <View style={styles.titleRow}>
-              <Ionicons name="clipboard-outline" size={20} color={accent} />
-              <Text style={[styles.title, { color: text }]}>Pano Senkronizasyonu</Text>
-            </View>
-            <Pressable
-              onPress={onClose}
-              style={[styles.closeBtn, { backgroundColor: subtleBg, borderColor: border }]}
-              hitSlop={8}
-            >
-              <Ionicons name="close" size={18} color={muted} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+          <View
+            style={[
+              styles.card,
+              {
+                borderRadius: radius,
+                backgroundColor: glassOn ? 'transparent' : bg,
+                borderColor: glassOn ? undefined : border,
+              },
+              glassOn && getLiquidGlassBorder(isDark),
+            ]}
           >
-            {feedback ? (
-              <View
-                style={[
-                  styles.feedbackBox,
-                  {
-                    borderColor: feedback.type === 'ok' ? okColor : errColor,
-                    backgroundColor:
-                      feedback.type === 'ok' ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)',
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={feedback.type === 'ok' ? 'checkmark-circle-outline' : 'alert-circle-outline'}
-                  size={16}
-                  color={feedback.type === 'ok' ? okColor : errColor}
+            {glassOn ? (
+              <>
+                <BlurView
+                  intensity={isDark ? 80 : 85}
+                  tint={blurTint}
+                  style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+                  pointerEvents="none"
                 />
-                <Text
+                <View
+                  pointerEvents="none"
                   style={[
-                    styles.feedbackText,
-                    { color: feedback.type === 'ok' ? okColor : errColor },
+                    StyleSheet.absoluteFill,
+                    {
+                      borderRadius: radius,
+                      backgroundColor: isDark ? 'rgba(14,18,28,0.86)' : 'rgba(248,250,255,0.90)',
+                    },
                   ]}
-                >
-                  {feedback.msg}
-                </Text>
-              </View>
+                />
+                <GlassCardSheen radius={radius} isDark={isDark} />
+              </>
             ) : null}
 
-            <View style={isLandscape ? styles.landscapeGrid : styles.portraitStack}>
-              <View style={[styles.section, { backgroundColor: surface, borderColor: border }]}>
-                <Text style={[styles.sectionTitle, { color: text }]}>Telefondan PC'ye</Text>
-
-                <Pressable
-                  onPress={handleSendPhoneClipboard}
-                  disabled={sending}
-                  style={[styles.primaryBtn, { backgroundColor: accent, opacity: sending ? 0.65 : 1 }]}
-                >
-                  <Ionicons name="push-outline" size={17} color={accentText} />
-                  <Text style={[styles.primaryBtnText, { color: accentText }]}>
-                    Telefon Panosunu PC'ye Gönder
-                  </Text>
-                </Pressable>
-
-                <TextInput
-                  value={inputText}
-                  onChangeText={setInputText}
-                  placeholder="Metin veya bağlantı yazın / yapıştırın..."
-                  placeholderTextColor={muted}
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                  style={[
-                    styles.input,
-                    { color: text, borderColor: border, backgroundColor: inputBg },
-                  ]}
+            <View style={[styles.header, { borderBottomColor: border }]}>
+              <View style={styles.titleRow}>
+                <Ionicons name="clipboard-outline" size={20} color={accent} />
+                <Text style={[styles.title, { color: text }]}>Pano Senkronizasyonu</Text>
+              </View>
+              <Pressable
+                onPress={onClose}
+                style={[
+                  styles.closeBtn,
+                  glassOn
+                    ? [
+                        styles.closeBtnGlass,
+                        getLiquidGlassBorder(isDark),
+                        {
+                          backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.68)',
+                        },
+                      ]
+                    : { backgroundColor: subtleBg, borderColor: border },
+                ]}
+                hitSlop={8}
+              >
+                {glassOn ? (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={
+                      isDark
+                        ? ['rgba(255,255,255,0.26)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0)']
+                        : ['rgba(255,255,255,0.90)', 'rgba(255,255,255,0.28)', 'rgba(255,255,255,0)']
+                    }
+                    locations={[0, 0.5, 1]}
+                    start={{ x: 0.3, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+                <Ionicons
+                  name="close"
+                  size={18}
+                  color={glassOn ? (isDark ? '#e2e8f0' : '#334155') : muted}
                 />
+              </Pressable>
+            </View>
 
-                <Pressable
-                  onPress={handleSendCustomText}
-                  disabled={sending || !inputText.trim()}
+            <ScrollView
+              contentContainerStyle={styles.content}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {feedback ? (
+                <View
                   style={[
-                    styles.secondaryBtn,
+                    styles.feedbackBox,
                     {
-                      backgroundColor: subtleBg,
-                      borderColor: border,
-                      opacity: sending || !inputText.trim() ? 0.5 : 1,
+                      borderColor: feedback.type === 'ok' ? okColor : errColor,
+                      backgroundColor:
+                        feedback.type === 'ok' ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)',
                     },
                   ]}
                 >
-                  <Ionicons name="send-outline" size={15} color={accent} />
-                  <Text style={[styles.secondaryBtnText, { color: accent }]}>Gönder</Text>
-                </Pressable>
-              </View>
-
-              <View style={[styles.section, { backgroundColor: surface, borderColor: border }]}>
-                <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: text }]}>PC'den Telefona</Text>
-                  <Pressable
-                    onPress={fetchPcClipboard}
-                    disabled={loadingPc}
-                    style={[styles.iconChip, { backgroundColor: subtleBg, borderColor: border }]}
+                  <Ionicons
+                    name={feedback.type === 'ok' ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+                    size={16}
+                    color={feedback.type === 'ok' ? okColor : errColor}
+                  />
+                  <Text
+                    style={[
+                      styles.feedbackText,
+                      { color: feedback.type === 'ok' ? okColor : errColor },
+                    ]}
                   >
-                    {loadingPc ? (
-                      <ActivityIndicator size="small" color={accent} />
-                    ) : (
-                      <>
-                        <Ionicons name="refresh-outline" size={14} color={bodyText} />
-                        <Text style={[styles.iconChipText, { color: bodyText }]}>Yenile</Text>
-                      </>
-                    )}
-                  </Pressable>
+                    {feedback.msg}
+                  </Text>
                 </View>
+              ) : null}
 
-                <View style={[styles.pcBox, { backgroundColor: inputBg, borderColor: border }]}>
-                  {loadingPc ? (
-                    <Text style={[styles.pcText, { color: muted }]}>PC panosu yükleniyor...</Text>
-                  ) : pcType === 'files' ? (
-                    pcFiles.length > 0 ? (
-                      <View style={styles.fileListWrap}>
-                        <ScrollView
-                          style={[styles.fileListScroll, { maxHeight: isLandscape ? 160 : 210 }]}
-                          nestedScrollEnabled
-                          showsVerticalScrollIndicator
-                        >
-                          {pcFiles.map((file, index) => {
-                            const busyMode = fileBusyMap[file.id];
-                            const isBusy = Boolean(busyMode);
-                            return (
-                              <View
-                                key={file.id}
-                                style={[
-                                  styles.fileRow,
-                                  index < pcFiles.length - 1 && {
-                                    borderBottomWidth: 1,
-                                    borderBottomColor: border,
-                                  },
-                                ]}
-                              >
-                                <View style={styles.fileInfoRow}>
-                                  <Ionicons
-                                    name={getFileIconName(file.ext)}
-                                    size={18}
-                                    color={accent}
-                                  />
-                                  <View style={styles.fileMeta}>
-                                    <Text
-                                      style={[styles.fileName, { color: text }]}
-                                      numberOfLines={1}
-                                    >
-                                      {file.name}
-                                    </Text>
-                                    <Text style={[styles.fileSize, { color: muted }]}>
-                                      {formatFileSize(file.size)}
-                                    </Text>
-                                  </View>
-                                </View>
-                                <View style={styles.fileActions}>
-                                  <Pressable
-                                    onPress={() => handleShareFile(file)}
-                                    disabled={isBusy}
-                                    style={[
-                                      styles.fileBtn,
-                                      {
-                                        backgroundColor: accent,
-                                        opacity: isBusy ? 0.6 : 1,
-                                      },
-                                    ]}
-                                  >
-                                    {busyMode === 'share' ? (
-                                      <ActivityIndicator size="small" color={accentText} />
-                                    ) : (
-                                      <>
-                                        <Ionicons name="share-outline" size={13} color={accentText} />
-                                        <Text
-                                          style={[styles.fileBtnText, { color: accentText }]}
-                                          numberOfLines={1}
-                                        >
-                                          Kaydet / Paylaş
-                                        </Text>
-                                      </>
-                                    )}
-                                  </Pressable>
-                                  {file.isMedia ? (
-                                    <Pressable
-                                      onPress={() => handleSaveFileToGallery(file)}
-                                      disabled={isBusy}
-                                      style={[
-                                        styles.fileBtn,
-                                        {
-                                          backgroundColor: subtleBg,
-                                          borderWidth: 1,
-                                          borderColor: border,
-                                          opacity: isBusy ? 0.6 : 1,
-                                        },
-                                      ]}
-                                    >
-                                      {busyMode === 'gallery' ? (
-                                        <ActivityIndicator size="small" color={accent} />
-                                      ) : (
-                                        <>
-                                          <Ionicons name="download-outline" size={13} color={bodyText} />
-                                          <Text
-                                            style={[styles.fileBtnText, { color: bodyText }]}
-                                            numberOfLines={1}
-                                          >
-                                            Galeriye Kaydet
-                                          </Text>
-                                        </>
-                                      )}
-                                    </Pressable>
-                                  ) : null}
-                                </View>
-                              </View>
-                            );
-                          })}
-                        </ScrollView>
-                        {skippedFolders > 0 ? (
-                          <Text style={[styles.skippedNote, { color: muted }]}>
-                            Klasörler atlandı ({skippedFolders})
-                          </Text>
-                        ) : null}
-                      </View>
-                    ) : (
-                      <Text style={[styles.pcText, { color: muted }]}>
-                        {skippedFolders > 0
-                          ? `Klasörler atlandı (${skippedFolders}), dosya bulunamadı`
-                          : 'PC panosu boş'}
-                      </Text>
-                    )
-                  ) : pcType === 'image' && pcImageBase64 ? (
-                    <View style={[styles.pcImageWrap, { height: previewHeight }]}>
-                      <Image
-                        source={{ uri: `data:${pcMime || 'image/jpeg'};base64,${pcImageBase64}` }}
-                        style={styles.pcImage}
-                        resizeMode="contain"
+              <View style={isLandscape ? styles.landscapeGrid : styles.portraitStack}>
+                <View style={[styles.section, sectionGlassStyle]}>
+                  {glassOn ? <GlassCardSheen radius={18} isDark={isDark} /> : null}
+                  <Text style={[styles.sectionTitle, { color: text }]}>Telefondan PC'ye</Text>
+
+                  <PrimaryActionButton
+                    onPress={handleSendPhoneClipboard}
+                    disabled={sending}
+                    glassOn={glassOn}
+                    isDark={isDark}
+                    accent={accent}
+                    accentText={accentText}
+                  >
+                    <Ionicons name="push-outline" size={17} color={accentText} />
+                    <Text style={[styles.primaryBtnText, { color: accentText }]}>
+                      Telefon Panosunu PC'ye Gönder
+                    </Text>
+                  </PrimaryActionButton>
+
+                  {glassOn ? (
+                    <View
+                      style={[
+                        styles.inputGlassWrap,
+                        getLiquidGlassBorder(isDark),
+                        {
+                          backgroundColor: isDark ? 'rgba(6,10,18,0.46)' : 'rgba(255,255,255,0.72)',
+                        },
+                      ]}
+                    >
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={inputTopGlintColors}
+                        locations={[0, 0.5, 1]}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.inputTopGlint}
+                      />
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={inputBottomGlintColors}
+                        locations={[0, 0.5, 1]}
+                        start={{ x: 0, y: 0.5 }}
+                        end={{ x: 1, y: 0.5 }}
+                        style={styles.inputBottomGlint}
+                      />
+                      <TextInput
+                        value={inputText}
+                        onChangeText={setInputText}
+                        placeholder="Metin veya bağlantı yazın / yapıştırın..."
+                        placeholderTextColor={muted}
+                        multiline
+                        numberOfLines={3}
+                        textAlignVertical="top"
+                        style={[styles.inputGlassText, { color: text }]}
                       />
                     </View>
                   ) : (
-                    <ScrollView style={styles.pcScroll} nestedScrollEnabled>
-                      <Text
-                        selectable
-                        style={[styles.pcText, { color: pcText ? text : muted }]}
-                      >
-                        {pcText || 'PC panosu boş'}
-                      </Text>
-                    </ScrollView>
+                    <TextInput
+                      value={inputText}
+                      onChangeText={setInputText}
+                      placeholder="Metin veya bağlantı yazın / yapıştırın..."
+                      placeholderTextColor={muted}
+                      multiline
+                      numberOfLines={3}
+                      textAlignVertical="top"
+                      style={[
+                        styles.input,
+                        { color: text, borderColor: border, backgroundColor: inputBg },
+                      ]}
+                    />
                   )}
+
+                  <Pressable
+                    onPress={handleSendCustomText}
+                    disabled={sending || !inputText.trim()}
+                    style={[
+                      styles.secondaryBtn,
+                      secondaryGlassStyle,
+                      { opacity: sending || !inputText.trim() ? 0.5 : 1 },
+                    ]}
+                  >
+                    {glassOn ? (
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={secondarySheenColors}
+                        locations={[0, 0.48, 1]}
+                        start={{ x: 0.5, y: 0 }}
+                        end={{ x: 0.5, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                      />
+                    ) : null}
+                    <Ionicons
+                      name="send-outline"
+                      size={15}
+                      color={glassOn ? (isDark ? '#f8fafc' : '#0f172a') : accent}
+                    />
+                    <Text
+                      style={[
+                        styles.secondaryBtnText,
+                        { color: glassOn ? (isDark ? '#f8fafc' : '#0f172a') : accent },
+                      ]}
+                    >
+                      Gönder
+                    </Text>
+                  </Pressable>
                 </View>
 
-                {pcType === 'files' ? null : pcType === 'image' && pcImageBase64 ? (
-                  <View style={styles.btnRow}>
+                <View style={[styles.section, sectionGlassStyle]}>
+                  {glassOn ? <GlassCardSheen radius={18} isDark={isDark} /> : null}
+                  <View style={styles.sectionHeader}>
+                    <Text style={[styles.sectionTitle, { color: text }]}>PC'den Telefona</Text>
                     <Pressable
-                      onPress={handleCopyToPhone}
-                      disabled={!hasPcContent || loadingPc || savingGallery}
+                      onPress={fetchPcClipboard}
+                      disabled={loadingPc}
                       style={[
-                        styles.primaryBtn,
-                        styles.flexBtn,
-                        {
-                          backgroundColor: accent,
-                          opacity: !hasPcContent || loadingPc || savingGallery ? 0.5 : 1,
-                        },
+                        styles.iconChip,
+                        glassOn
+                          ? [
+                              styles.iconChipGlass,
+                              getLiquidGlassBorder(isDark),
+                              {
+                                backgroundColor: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.68)',
+                              },
+                            ]
+                          : { backgroundColor: subtleBg, borderColor: border },
                       ]}
                     >
-                      <Ionicons name="copy-outline" size={16} color={accentText} />
-                      <Text style={[styles.primaryBtnText, { color: accentText }]} numberOfLines={1}>
-                        Telefona Kopyala
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={handleSaveToGallery}
-                      disabled={!hasPcContent || loadingPc || savingGallery}
-                      style={[
-                        styles.secondaryBtn,
-                        styles.flexBtn,
-                        {
-                          backgroundColor: subtleBg,
-                          borderColor: border,
-                          opacity: !hasPcContent || loadingPc || savingGallery ? 0.5 : 1,
-                        },
-                      ]}
-                    >
-                      {savingGallery ? (
+                      {glassOn ? (
+                        <LinearGradient
+                          pointerEvents="none"
+                          colors={secondarySheenColors}
+                          locations={[0, 0.48, 1]}
+                          start={{ x: 0.5, y: 0 }}
+                          end={{ x: 0.5, y: 1 }}
+                          style={StyleSheet.absoluteFill}
+                        />
+                      ) : null}
+                      {loadingPc ? (
                         <ActivityIndicator size="small" color={accent} />
                       ) : (
                         <>
-                          <Ionicons name="download-outline" size={16} color={bodyText} />
-                          <Text style={[styles.secondaryBtnText, { color: bodyText }]} numberOfLines={1}>
-                            Galeriye Kaydet
-                          </Text>
+                          <Ionicons name="refresh-outline" size={14} color={bodyText} />
+                          <Text style={[styles.iconChipText, { color: bodyText }]}>Yenile</Text>
                         </>
                       )}
                     </Pressable>
                   </View>
-                ) : (
-                  <Pressable
-                    onPress={handleCopyToPhone}
-                    disabled={!hasPcContent || loadingPc}
+
+                  <View
                     style={[
-                      styles.primaryBtn,
-                      {
-                        backgroundColor: accent,
-                        opacity: !hasPcContent || loadingPc ? 0.5 : 1,
-                      },
+                      styles.pcBox,
+                      glassOn
+                        ? [
+                            styles.pcBoxGlass,
+                            getLiquidGlassBorder(isDark),
+                            {
+                              backgroundColor: isDark ? 'rgba(6,10,18,0.44)' : 'rgba(255,255,255,0.68)',
+                            },
+                          ]
+                        : { backgroundColor: inputBg, borderColor: border },
                     ]}
                   >
-                    <Ionicons name="copy-outline" size={16} color={accentText} />
-                    <Text style={[styles.primaryBtnText, { color: accentText }]}>
-                      Telefona Kopyala
-                    </Text>
-                  </Pressable>
-                )}
+                    {glassOn ? (
+                      <>
+                        <LinearGradient
+                          pointerEvents="none"
+                          colors={inputTopGlintColors}
+                          locations={[0, 0.5, 1]}
+                          start={{ x: 0, y: 0.5 }}
+                          end={{ x: 1, y: 0.5 }}
+                          style={styles.inputTopGlint}
+                        />
+                        <LinearGradient
+                          pointerEvents="none"
+                          colors={inputBottomGlintColors}
+                          locations={[0, 0.5, 1]}
+                          start={{ x: 0, y: 0.5 }}
+                          end={{ x: 1, y: 0.5 }}
+                          style={styles.inputBottomGlint}
+                        />
+                      </>
+                    ) : null}
+                    {loadingPc ? (
+                      <Text style={[styles.pcText, { color: muted }]}>PC panosu yükleniyor...</Text>
+                    ) : pcType === 'files' ? (
+                      pcFiles.length > 0 ? (
+                        <View style={styles.fileListWrap}>
+                          <ScrollView
+                            style={[styles.fileListScroll, { maxHeight: isLandscape ? 160 : 210 }]}
+                            nestedScrollEnabled
+                            showsVerticalScrollIndicator
+                          >
+                            {pcFiles.map((file, index) => {
+                              const busyMode = fileBusyMap[file.id];
+                              const isBusy = Boolean(busyMode);
+                              return (
+                                <View
+                                  key={file.id}
+                                  style={[
+                                    styles.fileRow,
+                                    index < pcFiles.length - 1 && {
+                                      borderBottomWidth: 1,
+                                      borderBottomColor: border,
+                                    },
+                                  ]}
+                                >
+                                  <View style={styles.fileInfoRow}>
+                                    <Ionicons
+                                      name={getFileIconName(file.ext)}
+                                      size={18}
+                                      color={accent}
+                                    />
+                                    <View style={styles.fileMeta}>
+                                      <Text
+                                        style={[styles.fileName, { color: text }]}
+                                        numberOfLines={1}
+                                      >
+                                        {file.name}
+                                      </Text>
+                                      <Text style={[styles.fileSize, { color: muted }]}>
+                                        {formatFileSize(file.size)}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <View style={styles.fileActions}>
+                                    <PrimaryActionButton
+                                      onPress={() => handleShareFile(file)}
+                                      disabled={isBusy}
+                                      glassOn={glassOn}
+                                      isDark={isDark}
+                                      accent={accent}
+                                      accentText={accentText}
+                                      style={styles.fileBtn}
+                                    >
+                                      {busyMode === 'share' ? (
+                                        <ActivityIndicator size="small" color={accentText} />
+                                      ) : (
+                                        <>
+                                          <Ionicons name="share-outline" size={13} color={accentText} />
+                                          <Text
+                                            style={[styles.fileBtnText, { color: accentText }]}
+                                            numberOfLines={1}
+                                          >
+                                            Kaydet / Paylaş
+                                          </Text>
+                                        </>
+                                      )}
+                                    </PrimaryActionButton>
+                                    {file.isMedia ? (
+                                      <Pressable
+                                        onPress={() => handleSaveFileToGallery(file)}
+                                        disabled={isBusy}
+                                        style={[
+                                          styles.fileBtn,
+                                          glassOn
+                                            ? [
+                                                styles.fileBtnGlass,
+                                                getLiquidGlassBorder(isDark),
+                                                {
+                                                  backgroundColor: isDark
+                                                    ? 'rgba(255,255,255,0.09)'
+                                                    : 'rgba(255,255,255,0.68)',
+                                                  opacity: isBusy ? 0.6 : 1,
+                                                },
+                                              ]
+                                            : {
+                                                backgroundColor: subtleBg,
+                                                borderWidth: 1,
+                                                borderColor: border,
+                                                opacity: isBusy ? 0.6 : 1,
+                                              },
+                                        ]}
+                                      >
+                                        {glassOn ? (
+                                          <LinearGradient
+                                            pointerEvents="none"
+                                            colors={secondarySheenColors}
+                                            locations={[0, 0.48, 1]}
+                                            start={{ x: 0.5, y: 0 }}
+                                            end={{ x: 0.5, y: 1 }}
+                                            style={StyleSheet.absoluteFill}
+                                          />
+                                        ) : null}
+                                        {busyMode === 'gallery' ? (
+                                          <ActivityIndicator size="small" color={accent} />
+                                        ) : (
+                                          <>
+                                            <Ionicons name="download-outline" size={13} color={bodyText} />
+                                            <Text
+                                              style={[styles.fileBtnText, { color: bodyText }]}
+                                              numberOfLines={1}
+                                            >
+                                              Galeriye Kaydet
+                                            </Text>
+                                          </>
+                                        )}
+                                      </Pressable>
+                                    ) : null}
+                                  </View>
+                                </View>
+                              );
+                            })}
+                          </ScrollView>
+                          {skippedFolders > 0 ? (
+                            <Text style={[styles.skippedNote, { color: muted }]}>
+                              Klasörler atlandı ({skippedFolders})
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : (
+                        <Text style={[styles.pcText, { color: muted }]}>
+                          {skippedFolders > 0
+                            ? `Klasörler atlandı (${skippedFolders}), dosya bulunamadı`
+                            : 'PC panosu boş'}
+                        </Text>
+                      )
+                    ) : pcType === 'image' && pcImageBase64 ? (
+                      <View
+                        style={[
+                          styles.pcImageWrap,
+                          { height: previewHeight },
+                          glassOn && [
+                            styles.pcImageWrapGlass,
+                            getLiquidGlassBorder(isDark),
+                            {
+                              backgroundColor: isDark ? 'rgba(0,0,0,0.28)' : 'rgba(15,23,42,0.05)',
+                            },
+                          ],
+                        ]}
+                      >
+                        <Image
+                          source={{ uri: `data:${pcMime || 'image/jpeg'};base64,${pcImageBase64}` }}
+                          style={styles.pcImage}
+                          resizeMode="contain"
+                        />
+                      </View>
+                    ) : (
+                      <ScrollView style={styles.pcScroll} nestedScrollEnabled>
+                        <Text
+                          selectable
+                          style={[styles.pcText, { color: pcText ? text : muted }]}
+                        >
+                          {pcText || 'PC panosu boş'}
+                        </Text>
+                      </ScrollView>
+                    )}
+                  </View>
+
+                  {pcType === 'files' ? null : pcType === 'image' && pcImageBase64 ? (
+                    <View style={styles.btnRow}>
+                      <PrimaryActionButton
+                        onPress={handleCopyToPhone}
+                        disabled={!hasPcContent || loadingPc || savingGallery}
+                        glassOn={glassOn}
+                        isDark={isDark}
+                        accent={accent}
+                        accentText={accentText}
+                        outerStyle={styles.flexOuter}
+                        style={styles.flexBtnInner}
+                      >
+                        <Ionicons name="copy-outline" size={16} color={accentText} />
+                        <Text style={[styles.primaryBtnText, { color: accentText }]} numberOfLines={1}>
+                          Telefona Kopyala
+                        </Text>
+                      </PrimaryActionButton>
+                      <Pressable
+                        onPress={handleSaveToGallery}
+                        disabled={!hasPcContent || loadingPc || savingGallery}
+                        style={[
+                          styles.secondaryBtn,
+                          styles.flexBtn,
+                          secondaryGlassStyle,
+                          { opacity: !hasPcContent || loadingPc || savingGallery ? 0.5 : 1 },
+                        ]}
+                      >
+                        {glassOn ? (
+                          <LinearGradient
+                            pointerEvents="none"
+                            colors={secondarySheenColors}
+                            locations={[0, 0.48, 1]}
+                            start={{ x: 0.5, y: 0 }}
+                            end={{ x: 0.5, y: 1 }}
+                            style={StyleSheet.absoluteFill}
+                          />
+                        ) : null}
+                        {savingGallery ? (
+                          <ActivityIndicator size="small" color={accent} />
+                        ) : (
+                          <>
+                            <Ionicons name="download-outline" size={16} color={bodyText} />
+                            <Text style={[styles.secondaryBtnText, { color: bodyText }]} numberOfLines={1}>
+                              Galeriye Kaydet
+                            </Text>
+                          </>
+                        )}
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <PrimaryActionButton
+                      onPress={handleCopyToPhone}
+                      disabled={!hasPcContent || loadingPc}
+                      glassOn={glassOn}
+                      isDark={isDark}
+                      accent={accent}
+                      accentText={accentText}
+                    >
+                      <Ionicons name="copy-outline" size={16} color={accentText} />
+                      <Text style={[styles.primaryBtnText, { color: accentText }]}>
+                        Telefona Kopyala
+                      </Text>
+                    </PrimaryActionButton>
+                  )}
+                </View>
               </View>
-            </View>
-          </ScrollView>
+            </ScrollView>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -651,10 +1023,12 @@ export default function ClipboardModal({ visible, onClose, theme }) {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.56)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 12,
+  },
+  cardShadow: {
+    width: '100%',
   },
   card: {
     borderRadius: 20,
@@ -662,11 +1036,11 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   header: {
-    height: 52,
+    height: 54,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     borderBottomWidth: 1,
   },
   titleRow: {
@@ -686,8 +1060,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  closeBtnGlass: {
+    borderRadius: 17,
+    overflow: 'hidden',
+  },
   content: {
-    padding: 14,
+    padding: 16,
     gap: 12,
   },
   feedbackBox: {
@@ -714,8 +1092,12 @@ const styles = StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     borderRadius: 16,
-    padding: 12,
+    padding: 13,
     gap: 10,
+  },
+  sectionGlass: {
+    borderRadius: 18,
+    overflow: 'hidden',
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -735,7 +1117,19 @@ const styles = StyleSheet.create({
     gap: 8,
     borderRadius: 12,
     paddingVertical: 9,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
+  },
+  primaryBtnGlass: {
+    borderRadius: 999,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+  },
+  primaryTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 1.5,
   },
   primaryBtnText: {
     fontSize: 13,
@@ -750,7 +1144,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     paddingVertical: 9,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
+  },
+  secondaryBtnGlass: {
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   secondaryBtnText: {
     fontSize: 13,
@@ -760,8 +1158,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  flexOuter: {
+    flex: 1,
+  },
   flexBtn: {
     flex: 1,
+    paddingHorizontal: 8,
+  },
+  flexBtnInner: {
     paddingHorizontal: 8,
   },
   input: {
@@ -771,6 +1175,31 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 13,
     minHeight: 72,
+  },
+  inputGlassWrap: {
+    borderRadius: 14,
+    minHeight: 74,
+    overflow: 'hidden',
+  },
+  inputGlassText: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13,
+    minHeight: 74,
+  },
+  inputTopGlint: {
+    position: 'absolute',
+    top: 0,
+    left: 14,
+    right: 14,
+    height: 1,
+  },
+  inputBottomGlint: {
+    position: 'absolute',
+    bottom: 0,
+    left: 14,
+    right: 14,
+    height: 1,
   },
   iconChip: {
     flexDirection: 'row',
@@ -782,6 +1211,10 @@ const styles = StyleSheet.create({
     height: 32,
     minWidth: 68,
     justifyContent: 'center',
+  },
+  iconChipGlass: {
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   iconChipText: {
     fontSize: 12,
@@ -795,6 +1228,9 @@ const styles = StyleSheet.create({
     maxHeight: 170,
     overflow: 'hidden',
   },
+  pcBoxGlass: {
+    borderRadius: 14,
+  },
   pcScroll: {
     flexGrow: 0,
   },
@@ -804,6 +1240,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  pcImageWrapGlass: {
+    borderRadius: 12,
+    padding: 4,
   },
   pcImage: {
     width: '100%',
@@ -852,6 +1292,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
+  },
+  fileBtnGlass: {
+    borderRadius: 999,
+    overflow: 'hidden',
   },
   fileBtnText: {
     fontSize: 12,

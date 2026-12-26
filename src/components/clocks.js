@@ -1,5 +1,7 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useClock } from '../utils/clock';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -76,17 +78,28 @@ const ROMAN = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X
 const TWELVE = Array.from({ length: 12 }, (_, i) => i);
 const SIXTY = Array.from({ length: 60 }, (_, i) => i);
 
-function Analog({ iw, ih, t, cfg, variant, st, C, ACCENT }) {
+function Analog({ iw, ih, t, cfg, variant, st, C, ACCENT, isLight }) {
   const D = Math.max(54, Math.min(iw, ih));
   const hourDeg = ((t.h % 12) + t.m / 60) * 30;
   const minDeg = (t.m + t.s / 60) * 6;
   const minimal = variant === 'minimal';
   const numbered = variant === 'classic' || variant === 'roman';
   const fs = Math.max(8, D * (variant === 'roman' ? 0.075 : 0.095));
+  const glassOn = Boolean(C && C.isLiquidGlass);
+  const dark = typeof isLight === 'boolean' ? !isLight : true;
   return (
     <View style={st.center}>
-      <View style={{ width: D, height: D, borderRadius: D / 2, backgroundColor: minimal ? 'transparent' : C.key }}>
-        {!minimal && (
+      <View
+        style={[
+          { width: D, height: D, borderRadius: D / 2, backgroundColor: minimal ? 'transparent' : C.key, overflow: glassOn && !minimal ? 'hidden' : 'visible' },
+          glassOn && !minimal && {
+            backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.56)',
+            ...getLiquidGlassBorder(dark),
+          },
+        ]}
+      >
+        {glassOn && !minimal ? <GlassCardSheen radius={D / 2} isDark={dark} /> : null}
+        {!minimal && !glassOn && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: D, height: D, borderRadius: D / 2, borderWidth: 2, borderColor: C.line }} />
         )}
         {TWELVE.map((i) => {
@@ -143,17 +156,29 @@ function Rings({ iw, ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-function Flip({ iw, ih, t, cfg, st, C, ACCENT }) {
+function Flip({ iw, ih, t, cfg, st, C, ACCENT, isLight }) {
   const parts = cfg.seconds ? [t.H.padStart(2, '0'), t.M, t.S] : [t.H.padStart(2, '0'), t.M];
   const gap = 6;
   const cw = Math.max(26, (iw - gap * (parts.length - 1)) / parts.length);
   const fs = Math.max(16, Math.min(cw * 0.64, ih * 0.5));
   const ch = Math.max(32, Math.min(ih - (cfg.h24 ? 0 : 20), fs * 1.48));
+  const glassOn = Boolean(C && C.isLiquidGlass);
+  const dark = typeof isLight === 'boolean' ? !isLight : true;
   return (
     <View style={st.center}>
       <View style={{ flexDirection: 'row' }}>
         {parts.map((p, i) => (
-          <View key={i} style={{ width: cw, height: ch, marginLeft: i ? gap : 0, borderRadius: 10, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', overflow: 'hidden', borderWidth: 1, borderColor: C.line }}>
+          <View
+            key={i}
+            style={[
+              { width: cw, height: ch, marginLeft: i ? gap : 0, borderRadius: 10, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', overflow: 'hidden', borderWidth: 1, borderColor: C.line },
+              glassOn && {
+                backgroundColor: dark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.62)',
+                ...getLiquidGlassBorder(dark),
+              },
+            ]}
+          >
+            {glassOn ? <GlassCardSheen radius={10} isDark={dark} /> : null}
             <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: ch / 2, backgroundColor: C.subtle }} />
             <Text style={[st.bigNum, { fontSize: fs, color: i === 2 ? ACCENT : C.title }]} numberOfLines={1} adjustsFontSizeToFit>{p}</Text>
             <View style={{ position: 'absolute', left: 0, right: 0, top: ch / 2 - 1, height: 1.5, backgroundColor: C.line }} />
@@ -334,6 +359,7 @@ function Bars({ ih, t, cfg, st, C, ACCENT }) {
   ];
   if (cfg.seconds) rows.push(['Saniye', t.S, t.s / 60]);
   const fs = Math.max(14, Math.min(32, (ih / rows.length) * 0.46));
+  const glassOn = Boolean(C && C.isLiquidGlass);
   return (
     <View style={{ flex: 1, justifyContent: 'space-around' }}>
       {rows.map(([label, value, p], i) => (
@@ -342,8 +368,20 @@ function Bars({ ih, t, cfg, st, C, ACCENT }) {
             <Text style={st.tinyText}>{label}{i === 0 && !cfg.h24 ? ` · ${t.ampm}` : ''}</Text>
             <Text style={[st.bigNum, { fontSize: fs, color: C.title }]}>{value}</Text>
           </View>
-          <View style={st.barTrack}>
-            <View style={{ width: `${Math.max(2, p * 100)}%`, height: '100%', backgroundColor: ACCENT, opacity: 1 - i * 0.22 }} />
+          <View style={[st.barTrack, glassOn && { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)', overflow: 'hidden' }]}>
+            {glassOn ? (
+              <View style={{ width: `${Math.max(2, p * 100)}%`, height: '100%', borderRadius: 999, overflow: 'hidden', opacity: 1 - i * 0.16 }}>
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.72)', ACCENT, ACCENT]}
+                  locations={[0, 0.35, 1]}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </View>
+            ) : (
+              <View style={{ width: `${Math.max(2, p * 100)}%`, height: '100%', backgroundColor: ACCENT, opacity: 1 - i * 0.22 }} />
+            )}
           </View>
         </View>
       ))}
@@ -351,13 +389,13 @@ function Bars({ ih, t, cfg, st, C, ACCENT }) {
   );
 }
 
-const ClockWidget = React.memo(function ClockWidget({ w, h, cfg, st, C, ACCENT }) {
+const ClockWidget = React.memo(function ClockWidget({ w, h, cfg, st, C, ACCENT, isLight }) {
   const mode = cfg.seconds || cfg.style === 'segment' ? 'second' : 'minute';
   const now = useClock(mode);
   const t = readTime(now, cfg);
   const iw = Math.max(40, w - 28);
   const ih = Math.max(40, h - 28);
-  const props = { iw, ih, t, cfg, st, C, ACCENT };
+  const props = { iw, ih, t, cfg, st, C, ACCENT, isLight };
 
   switch (cfg.style) {
     case 'analog':
