@@ -5,13 +5,12 @@ import { Pressable } from './Press';
 import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
 
-const PRIMARY_KEYS = ['home', 'media', 'time', 'prefs'];
+const PRIMARY_KEYS = ['home', 'media', 'prefs'];
 
 const BOTTOM_TABS = [
   { key: 'home', label: 'Ana Ekran', icon: 'home-outline', iconOn: 'home' },
   { key: 'media', label: 'Çalıyor', icon: 'musical-notes-outline', iconOn: 'musical-notes' },
   { key: 'controls', label: 'Kontroller', icon: 'grid-outline', iconOn: 'grid' },
-  { key: 'time', label: 'Zaman', icon: 'timer-outline', iconOn: 'timer' },
   { key: 'prefs', label: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
 ];
 
@@ -127,7 +126,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   const sideW = railLabels ? 196 : 64;
 
   const { core, controls, custom } = useMemo(() => {
-    const coreKeys = ['home', 'media', 'search', 'time', 'prefs'];
+    const coreKeys = ['home', 'media', 'search', 'prefs'];
     const map = {};
     railPages.forEach((p) => {
       map[p.key] = p;
@@ -136,7 +135,6 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       { key: 'home', title: 'Ana Ekran', icon: 'home-outline', iconOn: 'home' },
       ...(map.media ? [{ ...map.media, iconOn: 'musical-notes' }] : []),
       ...(map.search ? [{ ...map.search, iconOn: 'search' }] : []),
-      ...(map.time ? [{ ...map.time, iconOn: 'timer' }] : []),
       { key: 'prefs', title: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
     ];
     const ctrlList = railPages.filter((p) => !p.custom && !coreKeys.includes(p.key));
@@ -332,7 +330,7 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
           {cat.title}
         </Text>
         <Text style={[cs.hubCardSub, { color: C.artist, fontSize: r.fs(11.5, 10.5, 13) }]} numberOfLines={1}>
-          {(cat.items || []).length} komut
+          {cat.key === 'time' ? 'Kronometre ve sayaç' : `${(cat.items || []).length} komut`}
         </Text>
       </View>
       <Ionicons name="chevron-forward" size={16} color={C.dim} />

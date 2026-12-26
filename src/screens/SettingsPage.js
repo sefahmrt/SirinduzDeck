@@ -203,10 +203,15 @@ function Toggle({ value, onChange }) {
   );
 }
 
-const ThemeTile = React.memo(function ThemeTile({ id, on, scheme, st, onSelect }) {
+const ThemeTile = React.memo(function ThemeTile({ id, on, scheme, st, onSelect, customBase }) {
   const preview = useMemo(
-    () => (id === 'system' ? buildTheme(id, null, scheme) : THEMES[id]),
-    [id, scheme]
+    () =>
+      id === 'custom'
+        ? buildTheme('custom', null, scheme, false, customBase)
+        : id === 'system'
+          ? buildTheme(id, null, scheme)
+          : THEMES[id],
+    [id, scheme, customBase]
   );
   const label = THEMES[id].name;
   return (
@@ -273,6 +278,12 @@ const SettingsPage = React.memo(function SettingsPage({
   useEffect(() => {
     setBaseHex(settings.customBase || '');
   }, [settings.customBase]);
+
+  useEffect(() => {
+    if (settings.theme !== 'custom' && pickerTarget === 'base') {
+      setPickerTarget(null);
+    }
+  }, [settings.theme, pickerTarget]);
 
   useEffect(
     () => () => {
@@ -596,9 +607,16 @@ const SettingsPage = React.memo(function SettingsPage({
   const themeKeyExtractor = useCallback((id) => id, []);
   const renderThemeItem = useCallback(
     ({ item: id }) => (
-      <ThemeTile id={id} on={settings.theme === id} scheme={scheme} st={st} onSelect={onSelectTheme} />
+      <ThemeTile
+        id={id}
+        on={settings.theme === id}
+        scheme={scheme}
+        st={st}
+        onSelect={onSelectTheme}
+        customBase={id === 'custom' ? settings.customBase : null}
+      />
     ),
-    [settings.theme, scheme, st, onSelectTheme]
+    [settings.theme, settings.customBase, scheme, st, onSelectTheme]
   );
 
   const onAccentColor = classicUi ? C.accentFg : C.onAccent;
@@ -748,88 +766,90 @@ const SettingsPage = React.memo(function SettingsPage({
                 windowSize={5}
               />
 
-              <View style={st.rowCol}>
-                <Text style={st.label}>Tema Rengi</Text>
-                <Text style={st.sub}>Arka plan, kart, kenarlık ve metin paletinin tamamını seçilen ana renge göre üretir.</Text>
-                <View style={[st.chipWrap, { marginTop: 6, paddingBottom: 4 }]}>
-                  <Pressable
-                    onPress={clearBase}
-                    style={[st.chip, !settings.customBase && st.chipOn]}
-                  >
-                    <Ionicons name="refresh-outline" size={15} color={!settings.customBase ? onAccentColor : C.sub} />
-                    <Text style={[st.chipText, !settings.customBase && { color: onAccentColor }]}>Varsayılan</Text>
-                  </Pressable>
-                  {BASE_COLOR_PRESETS.map((p) => {
-                    const on = settings.customBase === p.hex;
-                    return (
-                      <Pressable
-                        key={p.id}
-                        onPress={() => {
-                          setBaseHex(p.hex);
-                          set('customBase', p.hex);
-                        }}
-                        style={[st.chip, on && st.chipOn]}
-                      >
-                        <View
-                          style={{
-                            width: 16,
-                            height: 16,
-                            borderRadius: R(8),
-                            backgroundColor: p.hex,
-                            borderWidth: 1,
-                            borderColor: on ? onAccentColor : C.hairline,
-                          }}
-                        />
-                        <Text style={[st.chipText, on && { color: onAccentColor }]}>{p.label}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-                  <Pressable
-                    style={[st.btn, { marginLeft: 0, flexDirection: 'row', alignItems: 'center' }]}
-                    onPress={() => setPickerTarget('base')}
-                  >
-                    <Ionicons name="color-palette" size={16} color={C.text} style={{ marginRight: 6 }} />
-                    <Text style={st.btnText}>Özel Renk</Text>
-                  </Pressable>
-                  {settings.customBase ? (
+              {settings.theme === 'custom' && (
+                <View style={st.rowCol}>
+                  <Text style={st.label}>Tema Rengi</Text>
+                  <Text style={st.sub}>Arka plan, kart, kenarlık ve metin paletinin tamamını seçilen ana renge göre üretir.</Text>
+                  <View style={[st.chipWrap, { marginTop: 6, paddingBottom: 4 }]}>
                     <Pressable
-                      style={[st.btn, { flexDirection: 'row', alignItems: 'center' }]}
                       onPress={clearBase}
+                      style={[st.chip, !settings.customBase && st.chipOn]}
                     >
-                      <Ionicons name="refresh-outline" size={16} color={C.text} style={{ marginRight: 6 }} />
-                      <Text style={st.btnText}>Varsayılan</Text>
+                      <Ionicons name="refresh-outline" size={15} color={!settings.customBase ? onAccentColor : C.sub} />
+                      <Text style={[st.chipText, !settings.customBase && { color: onAccentColor }]}>Varsayılan</Text>
                     </Pressable>
-                  ) : null}
+                    {BASE_COLOR_PRESETS.map((p) => {
+                      const on = settings.customBase === p.hex;
+                      return (
+                        <Pressable
+                          key={p.id}
+                          onPress={() => {
+                            setBaseHex(p.hex);
+                            set('customBase', p.hex);
+                          }}
+                          style={[st.chip, on && st.chipOn]}
+                        >
+                          <View
+                            style={{
+                              width: 16,
+                              height: 16,
+                              borderRadius: R(8),
+                              backgroundColor: p.hex,
+                              borderWidth: 1,
+                              borderColor: on ? onAccentColor : C.hairline,
+                            }}
+                          />
+                          <Text style={[st.chipText, on && { color: onAccentColor }]}>{p.label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+                    <Pressable
+                      style={[st.btn, { marginLeft: 0, flexDirection: 'row', alignItems: 'center' }]}
+                      onPress={() => setPickerTarget('base')}
+                    >
+                      <Ionicons name="color-palette" size={16} color={C.text} style={{ marginRight: 6 }} />
+                      <Text style={st.btnText}>Özel Renk</Text>
+                    </Pressable>
+                    {settings.customBase ? (
+                      <Pressable
+                        style={[st.btn, { flexDirection: 'row', alignItems: 'center' }]}
+                        onPress={clearBase}
+                      >
+                        <Ionicons name="refresh-outline" size={16} color={C.text} style={{ marginRight: 6 }} />
+                        <Text style={st.btnText}>Varsayılan</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <TextInput
+                      style={st.input}
+                      value={baseHex}
+                      onChangeText={applyBaseHex}
+                      placeholder="#rrggbb  (özel tema rengi)"
+                      placeholderTextColor={C.dim}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={7}
+                    />
+                    <View
+                      style={{
+                        width: 42,
+                        height: 42,
+                        borderRadius: R(12),
+                        marginLeft: 8,
+                        backgroundColor: isHex(baseHex.startsWith('#') ? baseHex : '#' + baseHex)
+                          ? (baseHex.startsWith('#') ? baseHex : '#' + baseHex)
+                          : C.bg,
+                        borderWidth: 1,
+                        borderColor: classicUi ? C.hairline : C.line,
+                      }}
+                    />
+                  </View>
+                  <View style={{ height: 4 }} />
                 </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <TextInput
-                    style={st.input}
-                    value={baseHex}
-                    onChangeText={applyBaseHex}
-                    placeholder="#rrggbb  (özel tema rengi)"
-                    placeholderTextColor={C.dim}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    maxLength={7}
-                  />
-                  <View
-                    style={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: R(12),
-                      marginLeft: 8,
-                      backgroundColor: isHex(baseHex.startsWith('#') ? baseHex : '#' + baseHex)
-                        ? (baseHex.startsWith('#') ? baseHex : '#' + baseHex)
-                        : C.bg,
-                      borderWidth: 1,
-                      borderColor: classicUi ? C.hairline : C.line,
-                    }}
-                  />
-                </View>
-                <View style={{ height: 4 }} />
-              </View>
+              )}
 
               <View style={st.rowCol}>
                 <Text style={st.label}>Vurgu Rengi</Text>

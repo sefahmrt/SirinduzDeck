@@ -1856,7 +1856,7 @@ function AppInner({
   }, [baseRest, settings.railOrder, settings.railHidden]);
 
   const controlCategories = useMemo(
-    () => railPages.filter((p) => !['media', 'search', 'time', 'prefs'].includes(p.key)),
+    () => railPages.filter((p) => !['media', 'search', 'prefs'].includes(p.key)),
     [railPages]
   );
 
@@ -2451,7 +2451,7 @@ function AppInner({
   const mediaSideBtn = hVol ? 52 : r.isShortLandscape ? 48 : 58;
   const miniCompact = MW < 370;
 
-  const isControlSubPage = classicUi && !['home', 'media', 'time', 'prefs', 'search', 'controls_hub'].includes(pageKey);
+  const isControlSubPage = classicUi && !['home', 'media', 'prefs', 'search', 'controls_hub'].includes(pageKey);
   const classicHeaderInfo = useMemo(() => {
     if (pageKey === 'controls_hub') return { title: 'Kontroller', icon: 'grid-outline', showBack: false };
     if (pageKey === 'search') return { title: 'Komut Ara', icon: 'search-outline', showBack: portrait };
@@ -3735,34 +3735,6 @@ function AppInner({
         }}
       >
         <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
-        {(popMenu || dualMenu || scrubMenu || (railMode && !railOpen)) && lp !== 'header_bar' && (
-          <Animated.View
-            pointerEvents={chromePE}
-            onTouchStart={keepHomeChromeAlive}
-            style={[
-              trigBase,
-              {
-                width: 40,
-                height: 40,
-                borderRadius: 20,
-                top: 10,
-                right:
-                  lp === 'carousel_strip' || (lp === 'focus' && !railOpen)
-                    ? 64
-                    : lp === 'corner_arc' && arcCorner === 'tr'
-                      ? 80
-                      : dualMenu
-                        ? 72
-                        : 10,
-              },
-              overlayHomeChrome && chromeFloatStyle,
-            ]}
-          >
-            <Pressable onPress={() => setMacroOpen(true)} hitSlop={6} style={s.fill}>
-              <Ionicons name="git-network-outline" size={19} color={ACCENT} />
-            </Pressable>
-          </Animated.View>
-        )}
 
         {railMode && !railOpen && (
           <Animated.View

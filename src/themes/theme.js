@@ -338,6 +338,30 @@ export const THEMES = {
     },
     {}
   ),
+  custom: make(
+    'custom',
+    'Özel Tema',
+    {
+      bg: '#16181d',
+      rail: '#1c1f26',
+      card: '#21252d',
+      key: '#2a2f3a',
+      accent: '#3b82f6',
+      alpha: 'ff',
+      hi: '66',
+      line: '255,255,255',
+      lineA: 0.1,
+      hairline: 'rgba(255,255,255,0.1)',
+      text: '#e6e9ef',
+      sub: '#a3abb8',
+      artist: '#7c8594',
+      title: '#ffffff',
+      red: '#ff453a',
+      dim: '#5d6573',
+      green: '#35d130',
+    },
+    {}
+  ),
   minecraft: make('minecraft', 'Minecraft', {
     bg: '#1b2a14', rail: 'rgba(74,51,32,0.90)', key: 'rgba(122,122,122,0.82)', card: 'rgba(52,34,20,0.68)', accent: '#7ec850', line: '0,0,0', lineA: 0.9,
     sub: '#e0dccb', artist: '#b3ad94', title: '#ffffff', red: '#e0392b', alpha: 'ff', hi: '99', dim: '#8a8a78',
@@ -514,7 +538,7 @@ export function buildTheme(id, customAccent, scheme, classicUi = false, customBa
   const base = id === 'system' ? THEMES[scheme === 'dark' ? 'dark' : 'light'] : THEMES[id] || THEMES.light;
   let resolved = base;
 
-  if (isHex(customBase)) {
+  if (id === 'custom' && isHex(customBase)) {
     const derived = deriveBasePalette(customBase);
     resolved = {
       ...resolved,
