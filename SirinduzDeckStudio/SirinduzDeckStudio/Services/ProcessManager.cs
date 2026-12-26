@@ -136,11 +136,15 @@ namespace SirinduzDeckStudio.Services
                 return false;
             }
 
-            LogReceived?.Invoke("server", $"node server.js başlatılıyor (Port: {port})...", false);
-            return StartProcess("server", serverDir, "node", "server.js", new Dictionary<string, string>
+            string bundledNode = Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe");
+            string nodeExe = File.Exists(bundledNode) ? bundledNode : "node";
+
+            LogReceived?.Invoke("server", $"{Path.GetFileName(nodeExe)} server.js başlatılıyor (Port: {port})...", false);
+            return StartProcess("server", serverDir, nodeExe, "server.js", new Dictionary<string, string>
             {
                 ["PORT"] = port.ToString()
             });
+
         }
 
         public bool StartExpo(string mobileDir, bool clearCache)

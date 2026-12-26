@@ -76,13 +76,165 @@
     { id: 'clipboard_contains', label: 'Pano İçeriği' },
     { id: 'var_compare', label: 'Değişken Karşılaştır' },
     { id: 'time_range', label: 'Saat Aralığı' },
+    { id: 'keyPressed', label: 'Tuş Basılı mı?' },
   ];
+
+  const KEY_CONDITION_MODES = [
+    { id: 'hold', label: 'Basılı Tut (Hold)' },
+    { id: 'toggle', label: 'Aç / Kapa (Toggle)' },
+  ];
+
+  const KEY_CONDITION_GROUPS = [
+    {
+      group: 'Özel & Düzenleyici Tuşlar',
+      items: [
+        { key: 'Space', vk: 0x20, label: 'Space (Boşluk)' },
+        { key: 'Enter', vk: 0x0D, label: 'Enter' },
+        { key: 'Esc', vk: 0x1B, label: 'Esc' },
+        { key: 'Tab', vk: 0x09, label: 'Tab' },
+        { key: 'Shift', vk: 0x10, label: 'Shift (Sol / Sağ)' },
+        { key: 'LShift', vk: 0xA0, label: 'Sol Shift (LShift)' },
+        { key: 'RShift', vk: 0xA1, label: 'Sağ Shift (RShift)' },
+        { key: 'Ctrl', vk: 0x11, label: 'Ctrl (Sol / Sağ)' },
+        { key: 'LCtrl', vk: 0xA2, label: 'Sol Ctrl (LCtrl)' },
+        { key: 'RCtrl', vk: 0xA3, label: 'Sağ Ctrl (RCtrl)' },
+        { key: 'Alt', vk: 0x12, label: 'Alt (Sol / Sağ)' },
+        { key: 'LAlt', vk: 0xA4, label: 'Sol Alt (LAlt)' },
+        { key: 'RAlt', vk: 0xA5, label: 'Sağ Alt (RAlt)' },
+        { key: 'Win', vk: 0x5B, label: 'Windows (Win)' },
+        { key: 'CapsLock', vk: 0x14, label: 'Caps Lock' },
+        { key: 'NumLock', vk: 0x90, label: 'Num Lock' },
+        { key: 'ScrollLock', vk: 0x91, label: 'Scroll Lock' },
+        { key: 'Backspace', vk: 0x08, label: 'Backspace' },
+        { key: 'Del', vk: 0x2E, label: 'Delete' },
+        { key: 'Insert', vk: 0x2D, label: 'Insert' },
+      ],
+    },
+    {
+      group: 'Yön & Gezinme',
+      items: [
+        { key: 'Up', vk: 0x26, label: 'Yukarı Ok (Up)' },
+        { key: 'Down', vk: 0x28, label: 'Aşağı Ok (Down)' },
+        { key: 'Left', vk: 0x25, label: 'Sol Ok (Left)' },
+        { key: 'Right', vk: 0x27, label: 'Sağ Ok (Right)' },
+        { key: 'Home', vk: 0x24, label: 'Home' },
+        { key: 'End', vk: 0x23, label: 'End' },
+        { key: 'PageUp', vk: 0x21, label: 'Page Up' },
+        { key: 'PageDown', vk: 0x22, label: 'Page Down' },
+      ],
+    },
+    {
+      group: 'Fonksiyon Tuşları (F1–F24)',
+      items: Array.from({ length: 24 }, (_, idx) => ({
+        key: `F${idx + 1}`,
+        vk: 0x70 + idx,
+        label: `F${idx + 1}`,
+      })),
+    },
+    {
+      group: 'Harfler (A–Z)',
+      items: Array.from({ length: 26 }, (_, idx) => {
+        const ch = String.fromCharCode(65 + idx);
+        return { key: ch, vk: 65 + idx, label: ch };
+      }),
+    },
+    {
+      group: 'Rakamlar (0–9)',
+      items: Array.from({ length: 10 }, (_, idx) => ({
+        key: String(idx),
+        vk: 0x30 + idx,
+        label: String(idx),
+      })),
+    },
+    {
+      group: 'Numpad',
+      items: [
+        ...Array.from({ length: 10 }, (_, idx) => ({
+          key: `Numpad${idx}`,
+          vk: 0x60 + idx,
+          label: `Numpad ${idx}`,
+        })),
+        { key: 'NumpadAdd', vk: 0x6B, label: 'Numpad +' },
+        { key: 'NumpadSubtract', vk: 0x6D, label: 'Numpad -' },
+        { key: 'NumpadMultiply', vk: 0x6A, label: 'Numpad *' },
+        { key: 'NumpadDivide', vk: 0x6F, label: 'Numpad /' },
+        { key: 'NumpadDecimal', vk: 0x6E, label: 'Numpad .' },
+      ],
+    },
+    {
+      group: 'Fare Tuşları',
+      items: [
+        { key: 'MouseLeft', vk: 0x01, label: 'Fare Sol Tuş' },
+        { key: 'MouseRight', vk: 0x02, label: 'Fare Sağ Tuş' },
+        { key: 'MouseMiddle', vk: 0x04, label: 'Fare Orta Tuş' },
+        { key: 'MouseX1', vk: 0x05, label: 'Fare Yan Tuş 1 (X1)' },
+        { key: 'MouseX2', vk: 0x06, label: 'Fare Yan Tuş 2 (X2)' },
+      ],
+    },
+  ];
+
+  const FLAT_KEY_OPTIONS = [];
+  KEY_CONDITION_GROUPS.forEach((grp) => {
+    grp.items.forEach((it) => FLAT_KEY_OPTIONS.push(it));
+  });
+
+  function formatVkHex(vk) {
+    const n = Number(vk);
+    if (!Number.isFinite(n) || n <= 0 || n > 254) return '';
+    return `0x${n.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+
+  function findKeyOption(rawKey, rawVk) {
+    const keyStr = String(rawKey || '').trim();
+    if (keyStr) {
+      const lower = keyStr.toLowerCase();
+      const byKey = FLAT_KEY_OPTIONS.find((x) => x.key.toLowerCase() === lower);
+      if (byKey) return byKey;
+      if (/^0x[0-9a-f]+$/i.test(keyStr)) {
+        const parsedHex = parseInt(keyStr, 16);
+        const byHex = FLAT_KEY_OPTIONS.find((x) => x.vk === parsedHex);
+        if (byHex) return byHex;
+      }
+    }
+    const vkNum = Number(rawVk);
+    if (Number.isFinite(vkNum) && vkNum > 0 && vkNum <= 254 && !keyStr) {
+      const byVk = FLAT_KEY_OPTIONS.find((x) => x.vk === vkNum);
+      if (byVk) return byVk;
+    }
+    return null;
+  }
+
+  function resolveTypedKeySpec(rawInput) {
+    const text = String(rawInput || '').trim();
+    if (!text) return { key: '', keyCode: 0 };
+    const lower = text.toLowerCase();
+    if (lower === 'altgr' || lower === 'altgraph') {
+      return { key: 'RAlt', keyCode: 0xA5 };
+    }
+    const matched = findKeyOption(text, 0);
+    if (matched) return { key: matched.key, keyCode: matched.vk };
+    if (/^0x[0-9a-f]{1,2}$/i.test(text) || /^\d{2,3}$/.test(text)) {
+      const vk = /^0x/i.test(text) ? parseInt(text, 16) : parseInt(text, 10);
+      if (vk > 0 && vk <= 254) {
+        const byVk = FLAT_KEY_OPTIONS.find((x) => x.vk === vk);
+        return { key: byVk ? byVk.key : formatVkHex(vk), keyCode: vk };
+      }
+    }
+    if (text.length === 1) {
+      const up = text.toUpperCase().charCodeAt(0);
+      if ((up >= 65 && up <= 90) || (up >= 48 && up <= 57)) {
+        return { key: text.toUpperCase(), keyCode: up };
+      }
+    }
+    return { key: text, keyCode: 0 };
+  }
 
   const VAR_OP_OPTIONS = [
     { id: 'set', label: 'Ata (=)' },
     { id: 'add', label: 'Artır (+)' },
     { id: 'sub', label: 'Azalt (-)' },
     { id: 'toggle', label: 'Tersle (Aç/Kapat)' },
+    { id: 'cursor', label: 'Fare Konumu (X,Y)' },
   ];
 
   const COMPARE_OP_OPTIONS = ['==', '!=', '>', '<', '>=', '<='];
@@ -162,7 +314,7 @@
       defaultParams: {
         conditionType: 'active_window', value: '', x: 960, y: 540,
         colorHex: '#000000', tolerance: 18, varName: 'sayac', op: '==',
-        startTime: '09:00', endTime: '18:00',
+        startTime: '09:00', endTime: '18:00', key: 'Space', keyCode: 0x20, mode: 'hold',
       },
     },
     wait_until: {
@@ -175,7 +327,8 @@
       defaultParams: {
         conditionType: 'active_window', value: '', x: 960, y: 540,
         colorHex: '#000000', tolerance: 18, varName: 'sayac', op: '==',
-        startTime: '09:00', endTime: '18:00', timeoutMs: 10000, intervalMs: 250,
+        startTime: '09:00', endTime: '18:00', key: 'Space', keyCode: 0x20, mode: 'hold',
+        timeoutMs: 10000, intervalMs: 250,
       },
     },
     set_var: {
@@ -264,7 +417,7 @@
     mouse_move: {
       type: 'mouse_move', category: 'mouse', title: 'Fareyi Taşı', glyph: '✥', color: '#0e7490',
       hasIn: true, outs: [{ id: 'out', label: '' }],
-      defaultParams: { mode: 'abs', x: 960, y: 540, dx: 50, dy: 0, durationMs: 0 },
+      defaultParams: { mode: 'abs', x: 960, y: 540, dx: 50, dy: 0, varName: '', durationMs: 0 },
     },
     mouse_click: {
       type: 'mouse_click', category: 'mouse', title: 'Fare Tıkla', glyph: '◎', color: '#0e7490',
@@ -983,6 +1136,11 @@
     if (ct === 'clipboard_contains') return p.value ? `Pano: "${String(p.value).slice(0, 14)}"` : 'Pano İçeriği';
     if (ct === 'var_compare') return `${p.varName || 'sayac'} ${p.op || '=='} ${p.value ?? ''}`;
     if (ct === 'time_range') return `${p.startTime || '09:00'} – ${p.endTime || '18:00'}`;
+    if (ct === 'keyPressed' || ct === 'key_pressed') {
+      const k = p.key || (p.keyCode ? formatVkHex(p.keyCode) : 'Space');
+      const m = p.mode === 'toggle' ? 'Aç/Kapa' : 'Basılı Tut';
+      return `Tuş: ${k} (${m})`;
+    }
     return ct;
   }
 
@@ -993,8 +1151,13 @@
       case 'branch': return getConditionSubtitle(p);
       case 'wait_until': return `${getConditionSubtitle(p)} (${p.timeoutMs ?? 10000}ms)`;
       case 'set_var': {
-        const sym = p.op === 'add' ? '+=' : p.op === 'sub' ? '-=' : p.op === 'toggle' ? '⇄' : '=';
-        return `${p.name || 'sayac'} ${sym}${p.op === 'toggle' ? '' : ' ' + (p.value ?? '')}`;
+        const curOp = p.op || p.mode || 'set';
+        const varName = p.name || p.key || 'sayac';
+        if (curOp === 'cursor') {
+          return `${varName} = Fare (${p.format === 'x, y' ? 'X, Y' : 'X,Y'})`;
+        }
+        const sym = curOp === 'add' ? '+=' : curOp === 'sub' ? '-=' : curOp === 'toggle' ? '⇄' : '=';
+        return `${varName} ${sym}${curOp === 'toggle' ? '' : ' ' + (p.value ?? '')}`;
       }
       case 'delay': return p.random ? `${p.minMs ?? 200}–${p.maxMs ?? 600} ms (Rastgele)` : `${p.ms ?? 500} ms bekle`;
       case 'loop': return p.infinite ? '∞ Sonsuz Döngü' : `${p.count ?? 5} kez tekrarla`;
@@ -1011,10 +1174,19 @@
         const pw = POWER_ACTION_OPTIONS.find((x) => x.id === (p.action || p.mode));
         return pw ? pw.label : p.action || 'Güç işlemi';
       }
-      case 'mouse_move':
+      case 'mouse_move': {
+        const durTxt = p.durationMs > 0 ? ' • ' + p.durationMs + 'ms' : '';
+        if (p.mode === 'var') {
+          const vn = String(p.varName || '').trim() || 'değişken';
+          const ox = Number(p.dx) || 0;
+          const oy = Number(p.dy) || 0;
+          const offTxt = ox || oy ? ` (${ox >= 0 ? '+' : ''}${ox}, ${oy >= 0 ? '+' : ''}${oy})` : '';
+          return `𝑥 ${vn}${offTxt}${durTxt}`;
+        }
         return p.mode === 'rel'
-          ? `Δ ${p.dx ?? 0}, ${p.dy ?? 0}${p.durationMs > 0 ? ' • ' + p.durationMs + 'ms' : ''}`
-          : `${p.x ?? 0}, ${p.y ?? 0}${p.durationMs > 0 ? ' • ' + p.durationMs + 'ms' : ''}`;
+          ? `Δ ${p.dx ?? 0}, ${p.dy ?? 0}${durTxt}`
+          : `${p.x ?? 0}, ${p.y ?? 0}${durTxt}`;
+      }
       case 'mouse_click': {
         const b = MOUSE_BTN_LABELS[p.button] || 'Sol Tık';
         const c = p.clickType === 'double' ? 'Çift' : 'Tek';
@@ -1247,6 +1419,8 @@
         addWarn(n.id, 'HTTP İsteği düğümünde geçerli URL yok.');
       } else if (n.type === 'close_process' && !String(p.processName || '').trim()) {
         addWarn(n.id, 'Süreci Kapat düğümünde süreç adı boş.');
+      } else if ((n.type === 'branch' || n.type === 'wait_until') && (p.conditionType === 'keyPressed' || p.conditionType === 'key_pressed') && !String(p.key || '').trim() && !(Number(p.keyCode) > 0)) {
+        addWarn(n.id, 'Tuş koşulunda kontrol edilecek tuş seçilmemiş.');
       }
     });
 
@@ -1957,6 +2131,43 @@
     return mods.length ? `${mods.join('+')}+${keyName}` : keyName;
   }
 
+  function captureConditionKeyFromEvent(e) {
+    const rawKey = e.key;
+    const code = e.code || '';
+    if (rawKey === 'AltGraph') return { key: 'RAlt', keyCode: 0xA5 };
+    if (rawKey === 'Control') return { key: 'Ctrl', keyCode: 0x11 };
+    if (rawKey === 'Shift') return { key: 'Shift', keyCode: 0x10 };
+    if (rawKey === 'Alt') return { key: 'Alt', keyCode: 0x12 };
+    if (rawKey === 'Meta') return { key: 'Win', keyCode: 0x5B };
+    if (rawKey === 'CapsLock') return { key: 'CapsLock', keyCode: 0x14 };
+    if (rawKey === 'NumLock') return { key: 'NumLock', keyCode: 0x90 };
+    if (rawKey === 'ScrollLock') return { key: 'ScrollLock', keyCode: 0x91 };
+    if (/^Numpad[0-9]$/.test(code)) {
+      const digit = Number(code.slice(6));
+      return { key: code, keyCode: 0x60 + digit };
+    }
+    const numpadOps = {
+      NumpadAdd: { key: 'NumpadAdd', keyCode: 0x6B },
+      NumpadSubtract: { key: 'NumpadSubtract', keyCode: 0x6D },
+      NumpadMultiply: { key: 'NumpadMultiply', keyCode: 0x6A },
+      NumpadDivide: { key: 'NumpadDivide', keyCode: 0x6F },
+      NumpadDecimal: { key: 'NumpadDecimal', keyCode: 0x6E },
+    };
+    if (numpadOps[code]) return numpadOps[code];
+    const map = {
+      ' ': 'Space', Escape: 'Esc', ArrowUp: 'Up', ArrowDown: 'Down',
+      ArrowLeft: 'Left', ArrowRight: 'Right', Delete: 'Del', Backspace: 'Backspace',
+      Enter: 'Enter', Tab: 'Tab', Insert: 'Insert', Home: 'Home', End: 'End',
+      PageUp: 'PageUp', PageDown: 'PageDown',
+    };
+    const keyName = map[rawKey] || (rawKey && rawKey.length === 1 ? rawKey.toUpperCase() : String(rawKey || ''));
+    if (!keyName) return null;
+    const known = findKeyOption(keyName, 0);
+    const rawVk = Number(e.keyCode || e.which || 0);
+    const vk = known ? known.vk : (rawVk > 0 && rawVk <= 254 ? rawVk : 0);
+    return { key: known ? known.key : keyName, keyCode: vk };
+  }
+
   function renderDetails() {
     const macro = getActiveMacro();
     dom.detailsBody.innerHTML = '';
@@ -2191,12 +2402,33 @@
 
   function renderConditionControls(container, node) {
     const p = node.params || {};
-    const ct = p.conditionType || 'active_window';
+    const rawCt = p.conditionType || 'active_window';
+    const ct = rawCt === 'key_pressed' ? 'keyPressed' : rawCt;
 
     appendField(
       container,
       'KOŞUL TÜRÜ',
-      makeChips(CONDITION_OPTIONS, ct, (val) => updateNodeParams(node.id, { conditionType: val }, true))
+      makeChips(CONDITION_OPTIONS, ct, (val) => {
+        if (val === 'keyPressed') {
+          const rawVk = Number(p.keyCode);
+          const existingVk = Number.isFinite(rawVk) && rawVk > 0 && rawVk <= 254 ? Math.round(rawVk) : 0;
+          const fallbackOpt = findKeyOption(p.key, existingVk);
+          const patch = {
+            conditionType: 'keyPressed',
+            mode: p.mode === 'toggle' ? 'toggle' : 'hold',
+          };
+          if (!p.key && existingVk > 0) {
+            patch.key = fallbackOpt ? fallbackOpt.key : formatVkHex(existingVk);
+            patch.keyCode = fallbackOpt ? fallbackOpt.vk : existingVk;
+          } else if (p.key === undefined && existingVk === 0) {
+            patch.key = 'Space';
+            patch.keyCode = 0x20;
+          }
+          updateNodeParams(node.id, patch, true);
+        } else {
+          updateNodeParams(node.id, { conditionType: val }, true);
+        }
+      })
     );
 
     if (ct === 'active_window') {
@@ -2247,6 +2479,139 @@
       appendField(f2, 'BİTİŞ (SS:DD)', makeInput(p.endTime || '18:00', 'text', (v) => updateNodeParams(node.id, { endTime: v }, false)));
       row.append(f1, f2);
       container.appendChild(row);
+    } else if (ct === 'keyPressed') {
+      const curMode = p.mode === 'toggle' ? 'toggle' : 'hold';
+      const rawVkNum = Number(p.keyCode);
+      const validSavedVk = Number.isFinite(rawVkNum) && rawVkNum > 0 && rawVkNum <= 254 ? Math.round(rawVkNum) : 0;
+      const matchedOpt = findKeyOption(p.key, validSavedVk);
+      const curKey = p.key !== undefined && String(p.key).trim() !== ''
+        ? String(p.key)
+        : (matchedOpt ? matchedOpt.key : (validSavedVk > 0 ? formatVkHex(validSavedVk) : (p.key !== undefined ? String(p.key) : 'Space')));
+      const curVk = validSavedVk > 0 ? validSavedVk : (matchedOpt ? matchedOpt.vk : 0);
+
+      appendField(
+        container,
+        'KONTROL MODU',
+        makeChips(KEY_CONDITION_MODES, curMode, (v) => updateNodeParams(node.id, { mode: v }, true))
+      );
+
+      let customSnap = !matchedOpt && (curKey || curVk > 0)
+        ? { key: curKey, keyCode: curVk }
+        : null;
+
+      const sel = document.createElement('select');
+      sel.className = 'select';
+      let customOptEl = null;
+      const ensureCustomOption = (kVal, vkVal) => {
+        const label = vkVal > 0
+          ? `${kVal || formatVkHex(vkVal)} (${formatVkHex(vkVal)})`
+          : `${kVal} (Özel)`;
+        if (!customOptEl) {
+          customOptEl = document.createElement('option');
+          customOptEl.value = '__custom__';
+          sel.insertBefore(customOptEl, sel.firstChild);
+        }
+        customOptEl.textContent = label;
+      };
+      if (customSnap) {
+        ensureCustomOption(customSnap.key, customSnap.keyCode);
+        customOptEl.selected = true;
+      }
+      KEY_CONDITION_GROUPS.forEach((g) => {
+        const og = document.createElement('optgroup');
+        og.label = g.group;
+        g.items.forEach((it) => {
+          const opt = document.createElement('option');
+          opt.value = it.key;
+          opt.textContent = `${it.label} — ${formatVkHex(it.vk)}`;
+          if (matchedOpt && matchedOpt.key === it.key) {
+            opt.selected = true;
+          }
+          og.appendChild(opt);
+        });
+        sel.appendChild(og);
+      });
+      sel.addEventListener('change', (e) => {
+        if (e.target.value === '__custom__') {
+          if (customSnap) {
+            updateNodeParams(node.id, { key: customSnap.key, keyCode: customSnap.keyCode }, true);
+          }
+          return;
+        }
+        const picked = findKeyOption(e.target.value, 0);
+        if (picked) {
+          updateNodeParams(node.id, { key: picked.key, keyCode: picked.vk }, true);
+        }
+      });
+      appendField(container, 'TUŞ LİSTESİNDEN SEÇ', sel);
+
+      const codeRow = document.createElement('div');
+      codeRow.className = 'field-row';
+      const pill = document.createElement('div');
+      pill.className = 'key-code-pill';
+      const updatePillText = (vkVal, keyVal) => {
+        if (vkVal > 0) {
+          pill.textContent = `VK ${formatVkHex(vkVal)} (${vkVal})`;
+        } else if (String(keyVal || '').length > 1 && String(keyVal || '').includes('+')) {
+          pill.textContent = 'Kombo';
+        } else {
+          pill.textContent = 'VK —';
+        }
+      };
+      updatePillText(curVk, curKey);
+
+      let liveCustomVk = !matchedOpt && curVk > 0 ? curVk : 0;
+
+      const keyInp = makeInput(curKey, 'text', (v) => {
+        const trimmed = v.trim();
+        const resolved = resolveTypedKeySpec(trimmed);
+        const isCombo = trimmed.length > 1 && trimmed.includes('+');
+        let nextVk = resolved.keyCode;
+
+        if (!trimmed || isCombo) {
+          nextVk = 0;
+          if (!trimmed) liveCustomVk = 0;
+        } else if (nextVk > 0) {
+          const matchedPreset = findKeyOption(resolved.key, nextVk);
+          liveCustomVk = matchedPreset ? 0 : nextVk;
+        } else if (liveCustomVk > 0) {
+          nextVk = liveCustomVk;
+        }
+
+        updatePillText(nextVk, trimmed);
+        const foundOpt = findKeyOption(resolved.key || trimmed, nextVk);
+        if (foundOpt) {
+          sel.value = foundOpt.key;
+        } else if (trimmed) {
+          if (nextVk > 0 || isCombo || !customSnap || customSnap.keyCode === 0) {
+            customSnap = { key: trimmed, keyCode: nextVk };
+            ensureCustomOption(trimmed, nextVk);
+          }
+          if (customOptEl) {
+            sel.value = '__custom__';
+          }
+        }
+        updateNodeParams(node.id, { key: trimmed, keyCode: nextVk }, false);
+      }, 'Örn: Space, F6, Shift, 0x75');
+      codeRow.append(keyInp, pill);
+      appendField(container, 'TUŞ ADI VEYA VK KODU', codeRow);
+
+      const isRec = Boolean(state.recordingKeyField && state.recordingKeyField.nodeId === node.id && state.recordingKeyField.captureKeyCondition);
+      const recBtn = document.createElement('button');
+      recBtn.className = `btn btn-full btn-rec${isRec ? ' recording' : ''}`;
+      recBtn.textContent = isRec ? 'Klavyede bir tuşa basın... (İptal: Tıkla)' : '⌨ Klavyeden Tuş Yakala';
+      recBtn.addEventListener('click', () => {
+        state.recordingKeyField = isRec ? null : { nodeId: node.id, fieldKey: 'key', captureKeyCondition: true };
+        renderDetails();
+      });
+      appendField(container, '', recBtn);
+
+      const note = document.createElement('div');
+      note.className = 'details-note';
+      note.textContent = curMode === 'toggle'
+        ? 'Aç / Kapa (Toggle): Gerçek Windows tuş durumunu izler; tuşa her basışta Doğru / Yanlış durumu terslenir.'
+        : 'Basılı Tut (Hold): Tuş Windows üzerinde o an fiziksel olarak basılıysa Doğru, değilse Yanlış dalı çalışır.';
+      container.appendChild(note);
     }
   }
 
@@ -2298,13 +2663,22 @@
         grp.appendChild(row);
         break;
       }
-      case 'set_var':
-        appendField(grp, 'DEĞİŞKEN ADI', makeInput(p.name || 'sayac', 'text', (v) => updateNodeParams(node.id, { name: v }, false)));
-        appendField(grp, 'İŞLEM', makeChips(VAR_OP_OPTIONS, p.op || 'set', (v) => updateNodeParams(node.id, { op: v }, true)));
-        if (p.op !== 'toggle') {
+      case 'set_var': {
+        const curOp = p.op || p.mode || 'set';
+        appendField(grp, 'DEĞİŞKEN ADI', makeInput(p.name || p.key || 'sayac', 'text', (v) => updateNodeParams(node.id, { name: v }, false)));
+        appendField(grp, 'İŞLEM', makeChips(VAR_OP_OPTIONS, curOp, (v) => updateNodeParams(node.id, { op: v }, true)));
+        if (curOp === 'cursor') {
+          appendField(grp, 'FORMAT', makeChips(
+            [{ id: 'x,y', label: 'x,y' }, { id: 'x, y', label: 'x, y' }],
+            p.format === 'x, y' ? 'x, y' : 'x,y',
+            (v) => updateNodeParams(node.id, { format: v }, true)
+          ));
+          addNote('Anlık fare koordinatlarını değişkene yazar; ayrıca "<ad>_x" ve "<ad>_y" değişkenlerine X ve Y değerlerini ayrı ayrı kaydeder.');
+        } else if (curOp !== 'toggle') {
           appendField(grp, 'DEĞER', makeInput(p.value ?? '1', 'text', (v) => updateNodeParams(node.id, { value: v }, false)));
         }
         break;
+      }
       case 'delay':
         appendField(grp, 'BEKLEME TÜRÜ', makeChips(
           [{ id: false, label: 'Sabit Süre' }, { id: true, label: 'Rastgele Aralık' }],
@@ -2411,12 +2785,28 @@
         appendField(grp, 'SİSTEM KOMUTU', makeChips(SYSTEM_CMD_OPTIONS, p.command || 'show_desktop', (v) => updateNodeParams(node.id, { command: v }, true)));
         break;
       case 'mouse_move': {
+        const moveMode = p.mode === 'rel' ? 'rel' : (p.mode === 'var' ? 'var' : 'abs');
         appendField(grp, 'HAREKET MODU', makeChips(
-          [{ id: 'abs', label: 'Ekran (X, Y)' }, { id: 'rel', label: 'Göreli (ΔX, ΔY)' }],
-          p.mode === 'rel' ? 'rel' : 'abs',
+          [
+            { id: 'abs', label: 'Ekran (X, Y)' },
+            { id: 'rel', label: 'Göreli (ΔX, ΔY)' },
+            { id: 'var', label: 'Değişken (X,Y)' },
+          ],
+          moveMode,
           (v) => updateNodeParams(node.id, { mode: v }, true)
         ));
-        if (p.mode === 'rel') {
+        if (moveMode === 'var') {
+          appendField(grp, 'DEĞİŞKEN ADI', makeInput(p.varName || '', 'text', (v) => updateNodeParams(node.id, { varName: v }, false), 'Örn: konum'));
+          const row = document.createElement('div');
+          row.className = 'field-row';
+          const f1 = document.createElement('div');
+          appendField(f1, 'OFSET X (PX)', makeInput(p.dx ?? 0, 'number', (v) => updateNodeParams(node.id, { dx: v }, false)));
+          const f2 = document.createElement('div');
+          appendField(f2, 'OFSET Y (PX)', makeInput(p.dy ?? 0, 'number', (v) => updateNodeParams(node.id, { dy: v }, false)));
+          row.append(f1, f2);
+          grp.appendChild(row);
+          addNote('Değişken Ayarla (Fare Konumu) ile kaydedilen <ad>_x / <ad>_y veya "x,y" değerini okur. Değişken yoksa Ekran (X, Y) değerleri kullanılır.');
+        } else if (moveMode === 'rel') {
           const row = document.createElement('div');
           row.className = 'field-row';
           const f1 = document.createElement('div');
@@ -2990,6 +3380,16 @@
     if (state.recordingKeyField) {
       e.preventDefault();
       e.stopPropagation();
+      if (state.recordingKeyField.captureKeyCondition) {
+        const hit = captureConditionKeyFromEvent(e);
+        if (hit && hit.key) {
+          const { nodeId } = state.recordingKeyField;
+          state.recordingKeyField = null;
+          updateNodeParams(nodeId, { key: hit.key, keyCode: hit.keyCode || 0 }, true);
+          showToast(`Tuş yakalandı: ${hit.key}${hit.keyCode ? ' (' + formatVkHex(hit.keyCode) + ')' : ''}`, 'ok');
+        }
+        return;
+      }
       const captured = formatCapturedKey(e);
       if (captured) {
         const { nodeId, fieldKey } = state.recordingKeyField;

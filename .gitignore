@@ -55,3 +55,6 @@ SirinduzDeckServer/macros.json
 SirinduzDeckServer/sirinduzdeck-settings.json
 SirinduzDeckServer/sirinduzdeck-tabs.json
 
+# Paketleme ve kurulum çıktıları
+release-stage/
+installer-output/

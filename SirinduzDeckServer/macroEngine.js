@@ -147,6 +147,12 @@ public static class SDWin32 {
   private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
   [DllImport("user32.dll")]
+  private static extern short GetAsyncKeyState(int vKey);
+
+  [DllImport("user32.dll")]
+  private static extern short GetKeyState(int vKey);
+
+  [DllImport("user32.dll")]
   private static extern IntPtr GetDC(IntPtr hWnd);
 
   [DllImport("user32.dll")]
@@ -238,6 +244,7 @@ public static class SDWin32 {
   private const uint INPUT_MOUSE = 0;
   private const uint INPUT_KEYBOARD = 1;
 
+  private const uint MOUSEEVENTF_MOVE = 0x0001;
   private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
   private const uint MOUSEEVENTF_LEFTUP = 0x0004;
   private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
@@ -245,14 +252,22 @@ public static class SDWin32 {
   private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
   private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
   private const uint MOUSEEVENTF_WHEEL = 0x0800;
+  private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+  private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
 
   private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
   private const uint KEYEVENTF_KEYUP = 0x0002;
   private const uint KEYEVENTF_UNICODE = 0x0004;
 
+  private class KeyToggleEntry {
+    public bool WasDown;
+    public bool Toggled;
+  }
+
   private static readonly int INPUT_SIZE = Marshal.SizeOf(typeof(INPUT));
   private static readonly HashSet<ushort> heldKeys = new HashSet<ushort>();
   private static readonly HashSet<string> heldMouse = new HashSet<string>();
+  private static readonly Dictionary<string, KeyToggleEntry> keyToggles = new Dictionary<string, KeyToggleEntry>();
 
   static SDWin32() {
     try { SetProcessDPIAware(); } catch {}
@@ -291,6 +306,15 @@ public static class SDWin32 {
     inp.type = INPUT_MOUSE;
     inp.U.mi.dwFlags = flags;
     inp.U.mi.mouseData = mouseData;
+    return inp;
+  }
+
+  private static INPUT MakeMouseMove(int dx, int dy, uint flags) {
+    INPUT inp = new INPUT();
+    inp.type = INPUT_MOUSE;
+    inp.U.mi.dx = dx;
+    inp.U.mi.dy = dy;
+    inp.U.mi.dwFlags = flags;
     return inp;
   }
 
@@ -341,7 +365,28 @@ public static class SDWin32 {
       if (ty < vy) ty = vy;
       if (ty > maxY) ty = maxY;
     }
-    SetCursorPos(tx, ty);
+    if (relative) {
+      if (x != 0 || y != 0) {
+        INPUT[] relMove = new INPUT[] { MakeMouseMove(x, y, MOUSEEVENTF_MOVE) };
+        if (SendInput(1, relMove, INPUT_SIZE) == 0) {
+          SetCursorPos(tx, ty);
+        }
+      } else {
+        SetCursorPos(tx, ty);
+      }
+    } else {
+      SetCursorPos(tx, ty);
+      if (vw > 1 && vh > 1) {
+        int absX = (int)Math.Round(((double)(tx - vx) * 65535.0) / (double)(vw - 1));
+        int absY = (int)Math.Round(((double)(ty - vy) * 65535.0) / (double)(vh - 1));
+        if (absX < 0) absX = 0;
+        if (absX > 65535) absX = 65535;
+        if (absY < 0) absY = 0;
+        if (absY > 65535) absY = 65535;
+        INPUT[] absMove = new INPUT[] { MakeMouseMove(absX, absY, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK) };
+        SendInput(1, absMove, INPUT_SIZE);
+      }
+    }
     return new int[] { tx, ty };
   }
 
@@ -371,13 +416,34 @@ public static class SDWin32 {
   }
 
   public static void MouseClick(string btn, bool dbl, bool moveFirst, int x, int y) {
-    if (moveFirst) MoveCursor(x, y, false);
+    if (moveFirst) {
+      int[] target = MoveCursor(x, y, false);
+      int nudgeDx = 1;
+      int vx = GetSystemMetrics(76);
+      int vw = GetSystemMetrics(78);
+      if (vw <= 0) {
+        vx = 0;
+        vw = GetSystemMetrics(0);
+      }
+      if (vw > 1 && target[0] >= vx + vw - 1) nudgeDx = -1;
+      INPUT[] nudgeOut = new INPUT[] { MakeMouseMove(nudgeDx, 0, MOUSEEVENTF_MOVE) };
+      INPUT[] nudgeBack = new INPUT[] { MakeMouseMove(-nudgeDx, 0, MOUSEEVENTF_MOVE) };
+      SendInput(1, nudgeOut, INPUT_SIZE);
+      Thread.Sleep(8);
+      SendInput(1, nudgeBack, INPUT_SIZE);
+      Thread.Sleep(12);
+    }
     string b = (btn == "right" || btn == "middle") ? btn : "left";
-    INPUT[] click = new INPUT[] { MakeMouse(DownFlag(b), 0), MakeMouse(UpFlag(b), 0) };
-    SendInput(2, click, INPUT_SIZE);
+    INPUT[] down = new INPUT[] { MakeMouse(DownFlag(b), 0) };
+    INPUT[] up = new INPUT[] { MakeMouse(UpFlag(b), 0) };
+    SendInput(1, down, INPUT_SIZE);
+    Thread.Sleep(15);
+    SendInput(1, up, INPUT_SIZE);
     if (dbl) {
       Thread.Sleep(32);
-      SendInput(2, click, INPUT_SIZE);
+      SendInput(1, down, INPUT_SIZE);
+      Thread.Sleep(15);
+      SendInput(1, up, INPUT_SIZE);
     }
     heldMouse.Remove(b);
   }
@@ -518,6 +584,98 @@ public static class SDWin32 {
       INPUT[] arr = list.ToArray();
       SendInput((uint)arr.Length, arr, INPUT_SIZE);
     }
+  }
+
+  public static void ResetKeyToggles(string scopePrefix) {
+    if (string.IsNullOrEmpty(scopePrefix)) {
+      keyToggles.Clear();
+      return;
+    }
+    string prefix = scopePrefix + "::";
+    List<string> toRemove = new List<string>();
+    foreach (string k in keyToggles.Keys) {
+      if (k.StartsWith(prefix, StringComparison.Ordinal)) {
+        toRemove.Add(k);
+      }
+    }
+    for (int i = 0; i < toRemove.Count; i++) {
+      keyToggles.Remove(toRemove[i]);
+    }
+  }
+
+  public static bool CheckKeyState(string groupSpec, string fallbackChar, string mode, string scope) {
+    string spec = (groupSpec ?? "").Trim();
+    if (spec.Length == 0 && !string.IsNullOrEmpty(fallbackChar)) {
+      ushort cvk = CharToVk(fallbackChar[0]);
+      if (cvk > 0) spec = cvk.ToString();
+    }
+    if (spec.Length == 0) return false;
+
+    string[] rawGroups = spec.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+    if (rawGroups.Length == 0) return false;
+
+    bool allGroupsDown = true;
+    bool anyGroupPressedBit = false;
+    bool allGroupsDownOrPressed = true;
+    int validGroups = 0;
+    int firstSingleVk = 0;
+
+    for (int i = 0; i < rawGroups.Length; i++) {
+      string[] parts = rawGroups[i].Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+      bool groupDown = false;
+      bool groupPressed = false;
+      int groupVkCount = 0;
+      int lastVk = 0;
+
+      for (int j = 0; j < parts.Length; j++) {
+        int vk = 0;
+        if (!int.TryParse(parts[j].Trim(), out vk)) continue;
+        if (vk <= 0 || vk > 254) continue;
+        groupVkCount++;
+        lastVk = vk;
+        short state = GetAsyncKeyState(vk);
+        if (((int)state & 0x8000) != 0) groupDown = true;
+        if (((int)state & 0x0001) != 0) groupPressed = true;
+      }
+
+      if (groupVkCount == 0) continue;
+      validGroups++;
+      if (validGroups == 1 && groupVkCount == 1) firstSingleVk = lastVk;
+      else firstSingleVk = 0;
+
+      if (!groupDown) allGroupsDown = false;
+      if (groupPressed) anyGroupPressedBit = true;
+      if (!groupDown && !groupPressed) allGroupsDownOrPressed = false;
+    }
+
+    if (validGroups == 0) return false;
+
+    string normMode = (mode ?? "hold").Trim().ToLowerInvariant();
+    if (normMode != "toggle") {
+      return allGroupsDown;
+    }
+
+    string stateKey = (scope ?? "default") + "::" + spec;
+    bool isLockVk = validGroups == 1 && (firstSingleVk == 0x14 || firstSingleVk == 0x90 || firstSingleVk == 0x91);
+    KeyToggleEntry entry;
+    if (!keyToggles.TryGetValue(stateKey, out entry)) {
+      entry = new KeyToggleEntry();
+      entry.WasDown = allGroupsDown;
+      if (isLockVk) {
+        entry.Toggled = ((int)GetKeyState(firstSingleVk) & 0x0001) != 0;
+      } else {
+        entry.Toggled = allGroupsDown ? true : false;
+      }
+      keyToggles[stateKey] = entry;
+    } else {
+      bool risingEdge = !entry.WasDown && (allGroupsDown || (anyGroupPressedBit && allGroupsDownOrPressed));
+      if (risingEdge) {
+        entry.Toggled = !entry.Toggled;
+      }
+      entry.WasDown = allGroupsDown;
+    }
+
+    return entry.Toggled;
   }
 
   public static string GetPixelHex(int x, int y) {
@@ -1060,6 +1218,12 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'type_text' {
         [SDWin32]::TypeUnicode([string]$cmd['text'])
       }
+      'check_key_state' {
+        $resp['pressed'] = [SDWin32]::CheckKeyState([string]$cmd['groups'], [string]$cmd['ch'], [string]$cmd['mode'], [string]$cmd['scope'])
+      }
+      'reset_key_toggles' {
+        [SDWin32]::ResetKeyToggles([string]$cmd['scope'])
+      }
       'release_all' {
         [SDWin32]::ReleaseAll()
       }
@@ -1096,6 +1260,8 @@ const VK_MAP = {
   alt: 0xA4,
   lalt: 0xA4,
   ralt: 0xA5,
+  altgr: 0xA5,
+  altgraph: 0xA5,
   win: 0x5B,
   windows: 0x5B,
   meta: 0x5B,
@@ -1232,6 +1398,161 @@ function parseKeyCombo(spec) {
   });
 
   return { mods, vk: mainVk, ch: mainCh, allVks };
+}
+
+const KEY_STATE_GROUPS = {
+  ctrl: [0x11, 0xA2, 0xA3],
+  control: [0x11, 0xA2, 0xA3],
+  lctrl: [0xA2],
+  rctrl: [0xA3],
+  shift: [0x10, 0xA0, 0xA1],
+  lshift: [0xA0],
+  rshift: [0xA1],
+  alt: [0x12, 0xA4, 0xA5],
+  lalt: [0xA4],
+  ralt: [0xA5],
+  altgr: [0xA5],
+  altgraph: [0xA5],
+  win: [0x5B, 0x5C],
+  windows: [0x5B, 0x5C],
+  meta: [0x5B, 0x5C],
+  cmd: [0x5B, 0x5C],
+  command: [0x5B, 0x5C],
+  lwin: [0x5B],
+  rwin: [0x5C],
+  mouseleft: [0x01],
+  lbutton: [0x01],
+  mb_left: [0x01],
+  mouseright: [0x02],
+  rbutton: [0x02],
+  mb_right: [0x02],
+  mousemiddle: [0x04],
+  mbutton: [0x04],
+  mb_middle: [0x04],
+  mousex1: [0x05],
+  xbutton1: [0x05],
+  mouse4: [0x05],
+  mousex2: [0x06],
+  xbutton2: [0x06],
+  mouse5: [0x06],
+  numpadmultiply: [0x6A],
+  multiply: [0x6A],
+  'num*': [0x6A],
+  numpadadd: [0x6B],
+  add: [0x6B],
+  'num+': [0x6B],
+  numpadsubtract: [0x6D],
+  subtract: [0x6D],
+  'num-': [0x6D],
+  numpaddecimal: [0x6E],
+  decimal: [0x6E],
+  'num.': [0x6E],
+  numpaddivide: [0x6F],
+  divide: [0x6F],
+  'num/': [0x6F],
+};
+
+function expandVkForState(vk) {
+  const n = Number(vk);
+  if (!Number.isFinite(n) || n <= 0 || n > 254) return null;
+  const code = Math.round(n);
+  if (code === 0x10) return [0x10, 0xA0, 0xA1];
+  if (code === 0x11) return [0x11, 0xA2, 0xA3];
+  if (code === 0x12) return [0x12, 0xA4, 0xA5];
+  return [code];
+}
+
+function parseExplicitVkCode(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.round(raw);
+    return n > 0 && n <= 254 ? n : 0;
+  }
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return 0;
+  if (/^0x[0-9a-f]{1,2}$/i.test(s)) {
+    const n = parseInt(s, 16);
+    return n > 0 && n <= 254 ? n : 0;
+  }
+  if (/^\d{1,3}$/.test(s)) {
+    const n = parseInt(s, 10);
+    return n > 0 && n <= 254 ? n : 0;
+  }
+  return 0;
+}
+
+function resolveKeyStateToken(rawToken) {
+  const trimmed = String(rawToken || '').trim();
+  if (!trimmed) return { vks: null, ch: '' };
+  const cleaned = trimmed.replace(/^vk_/i, '');
+  const lower = cleaned.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(KEY_STATE_GROUPS, lower)) {
+    return { vks: KEY_STATE_GROUPS[lower], ch: '' };
+  }
+  if (/^0x[0-9a-f]{1,2}$/i.test(cleaned) || /^\d{2,3}$/.test(cleaned)) {
+    const numVk = /^0x/i.test(cleaned) ? parseInt(cleaned, 16) : parseInt(cleaned, 10);
+    if (numVk > 0 && numVk <= 254) {
+      return { vks: expandVkForState(numVk), ch: '' };
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(VK_MAP, lower)) {
+    return { vks: [VK_MAP[lower]], ch: '' };
+  }
+  if (cleaned.length === 1) {
+    const upper = cleaned.toUpperCase().charCodeAt(0);
+    if ((upper >= 65 && upper <= 90) || (upper >= 48 && upper <= 57)) {
+      return { vks: [upper], ch: '' };
+    }
+    return { vks: null, ch: cleaned };
+  }
+  return { vks: null, ch: '' };
+}
+
+function resolveKeyStateSpec(p) {
+  const rawName = String(p.key ?? p.keyName ?? p.keys ?? p.value ?? '').trim();
+  const explicitVk = parseExplicitVkCode(p.keyCode ?? p.vk);
+
+  if (rawName) {
+    if (rawName === '+') {
+      return { groups: String(0xBB), ch: '' };
+    }
+    if (rawName.includes('+')) {
+      const parts = rawName.split('+').map((x) => x.trim()).filter(Boolean);
+      const groupList = [];
+      let fallbackCh = '';
+      for (let i = 0; i < parts.length; i++) {
+        const res = resolveKeyStateToken(parts[i]);
+        if (res.vks && res.vks.length) {
+          groupList.push(res.vks.join(','));
+        } else if (res.ch && !fallbackCh) {
+          fallbackCh = res.ch;
+        }
+      }
+      if (groupList.length > 0) {
+        return { groups: groupList.join(';'), ch: '' };
+      }
+      if (explicitVk > 0) {
+        return { groups: expandVkForState(explicitVk).join(','), ch: '' };
+      }
+      return { groups: '', ch: fallbackCh };
+    }
+
+    const single = resolveKeyStateToken(rawName);
+    if (single.vks && single.vks.length) {
+      return { groups: single.vks.join(','), ch: '' };
+    }
+    if (explicitVk > 0) {
+      return { groups: expandVkForState(explicitVk).join(','), ch: '' };
+    }
+    if (single.ch) {
+      return { groups: '', ch: single.ch };
+    }
+  }
+
+  if (explicitVk > 0) {
+    return { groups: expandVkForState(explicitVk).join(','), ch: '' };
+  }
+
+  return { groups: '', ch: '' };
 }
 
 function abortableSleep(ms, signal) {
@@ -2101,8 +2422,26 @@ function createMacroEngine(ctx = {}) {
     }
   }
 
-  async function evaluateCondition(p, runCtx) {
-    const cond = String(p.condition || p.conditionType || p.mode || 'active_window').trim();
+  async function evaluateCondition(p, runCtx, nodeId) {
+    const legacyModeCond = p.mode && p.mode !== 'hold' && p.mode !== 'toggle' ? p.mode : '';
+    const cond = String(p.condition || p.conditionType || legacyModeCond || 'active_window').trim();
+
+    if (cond === 'keyPressed' || cond === 'key_pressed') {
+      const pressMode = String(p.mode || p.pressMode || p.keyMode || 'hold').trim().toLowerCase() === 'toggle' ? 'toggle' : 'hold';
+      const spec = resolveKeyStateSpec(p);
+      if (!spec.groups && !spec.ch) return false;
+      const macroScope = (runCtx && runCtx.macroId) ? String(runCtx.macroId) : 'default';
+      const cleanNodeId = nodeId ? String(nodeId).trim() : '';
+      const scope = cleanNodeId ? `${macroScope}::${cleanNodeId}` : macroScope;
+      const res = await sendWorkerCmd({
+        op: 'check_key_state',
+        groups: spec.groups,
+        ch: spec.ch,
+        mode: pressMode,
+        scope,
+      }, 3000);
+      return Boolean(res && res.pressed);
+    }
 
     if (cond === 'active_window') {
       const target = String(p.value ?? p.query ?? '').trim().toLowerCase();
@@ -2260,6 +2599,13 @@ function createMacroEngine(ctx = {}) {
         const key = String(p.key || p.name || '').trim();
         if (!key) return;
         const op = String(p.op || p.mode || 'set').trim();
+        if (op === 'cursor') {
+          const { x, y } = await getCursorPosition();
+          runCtx.vars.set(key, p.format === 'x, y' ? `${x}, ${y}` : `${x},${y}`);
+          runCtx.vars.set(`${key}_x`, x);
+          runCtx.vars.set(`${key}_y`, y);
+          return;
+        }
         if (op === 'add' || op === 'sub') {
           const curNum = Number(runCtx.vars.get(key)) || 0;
           const rawDelta = Number(p.value);
@@ -2282,8 +2628,46 @@ function createMacroEngine(ctx = {}) {
       }
 
       case 'mouse_move': {
-        const isRel = p.mode === 'rel' || Boolean(p.relative);
         const dur = clampNum(p.durationMs, 0, 30000, 0);
+        const varName = String(p.varName || '').trim();
+        const useVar = p.mode === 'var' || (!p.mode && Boolean(varName));
+        if (useVar && varName) {
+          let tx = null;
+          let ty = null;
+          const rawVx = runCtx.vars.get(`${varName}_x`);
+          const rawVy = runCtx.vars.get(`${varName}_y`);
+          if (rawVx !== undefined && rawVy !== undefined && rawVx !== '' && rawVy !== '') {
+            const nx = Number(rawVx);
+            const ny = Number(rawVy);
+            if (Number.isFinite(nx) && Number.isFinite(ny)) {
+              tx = nx;
+              ty = ny;
+            }
+          }
+          if (tx === null || ty === null) {
+            const rawPair = runCtx.vars.get(varName);
+            if (rawPair !== undefined && rawPair !== null) {
+              const parts = String(rawPair).split(',');
+              if (parts.length >= 2) {
+                const nx = Number(parts[0].trim());
+                const ny = Number(parts[1].trim());
+                if (Number.isFinite(nx) && Number.isFinite(ny)) {
+                  tx = nx;
+                  ty = ny;
+                }
+              }
+            }
+          }
+          if (tx !== null && ty !== null) {
+            const ox = p.dx !== undefined && p.dx !== '' && p.dx !== null ? clampNum(p.dx, -10000, 10000, 0) : 0;
+            const oy = p.dy !== undefined && p.dy !== '' && p.dy !== null ? clampNum(p.dy, -10000, 10000, 0) : 0;
+            const x = Math.round(clampNum(tx + ox, -20000, 20000, 0));
+            const y = Math.round(clampNum(ty + oy, -20000, 20000, 0));
+            await smoothMoveTo(x, y, dur, signal);
+            return;
+          }
+        }
+        const isRel = p.mode === 'rel' || Boolean(p.relative);
         if (isRel) {
           const dx = Math.round(clampNum(p.dx, -10000, 10000, 0));
           const dy = Math.round(clampNum(p.dy, -10000, 10000, 0));
@@ -2817,15 +3201,17 @@ function createMacroEngine(ctx = {}) {
           return;
         }
 
-        if (cur.type === 'branch') {
+        if (cur.type === 'branch' || cur.type === 'if_else' || cur.type === 'if-else') {
           const p = (cur.params && typeof cur.params === 'object') ? cur.params : {};
-          const matched = await evaluateCondition(p, runCtx);
+          const nodeScope = graph.id && graph.id !== runCtx.macroId ? `${graph.id}::${cur.id}` : cur.id;
+          const matched = await evaluateCondition(p, runCtx, nodeScope);
           cur = getNextNode(cur.id, matched ? 'true' : 'false');
           continue;
         }
 
         if (cur.type === 'wait_until') {
           const p = (cur.params && typeof cur.params === 'object') ? cur.params : {};
+          const nodeScope = graph.id && graph.id !== runCtx.macroId ? `${graph.id}::${cur.id}` : cur.id;
           const intervalMs = clampNum(p.intervalMs, 50, 60000, 250);
           const timeoutMs = clampNum(p.timeoutMs, 100, 600000, 10000);
           const deadline = Date.now() + timeoutMs;
@@ -2836,7 +3222,7 @@ function createMacroEngine(ctx = {}) {
               err.code = 'ABORTED';
               throw err;
             }
-            matched = await evaluateCondition(p, runCtx);
+            matched = await evaluateCondition(p, runCtx, nodeScope);
             if (matched) break;
             const remaining = deadline - Date.now();
             if (remaining <= 0) break;
@@ -2896,6 +3282,9 @@ function createMacroEngine(ctx = {}) {
       running: false,
       currentNodeId: null,
     };
+    if (workerPs) {
+      await sendWorkerCmd({ op: 'reset_key_toggles', scope: '' }, 1500).catch(() => {});
+    }
     await releaseAllInputs();
     return { ok: true };
   }
@@ -2940,6 +3329,9 @@ function createMacroEngine(ctx = {}) {
     (async () => {
       try {
         await releaseAllInputs();
+        if (workerPs) {
+          await sendWorkerCmd({ op: 'reset_key_toggles', scope: String(graph.id) }, 1500).catch(() => {});
+        }
         while (true) {
           runCtx.vars.clear();
           await executeNormalizedGraph(graph, runCtx, 0);

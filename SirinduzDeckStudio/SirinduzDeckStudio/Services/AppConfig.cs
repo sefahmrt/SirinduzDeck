@@ -45,6 +45,12 @@ namespace SirinduzDeckStudio.Services
 
         private static void AutoDetectPaths(AppConfig config)
         {
+            string bundledServer = Path.Combine(AppContext.BaseDirectory, "server");
+            if (string.IsNullOrWhiteSpace(config.ServerProjectPath) && File.Exists(Path.Combine(bundledServer, "server.js")))
+            {
+                config.ServerProjectPath = bundledServer;
+            }
+
             DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
             for (int i = 0; i < 6 && dir != null; i++, dir = dir.Parent)
             {
@@ -72,6 +78,7 @@ namespace SirinduzDeckStudio.Services
                 }
             }
         }
+
 
         private static void ApplyWindowsStartup(bool enable)
         {
