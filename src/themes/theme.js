@@ -249,11 +249,13 @@ export function surface(theme, radius, o = {}) {
 export const fontOf = (shape) => (shape && shape.font ? { fontFamily: shape.font } : null);
 
 const make = (id, name, o, shape) => {
-  const [r, g, b] = hexToRgb(o.accent);
+  const defaultAccent = o.accent.toLowerCase();
+  const [r, g, b] = hexToRgb(defaultAccent);
   return {
     id,
     name,
-    ACCENT: o.accent + (o.alpha || 'cd'),
+    defaultAccent,
+    ACCENT: defaultAccent + (o.alpha || 'cd'),
     RED: o.red,
     railActive: `rgba(${r},${g},${b},0.14)`,
     tileOn: `rgba(${r},${g},${b},0.16)`,
@@ -264,7 +266,7 @@ const make = (id, name, o, shape) => {
       rail: o.rail,
       card: o.card || o.rail,
       key: o.key,
-      keyHi: o.accent + (o.hi || '7b'),
+      keyHi: defaultAccent + (o.hi || '7b'),
       line: `rgba(${o.line},${o.lineA ?? 0.25})`,
       ...(o.hairline ? { hairline: o.hairline } : null),
       text: o.text || '#f5f5f7',
@@ -273,7 +275,7 @@ const make = (id, name, o, shape) => {
       title: o.title,
       dim: o.dim || '#5c5c61',
       green: o.green || '#35d130',
-      onAccent: o.onAccent || (shape ? readableOn(o.accent) : '#ffffff'),
+      onAccent: o.onAccent || (shape ? readableOn(defaultAccent) : '#ffffff'),
     },
   };
 };
@@ -505,6 +507,16 @@ export const BASE_COLOR_PRESETS = [
 ];
 
 export const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
+
+export function getThemeDefaultAccent(themeId, scheme) {
+  const resolved =
+    themeId === 'system'
+      ? THEMES[scheme === 'dark' ? 'dark' : 'light']
+      : THEMES[themeId] || THEMES.light;
+  if (resolved && isHex(resolved.defaultAccent)) return resolved.defaultAccent.toLowerCase();
+  const raw = resolved && typeof resolved.ACCENT === 'string' ? resolved.ACCENT.slice(0, 7) : '';
+  return isHex(raw) ? raw.toLowerCase() : '#2563eb';
+}
 
 function enrichSurface(theme, classicUi = false, liquidGlass = false) {
   const isLight = relLuminance(theme.C.bg) > 0.22 || luminance(theme.C.bg) > 0.55;

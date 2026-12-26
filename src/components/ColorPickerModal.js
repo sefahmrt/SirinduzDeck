@@ -189,18 +189,36 @@ const HslSlider = React.memo(function HslSlider({
 
 const hueStops = [0, 60, 120, 180, 240, 300, 360].map((h) => hslToHex(h, 100, 50));
 
-const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial, onApply, onClose }) {
+const ColorPickerModal = React.memo(function ColorPickerModal({
+  visible,
+  initial,
+  onApply,
+  onClose,
+  defaultColor,
+  defaultLabel,
+  isUsingDefault = false,
+  onResetDefault,
+}) {
   const { C, ACCENT, classicUi, isLight } = useTheme();
   const glassOn = Boolean(C.isLiquidGlass);
   const isDark = !isLight;
   const r = useResponsive();
-  const [hsl, setHsl] = useState(() => hexToHsl(initial));
-  const [hexText, setHexText] = useState(initial || '');
+  const resolvedInitial = isHex(initial)
+    ? initial.toLowerCase()
+    : isHex(defaultColor)
+      ? defaultColor.toLowerCase()
+      : '#0a84ff';
+  const [hsl, setHsl] = useState(() => hexToHsl(resolvedInitial));
+  const [hexText, setHexText] = useState(resolvedInitial);
   const [saved, setSaved] = useState([]);
 
   useEffect(() => {
     if (!visible) return undefined;
-    const start = isHex(initial) ? initial : '#0a84ff';
+    const start = isHex(initial)
+      ? initial.toLowerCase()
+      : isHex(defaultColor)
+        ? defaultColor.toLowerCase()
+        : '#0a84ff';
     setHsl(hexToHsl(start));
     setHexText(start);
     let alive = true;
@@ -214,7 +232,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
     return () => {
       alive = false;
     };
-  }, [visible, initial]);
+  }, [visible, initial, defaultColor]);
 
   const hex = useMemo(() => hslToHex(hsl.h, hsl.s, hsl.l), [hsl]);
 
@@ -277,6 +295,8 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
   const labelColor = glassOn ? (isDark ? 'rgba(226,232,240,0.88)' : 'rgba(30,41,59,0.84)') : C.sub;
   const valueColor = glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.sub;
   const onAccentColor = C.accentFg || C.onAccent || '#ffffff';
+  const cleanDefaultColor = isHex(defaultColor) ? defaultColor.toLowerCase() : null;
+  const defaultMatchesCurrent = Boolean(cleanDefaultColor && isUsingDefault && hex.toLowerCase() === cleanDefaultColor);
 
   const preview = (
     <View style={wide ? { flex: 1, marginRight: 16 } : null}>
@@ -404,6 +424,82 @@ const ColorPickerModal = React.memo(function ColorPickerModal({ visible, initial
           maxLength={7}
         />
       )}
+
+      {cleanDefaultColor && onResetDefault ? (
+        <Pressable
+          onPress={onResetDefault}
+          style={[
+            styles.defaultRow,
+            glassOn
+              ? [
+                  styles.defaultRowGlass,
+                  getLiquidGlassBorder(isDark),
+                  {
+                    backgroundColor: defaultMatchesCurrent
+                      ? withAlpha(cleanDefaultColor, isDark ? 0.22 : 0.14)
+                      : isDark
+                        ? 'rgba(255,255,255,0.08)'
+                        : 'rgba(255,255,255,0.66)',
+                  },
+                ]
+              : {
+                  backgroundColor: defaultMatchesCurrent ? C.accentSoft : C.subtle,
+                  borderColor: defaultMatchesCurrent ? ACCENT : border,
+                },
+          ]}
+        >
+          {glassOn ? <GlassCardSheen radius={14} isDark={isDark} /> : null}
+          <View style={styles.defaultRowLeft}>
+            <View
+              style={[
+                styles.defaultSwatch,
+                {
+                  backgroundColor: cleanDefaultColor,
+                  borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(15,23,42,0.18)',
+                },
+              ]}
+            >
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']}
+                  locations={[0, 0.45, 1]}
+                  start={{ x: 0.25, y: 0 }}
+                  end={{ x: 0.75, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={[
+                  styles.defaultTitle,
+                  { color: glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title },
+                ]}
+                numberOfLines={1}
+              >
+                {defaultLabel || 'Tema Varsayılanı'}
+              </Text>
+              <Text style={[styles.defaultHex, { color: labelColor }]} numberOfLines={1}>
+                {cleanDefaultColor.toUpperCase()}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.defaultActionWrap}>
+            {defaultMatchesCurrent ? (
+              <>
+                <Ionicons name="checkmark-circle" size={15} color={ACCENT} />
+                <Text style={[styles.defaultActionText, { color: ACCENT, marginLeft: 4 }]}>Aktif</Text>
+              </>
+            ) : (
+              <>
+                <Ionicons name="refresh" size={14} color={ACCENT} />
+                <Text style={[styles.defaultActionText, { color: ACCENT, marginLeft: 4 }]}>Sıfırla</Text>
+              </>
+            )}
+          </View>
+        </Pressable>
+      ) : null}
 
       {saved.length > 0 ? (
         <View style={styles.savedRow}>
@@ -830,6 +926,54 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+  },
+  defaultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  defaultRowGlass: {
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  defaultRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 8,
+  },
+  defaultSwatch: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+    marginRight: 10,
+    overflow: 'hidden',
+  },
+  defaultTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  defaultHex: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    marginTop: 1,
+  },
+  defaultActionWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  defaultActionText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   savedRow: {
     flexDirection: 'row',

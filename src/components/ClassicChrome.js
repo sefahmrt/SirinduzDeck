@@ -26,12 +26,12 @@ const PRIMARY_KEYS = ['home', 'media', 'prefs'];
 const BOTTOM_TABS = [
   { key: 'home', label: 'Ana Sayfa', icon: 'home-outline', iconOn: 'home' },
   { key: 'media', label: 'Oynatıcı', icon: 'musical-notes-outline', iconOn: 'musical-notes' },
-  { key: 'controls', label: 'Kontroller', icon: 'grid-outline', iconOn: 'grid' },
+  { key: 'deck', label: 'Deck', icon: 'grid-outline', iconOn: 'grid' },
   { key: 'prefs', label: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
 ];
 
 export const ClassicHeader = React.memo(function ClassicHeader({
-  connected, showBack, onBack, onSearch, searchActive, isHome, hideHomeDot, isMedia, onOpenList,
+  connected, showBack, onBack, onSearch, searchActive, isHome, hideHomeDot, isMedia, isDeck, onOpenList,
 }) {
   const { C, ACCENT, RED, isLight } = useTheme();
   const r = useResponsive();
@@ -39,6 +39,8 @@ export const ClassicHeader = React.memo(function ClassicHeader({
   const glassOn = Boolean(C.isLiquidGlass);
   const dotColor = connected ? C.green : RED;
   const dotGlow = connected ? 'rgba(48,209,88,0.28)' : 'rgba(255,69,58,0.28)';
+
+  if (isDeck) return null;
 
   if (isHome) {
     if (hideHomeDot) return null;
@@ -154,6 +156,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
 
   return (
     <View
+      pointerEvents="box-none"
       style={[
         cs.header,
         {
@@ -163,7 +166,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
         },
       ]}
     >
-      <View style={cs.headerLeft}>
+      <View pointerEvents="box-none" style={cs.headerLeft}>
         {showBack ? (
           glassOn ? (
             <LiquidGlass
@@ -203,7 +206,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
         ) : null}
       </View>
 
-      <View style={cs.headerRight}>
+      <View pointerEvents="box-none" style={cs.headerRight}>
         {glassOn ? (
           <LiquidGlass
             radius={999}
@@ -281,13 +284,13 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   const r = useResponsive();
   const isControlRoute = !PRIMARY_KEYS.includes(activeKey);
   const activeIndex = useMemo(() => {
-    const idx = BOTTOM_TABS.findIndex((t) => (t.key === 'controls' ? isControlRoute : activeKey === t.key));
+    const idx = BOTTOM_TABS.findIndex((t) => (t.key === 'deck' ? isControlRoute : activeKey === t.key));
     return idx >= 0 ? idx : 0;
   }, [activeKey, isControlRoute]);
 
   const [trackW, setTrackW] = useState(0);
   const [jumpDist, setJumpDist] = useState(1);
-  const slotW = trackW > 0 ? trackW / BOTTOM_TABS.length : 0;
+  const slotW = Number.isFinite(trackW) && trackW > 0 ? trackW / BOTTOM_TABS.length : 0;
   const indicatorX = useRef(new Animated.Value(0)).current;
   const stretchAnim = useRef(new Animated.Value(0)).current;
   const slideAnimRef = useRef(null);
@@ -295,37 +298,50 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   const measuredRef = useRef(false);
   const prevIndexRef = useRef(null);
   const prevSlotWRef = useRef(0);
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
   const iconScales = useRef(BOTTOM_TABS.map(() => new Animated.Value(1))).current;
 
-  useEffect(() => {
-    return () => {
-      if (slideAnimRef.current) slideAnimRef.current.stop();
-      if (stretchAnimRef.current) stretchAnimRef.current.stop();
-    };
-  }, []);
+  const stopPillAnims = useCallback(() => {
+    if (slideAnimRef.current) {
+      slideAnimRef.current.stop();
+      slideAnimRef.current = null;
+    }
+    if (stretchAnimRef.current) {
+      stretchAnimRef.current.stop();
+      stretchAnimRef.current = null;
+    }
+    indicatorX.stopAnimation();
+    stretchAnim.stopAnimation();
+  }, [indicatorX, stretchAnim]);
+
+  useEffect(() => stopPillAnims, [stopPillAnims]);
 
   useEffect(() => {
-    if (slotW <= 0) return;
+    if (!Number.isFinite(slotW) || slotW <= 0) return;
     const targetX = activeIndex * slotW;
-    if (!measuredRef.current || prevIndexRef.current === null) {
+    if (!Number.isFinite(targetX)) return;
+
+    const prevIdx = prevIndexRef.current;
+    const slotChanged = !Number.isFinite(prevSlotWRef.current) || prevSlotWRef.current <= 0 || Math.abs(prevSlotWRef.current - slotW) > 0.5;
+    const isUnmeasured = !measuredRef.current || typeof prevIdx !== 'number' || prevIdx < 0;
+
+    prevSlotWRef.current = slotW;
+    prevIndexRef.current = activeIndex;
+
+    if (isUnmeasured || slotChanged) {
       measuredRef.current = true;
-      prevIndexRef.current = activeIndex;
-      prevSlotWRef.current = slotW;
+      stopPillAnims();
       indicatorX.setValue(targetX);
       stretchAnim.setValue(0);
       return;
     }
-    const prevIdx = prevIndexRef.current;
-    const slotChanged = Math.abs(prevSlotWRef.current - slotW) > 0.5;
-    prevSlotWRef.current = slotW;
-    if (typeof prevIdx === 'number' && prevIdx >= 0 && prevIdx !== activeIndex) {
-      prevIndexRef.current = activeIndex;
+
+    if (prevIdx !== activeIndex) {
       const dist = Math.min(3, Math.abs(activeIndex - prevIdx));
       setJumpDist((prev) => (prev === dist ? prev : dist));
 
-      if (slideAnimRef.current) {
-        slideAnimRef.current.stop();
-      }
+      stopPillAnims();
       const slideAnim = Animated.spring(indicatorX, {
         toValue: targetX,
         stiffness: 240,
@@ -340,9 +356,6 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         }
       });
 
-      if (stretchAnimRef.current) {
-        stretchAnimRef.current.stop();
-      }
       stretchAnim.setValue(0);
       const stretchSeq = Animated.sequence([
         Animated.timing(stretchAnim, {
@@ -368,6 +381,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
 
       const pulse = iconScales[activeIndex];
       if (pulse) {
+        pulse.stopAnimation();
         pulse.setValue(0.9);
         Animated.spring(pulse, {
           toValue: 1,
@@ -377,21 +391,28 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
           useNativeDriver: true,
         }).start();
       }
-    } else if (slotChanged) {
-      if (slideAnimRef.current) {
-        slideAnimRef.current.stop();
-        slideAnimRef.current = null;
-      }
-      indicatorX.setValue(targetX);
     }
-  }, [activeIndex, slotW, indicatorX, stretchAnim, iconScales]);
+  }, [activeIndex, slotW, indicatorX, stretchAnim, iconScales, stopPillAnims]);
 
-  const onTrackLayout = useCallback((e) => {
-    const w = e.nativeEvent.layout.width;
-    if (w > 0) {
+  const onTrackLayout = useCallback(
+    (e) => {
+      const w = e.nativeEvent && e.nativeEvent.layout ? e.nativeEvent.layout.width : 0;
+      if (!Number.isFinite(w) || w <= 0) return;
+      const nextSlotW = w / BOTTOM_TABS.length;
+      if (!Number.isFinite(nextSlotW) || nextSlotW <= 0) return;
+      const widthChanged = !Number.isFinite(prevSlotWRef.current) || prevSlotWRef.current <= 0 || Math.abs(prevSlotWRef.current - nextSlotW) > 0.5;
+      if (!measuredRef.current || widthChanged) {
+        stopPillAnims();
+        measuredRef.current = true;
+        prevSlotWRef.current = nextSlotW;
+        prevIndexRef.current = activeIndexRef.current;
+        indicatorX.setValue(activeIndexRef.current * nextSlotW);
+        stretchAnim.setValue(0);
+      }
       setTrackW((prev) => (Math.abs(prev - w) > 0.5 ? w : prev));
-    }
-  }, []);
+    },
+    [stopPillAnims, indicatorX, stretchAnim]
+  );
 
   const maxScaleX = 1.14 + jumpDist * 0.06;
   const minScaleY = 0.92 - jumpDist * 0.025;
@@ -627,33 +648,31 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
 });
 
 export const ClassicSidebar = React.memo(function ClassicSidebar({
-  pageKey, railPages, railLabels, onToggleLabels, onSelect, onNewTab, connected,
+  pageKey,
+  railPages,
+  railLabels,
+  onToggleLabels,
+  onSelect,
+  onNewTab,
+  connected,
+  deckPages = [],
+  activeDeckPageId,
+  onSelectDeckPage,
 }) {
   const { C, ACCENT, RED, isLight } = useTheme();
+  const r = useResponsive();
+  const tightH = r.isShortLandscape || r.height <= 430;
   const sideW = railLabels ? 202 : 76;
   const isConnected = connected !== false;
   const dotColor = isConnected ? C.green : RED;
   const dotGlow = isConnected ? 'rgba(48,209,88,0.24)' : 'rgba(255,69,58,0.24)';
 
-  const itemRectsRef = useRef({});
-  const pillY = useRef(new Animated.Value(0)).current;
-  const stretchAnim = useRef(new Animated.Value(0)).current;
-  const slideAnimRef = useRef(null);
-  const stretchAnimRef = useRef(null);
-  const pillMeasuredRef = useRef(false);
-  const prevLabelsRef = useRef(railLabels);
-  const prevPageKeyRef = useRef(pageKey);
-  const pageKeyRef = useRef(pageKey);
-  const railLabelsRef = useRef(railLabels);
-  pageKeyRef.current = pageKey;
-  railLabelsRef.current = railLabels;
+  const activeSideKey =
+    (pageKey === 'deck' || pageKey === 'controls_hub') && activeDeckPageId
+      ? `deck:${activeDeckPageId}`
+      : pageKey;
 
-  const [pillH, setPillH] = useState(0);
-  const [pillReady, setPillReady] = useState(false);
-  const [layoutTick, setLayoutTick] = useState(0);
-
-  const { core, controls, custom } = useMemo(() => {
-    const coreKeys = ['home', 'media', 'search', 'prefs'];
+  const { core, deckItems, custom } = useMemo(() => {
     const map = {};
     railPages.forEach((p) => {
       map[p.key] = p;
@@ -664,54 +683,86 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       ...(map.search ? [{ ...map.search, iconOn: 'search' }] : []),
       { key: 'prefs', title: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
     ];
-    const ctrlList = railPages.filter((p) => !p.custom && !coreKeys.includes(p.key));
+    const decks = (Array.isArray(deckPages) ? deckPages : []).map((dp) => ({
+      key: `deck:${dp.id}`,
+      deckPageId: dp.id,
+      title: dp.name || 'Deck',
+      icon: 'grid-outline',
+      iconOn: 'grid',
+    }));
     const customList = railPages.filter((p) => p.custom);
-    return { core: coreList, controls: ctrlList, custom: customList };
-  }, [railPages]);
+    return { core: coreList, deckItems: decks, custom: customList };
+  }, [railPages, deckPages]);
+
+  const layoutSig = `${railLabels ? 1 : 0}:${tightH ? 1 : 0}:${core.length}:${deckItems.length}:${custom.length}`;
+
+  const itemRectsRef = useRef({});
+  const pillY = useRef(new Animated.Value(0)).current;
+  const stretchAnim = useRef(new Animated.Value(0)).current;
+  const slideAnimRef = useRef(null);
+  const stretchAnimRef = useRef(null);
+  const pillMeasuredRef = useRef(false);
+  const prevLayoutSigRef = useRef(layoutSig);
+  const prevPageKeyRef = useRef(activeSideKey);
+  const pageKeyRef = useRef(activeSideKey);
+  const layoutSigRef = useRef(layoutSig);
+  pageKeyRef.current = activeSideKey;
+  layoutSigRef.current = layoutSig;
+
+  const [pillH, setPillH] = useState(0);
+  const [pillReady, setPillReady] = useState(false);
+  const [layoutTick, setLayoutTick] = useState(0);
+
+  const stopSidePillAnims = useCallback(() => {
+    if (slideAnimRef.current) {
+      slideAnimRef.current.stop();
+      slideAnimRef.current = null;
+    }
+    if (stretchAnimRef.current) {
+      stretchAnimRef.current.stop();
+      stretchAnimRef.current = null;
+    }
+    pillY.stopAnimation();
+    stretchAnim.stopAnimation();
+  }, [pillY, stretchAnim]);
+
+  useEffect(() => stopSidePillAnims, [stopSidePillAnims]);
 
   useEffect(() => {
-    return () => {
-      if (slideAnimRef.current) slideAnimRef.current.stop();
-      if (stretchAnimRef.current) stretchAnimRef.current.stop();
-    };
-  }, []);
+    const sigChanged = prevLayoutSigRef.current !== layoutSig;
+    const rect = itemRectsRef.current[activeSideKey];
 
-  useEffect(() => {
-    const labelsChanged = prevLabelsRef.current !== railLabels;
-    const rect = itemRectsRef.current[pageKey];
-
-    if (!rect || rect.height <= 0 || rect.labels !== railLabels) {
-      if (labelsChanged) {
-        prevLabelsRef.current = railLabels;
+    if (!rect || !Number.isFinite(rect.y) || !Number.isFinite(rect.height) || rect.height <= 0 || rect.sig !== layoutSig) {
+      if (sigChanged) {
+        prevLayoutSigRef.current = layoutSig;
         pillMeasuredRef.current = false;
+        stopSidePillAnims();
+        stretchAnim.setValue(0);
       }
       setPillReady(false);
       return;
     }
 
-    if (labelsChanged) {
-      prevLabelsRef.current = railLabels;
+    if (sigChanged) {
+      prevLayoutSigRef.current = layoutSig;
       pillMeasuredRef.current = false;
     }
 
     setPillH((prev) => (Math.abs(prev - rect.height) > 0.5 ? rect.height : prev));
     setPillReady(true);
 
-    const pageChanged = prevPageKeyRef.current !== pageKey;
-    prevPageKeyRef.current = pageKey;
+    const pageChanged = prevPageKeyRef.current !== activeSideKey;
+    prevPageKeyRef.current = activeSideKey;
 
-    if (!pillMeasuredRef.current) {
+    if (!pillMeasuredRef.current || !pageChanged) {
       pillMeasuredRef.current = true;
-      if (slideAnimRef.current) slideAnimRef.current.stop();
-      if (stretchAnimRef.current) stretchAnimRef.current.stop();
+      stopSidePillAnims();
       pillY.setValue(rect.y);
       stretchAnim.setValue(0);
       return;
     }
 
-    if (slideAnimRef.current) {
-      slideAnimRef.current.stop();
-    }
+    stopSidePillAnims();
     const slideAnim = Animated.spring(pillY, {
       toValue: rect.y,
       stiffness: 250,
@@ -720,49 +771,63 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       useNativeDriver: true,
     });
     slideAnimRef.current = slideAnim;
-    slideAnim.start();
-
-    if (pageChanged) {
-      if (stretchAnimRef.current) {
-        stretchAnimRef.current.stop();
+    slideAnim.start(({ finished }) => {
+      if (finished && slideAnimRef.current === slideAnim) {
+        slideAnimRef.current = null;
       }
-      stretchAnim.setValue(0);
-      const stretchSeq = Animated.sequence([
-        Animated.timing(stretchAnim, {
-          toValue: 1,
-          duration: 90,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.spring(stretchAnim, {
-          toValue: 0,
-          stiffness: 260,
-          damping: 16,
-          mass: 0.75,
-          useNativeDriver: true,
-        }),
-      ]);
-      stretchAnimRef.current = stretchSeq;
-      stretchSeq.start();
-    }
-  }, [pageKey, railLabels, layoutTick, pillY, stretchAnim]);
+    });
 
-  const handleItemLayout = useCallback((key, e) => {
-    const { y, height } = e.nativeEvent.layout;
-    const curLabels = railLabelsRef.current;
-    const prev = itemRectsRef.current[key];
-    if (
-      !prev ||
-      prev.labels !== curLabels ||
-      Math.abs(prev.y - y) > 0.5 ||
-      Math.abs(prev.height - height) > 0.5
-    ) {
-      itemRectsRef.current[key] = { y, height, labels: curLabels };
-      if (key === pageKeyRef.current) {
-        setLayoutTick((t) => t + 1);
+    stretchAnim.setValue(0);
+    const stretchSeq = Animated.sequence([
+      Animated.timing(stretchAnim, {
+        toValue: 1,
+        duration: 90,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.spring(stretchAnim, {
+        toValue: 0,
+        stiffness: 260,
+        damping: 16,
+        mass: 0.75,
+        useNativeDriver: true,
+      }),
+    ]);
+    stretchAnimRef.current = stretchSeq;
+    stretchSeq.start(({ finished }) => {
+      if (finished && stretchAnimRef.current === stretchSeq) {
+        stretchAnimRef.current = null;
       }
-    }
-  }, []);
+    });
+  }, [activeSideKey, layoutSig, layoutTick, pillY, stretchAnim, stopSidePillAnims]);
+
+  const handleItemLayout = useCallback(
+    (key, e) => {
+      const layout = e.nativeEvent ? e.nativeEvent.layout : null;
+      if (!layout) return;
+      const { y, height } = layout;
+      if (!Number.isFinite(y) || !Number.isFinite(height) || height <= 0) return;
+      const curSig = layoutSigRef.current;
+      const prev = itemRectsRef.current[key];
+      if (
+        !prev ||
+        prev.sig !== curSig ||
+        Math.abs(prev.y - y) > 0.5 ||
+        Math.abs(prev.height - height) > 0.5
+      ) {
+        itemRectsRef.current[key] = { y, height, sig: curSig };
+        if (key === pageKeyRef.current) {
+          if (!pillMeasuredRef.current || prevLayoutSigRef.current !== curSig) {
+            stopSidePillAnims();
+            pillY.setValue(y);
+            stretchAnim.setValue(0);
+          }
+          setLayoutTick((t) => t + 1);
+        }
+      }
+    },
+    [stopSidePillAnims, pillY, stretchAnim]
+  );
 
   const pillScaleY = stretchAnim.interpolate({
     inputRange: [0, 1],
@@ -816,7 +881,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     : null;
 
   const renderRow = (item) => {
-    const active = pageKey === item.key;
+    const active = activeSideKey === item.key;
     const activeColor = glassOn ? (isLight ? ACCENT : C.title) : ACCENT;
     const fallbackStyle = active && (!pillReady || pillH <= 0) ? sidePillSurface : null;
 
@@ -824,21 +889,29 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       <View
         key={item.key}
         onLayout={(e) => handleItemLayout(item.key, e)}
-        style={railLabels ? cs.sideRowWrap : cs.sideRowCompactWrap}
+        style={[
+          railLabels ? cs.sideRowWrap : cs.sideRowCompactWrap,
+          tightH && { marginBottom: railLabels ? 1.5 : 2 },
+        ]}
       >
         <Pressable
-          onPress={() => onSelect(item.key)}
-          style={[railLabels ? cs.sideRow : cs.sideRowCompact, fallbackStyle]}
+          onPress={() => (item.deckPageId && onSelectDeckPage ? onSelectDeckPage(item.deckPageId) : onSelect(item.key))}
+          style={[
+            railLabels ? cs.sideRow : cs.sideRowCompact,
+            tightH && (railLabels ? cs.sideRowTight : cs.sideRowCompactTight),
+            fallbackStyle,
+          ]}
         >
           <Ionicons
             name={active && item.iconOn ? item.iconOn : item.icon}
-            size={railLabels ? 19 : 20}
+            size={tightH ? (railLabels ? 17 : 18) : railLabels ? 19 : 20}
             color={active ? activeColor : C.sub}
           />
           {railLabels ? (
             <Text
               style={[
                 cs.sideRowText,
+                tightH && { fontSize: 13 },
                 {
                   color: active ? activeColor : C.text,
                   fontWeight: active ? '600' : '500',
@@ -852,6 +925,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
             <Text
               style={[
                 cs.sideRowCompactLabel,
+                tightH && { fontSize: 9, marginTop: 1 },
                 {
                   color: active ? activeColor : C.sub,
                   fontWeight: active ? '600' : '500',
@@ -873,6 +947,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
         style={[
           cs.sideHead,
           !railLabels && cs.sideHeadCompact,
+          tightH && { paddingTop: 7, paddingBottom: 4 },
         ]}
       >
         <View style={[cs.sideStatusWrap, railLabels && cs.sideStatusRow]}>
@@ -900,7 +975,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
           accessibilityLabel="Kenar çubuğunu daralt veya genişlet"
           style={[
             cs.sideToggleBtn,
-            !railLabels && { marginTop: 8 },
+            !railLabels && { marginTop: tightH ? 5 : 8 },
             { backgroundColor: C.subtle, borderColor: C.hairline },
           ]}
         >
@@ -908,7 +983,13 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
         </Pressable>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={cs.sideScroll}>
+      <ScrollView
+        style={cs.sideScrollView}
+        showsVerticalScrollIndicator={false}
+        bounces
+        overScrollMode="never"
+        contentContainerStyle={[cs.sideScroll, tightH && { paddingBottom: 8 }]}
+      >
         <View style={cs.sideTrack}>
           {pillReady && pillH > 0 ? (
             <Animated.View
@@ -959,43 +1040,48 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
             </Animated.View>
           ) : null}
 
-          {railLabels ? <Text style={[cs.sideSection, { color: C.artist }]}>GENEL</Text> : null}
+          {railLabels ? (
+            <Text style={[cs.sideSection, { color: C.artist }, tightH && { marginBottom: 2 }]}>GENEL</Text>
+          ) : null}
           {core.map(renderRow)}
 
-          {controls.length > 0 ? (
+          {deckItems.length > 0 ? (
             <>
               {railLabels ? (
-                <Text style={[cs.sideSection, { color: C.artist, marginTop: 12 }]}>KONTROLLER</Text>
+                <Text
+                  style={[
+                    cs.sideSection,
+                    { color: C.artist, marginTop: tightH ? 5 : 8 },
+                    tightH && { marginBottom: 2 },
+                  ]}
+                >
+                  DECK
+                </Text>
               ) : (
-                <View style={[cs.sideDivider, { backgroundColor: C.hairline }]} />
+                <View style={[cs.sideDivider, { backgroundColor: C.hairline }, tightH && { marginVertical: 3 }]} />
               )}
-              {controls.map(renderRow)}
+              {deckItems.map(renderRow)}
             </>
           ) : null}
 
-          {railLabels ? (
-            <Text style={[cs.sideSection, { color: C.artist, marginTop: 12 }]}>ÖZEL SEKMELER</Text>
-          ) : (
-            <View style={[cs.sideDivider, { backgroundColor: C.hairline }]} />
-          )}
-          {custom.map(renderRow)}
-          <View style={railLabels ? cs.sideRowWrap : cs.sideRowCompactWrap}>
-            <Pressable
-              onPress={onNewTab}
-              style={railLabels ? cs.sideRow : cs.sideRowCompact}
-            >
-              <Ionicons name="add-circle-outline" size={20} color={ACCENT} />
+          {custom.length > 0 ? (
+            <>
               {railLabels ? (
-                <Text style={[cs.sideRowText, { color: ACCENT, fontWeight: '600' }]} numberOfLines={1}>
-                  Yeni Sekme
+                <Text
+                  style={[
+                    cs.sideSection,
+                    { color: C.artist, marginTop: tightH ? 5 : 8 },
+                    tightH && { marginBottom: 2 },
+                  ]}
+                >
+                  ÖZEL SEKMELER
                 </Text>
               ) : (
-                <Text style={[cs.sideRowCompactLabel, { color: ACCENT, fontWeight: '600' }]} numberOfLines={1}>
-                  Yeni
-                </Text>
+                <View style={[cs.sideDivider, { backgroundColor: C.hairline }, tightH && { marginVertical: 3 }]} />
               )}
-            </Pressable>
-          </View>
+              {custom.map(renderRow)}
+            </>
+          ) : null}
         </View>
       </ScrollView>
     </>
@@ -1007,6 +1093,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
         style={[
           cs.sidebar,
           cs.sidebarMatte,
+          tightH && cs.sidebarTight,
           isLight ? cs.lightDockShadow : cs.darkDockShadow,
           {
             width: sideW,
@@ -1028,6 +1115,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       tintColor={isLight ? 'rgba(255,255,255,0.52)' : 'rgba(12,18,30,0.40)'}
       style={[
         cs.sidebar,
+        tightH && cs.sidebarTight,
         isLight ? cs.lightGlassDockShadow : cs.darkGlassDockShadow,
         { width: sideW },
       ]}
@@ -1530,15 +1618,22 @@ const cs = StyleSheet.create({
     marginTop: 2,
   },
   sidebar: {
-    margin: 10,
-    borderRadius: 28,
+    margin: 8,
+    borderRadius: 26,
     alignSelf: 'stretch',
+  },
+  sidebarTight: {
+    marginVertical: 5,
   },
   sidebarMatte: {
     borderWidth: 1,
     overflow: 'hidden',
   },
   sidebarInner: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  sideScrollView: {
     flex: 1,
   },
   sideTrack: {
@@ -1549,12 +1644,12 @@ const cs = StyleSheet.create({
     left: 6,
     right: 6,
     top: 0,
-    borderRadius: 18,
+    borderRadius: 16,
     zIndex: 0,
   },
   sideActivePillInner: {
     flex: 1,
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
     overflow: 'hidden',
   },
@@ -1574,18 +1669,18 @@ const cs = StyleSheet.create({
   },
   sideRowWrap: {
     marginHorizontal: 6,
-    marginBottom: 4,
+    marginBottom: 2,
     zIndex: 1,
   },
   sideRowCompactWrap: {
     marginHorizontal: 6,
-    marginBottom: 6,
+    marginBottom: 3,
     zIndex: 1,
   },
   sideHead: {
     paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 10,
+    paddingTop: 10,
+    paddingBottom: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1595,8 +1690,8 @@ const cs = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
-    paddingTop: 14,
-    paddingBottom: 8,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   sideStatusWrap: {
     alignItems: 'center',
@@ -1624,39 +1719,48 @@ const cs = StyleSheet.create({
     justifyContent: 'center',
   },
   sideScroll: {
-    paddingTop: 4,
-    paddingBottom: 18,
+    paddingTop: 2,
+    paddingBottom: 10,
   },
   sideSection: {
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.7,
     marginLeft: 16,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   sideDivider: {
     height: 1,
-    marginVertical: 8,
+    marginVertical: 5,
     marginHorizontal: 16,
   },
   sideRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 42,
+    minHeight: 36,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 18,
+    paddingVertical: 6,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: 'transparent',
+  },
+  sideRowTight: {
+    minHeight: 32,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
   },
   sideRowCompact: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
+    paddingVertical: 6,
     paddingHorizontal: 4,
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: 'transparent',
+  },
+  sideRowCompactTight: {
+    paddingVertical: 4,
+    paddingHorizontal: 3,
   },
   sideRowText: {
     fontSize: 13.5,
@@ -1665,7 +1769,7 @@ const cs = StyleSheet.create({
   },
   sideRowCompactLabel: {
     fontSize: 9.5,
-    marginTop: 4,
+    marginTop: 2,
     textAlign: 'center',
   },
   catStripWrap: {

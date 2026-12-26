@@ -17,6 +17,7 @@ import {
   Vibration,
   View,
   useColorScheme,
+  useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -41,8 +42,8 @@ import {
   ClassicBottomBar,
   ClassicSidebar,
   ClassicCategoryStrip,
-  ClassicControlsHub,
 } from './src/components/ClassicChrome';
+import DeckSlotModal from './src/components/DeckSlotModal';
 import { setSoundEnabled } from './src/utils/clickSound';
 import { getServerUrl, subscribeServerUrl } from './src/utils/serverUrl';
 import {
@@ -63,9 +64,10 @@ import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf } from './
 import { PixelBackground, PixelTexture } from './src/themes/PixelBackground';
 import { SpiderBackground, SpiderTexture, SpiderOverlay } from './src/themes/SpiderBackground';
 import { SkinBackground, SkinTexture, isKit, skinPress, kitTile } from './src/themes/SkinKit';
-import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS } from './src/data/settings';
+import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS, getThemeAccentOverride } from './src/data/settings';
 import { pushHistory } from './src/data/metrics';
-import Home from './src/screens/Home';
+import Home, { DeckWidgetSlot } from './src/screens/Home';
+import DeckScreen from './src/screens/DeckScreen';
 import SettingsPage from './src/screens/SettingsPage';
 
 if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
@@ -110,8 +112,14 @@ function buildDeviceProfilePayload(curSettings, curTabs, curMacros) {
   const layoutRest = { ...s };
   delete layoutRest.theme;
   delete layoutRest.customAccent;
+  delete layoutRest.themeAccents;
   delete layoutRest.customBase;
   delete layoutRest.liquidGlass;
+  const activeTheme = s.theme || 'system';
+  const themeAccents =
+    s.themeAccents && typeof s.themeAccents === 'object' && !Array.isArray(s.themeAccents)
+      ? s.themeAccents
+      : {};
   return {
     layout: {
       ...layoutRest,
@@ -119,8 +127,9 @@ function buildDeviceProfilePayload(curSettings, curTabs, curMacros) {
     },
     macros: Array.isArray(curMacros) ? curMacros : [],
     theme: {
-      id: s.theme || 'system',
-      customAccent: s.customAccent || null,
+      id: activeTheme,
+      customAccent: getThemeAccentOverride(s, activeTheme),
+      themeAccents,
       customBase: s.customBase || null,
       liquidGlass: Boolean(s.liquidGlass),
     },
@@ -156,6 +165,12 @@ function extractDeviceProfileState(profile, fallbackSettings, fallbackTabs, fall
       nextSettingsInput.theme = rawTheme.id.trim();
     } else if (typeof rawTheme.theme === 'string' && rawTheme.theme.trim()) {
       nextSettingsInput.theme = rawTheme.theme.trim();
+    }
+    if ('themeAccents' in rawTheme && rawTheme.themeAccents && typeof rawTheme.themeAccents === 'object' && !Array.isArray(rawTheme.themeAccents)) {
+      nextSettingsInput.themeAccents = rawTheme.themeAccents;
+    } else if ('customAccent' in rawTheme) {
+      delete nextSettingsInput.themeAccents;
+      nextSettingsInput.customAccent = rawTheme.customAccent;
     }
     if ('customAccent' in rawTheme) nextSettingsInput.customAccent = rawTheme.customAccent;
     if ('customBase' in rawTheme) nextSettingsInput.customBase = rawTheme.customBase;
@@ -776,6 +791,7 @@ const tintOf = (it, RED, fallback) => (it.danger || it.color === '@red' ? RED : 
 
 const PAGES = [
   { key: 'media', title: 'Oynatıcı', icon: 'musical-notes' },
+  { key: 'deck', title: 'Deck', icon: 'grid-outline' },
   { key: 'search', title: 'Ara', icon: 'search' },
   {
     key: 'mediaplus',
@@ -1515,6 +1531,768 @@ const Grid = React.memo(function Grid({
   );
 });
 
+const ClassicHomePane = React.memo(
+  function ClassicHomePane({
+    paneWidth,
+    isActive,
+    masked,
+    paddingLeft,
+    paddingBottom,
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    stats,
+    perf,
+    perfMissing,
+    hist,
+    update,
+    serverUrl,
+    recents,
+    media,
+    hasTrack,
+    togglePlay,
+    onCmd,
+    timer,
+    connected,
+    settings,
+    onOrderChange,
+    chromeAnim,
+    chromeHidden,
+    editBarOffset,
+    onEditModeChange,
+    onWidgetDragChange,
+    onScrollReveal,
+  }) {
+    return (
+      <View
+        pointerEvents={isActive && !masked ? 'auto' : 'none'}
+        style={{ width: paneWidth, height: '100%', overflow: 'hidden', opacity: masked ? 0 : 1, paddingLeft, paddingBottom }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+      >
+        <Home
+          stats={stats}
+          perf={perf}
+          perfMissing={perfMissing}
+          hist={hist}
+          update={update}
+          serverUrl={serverUrl}
+          catalog={CATS}
+          itemMap={ALL_ITEMS}
+          renderIcon={renderCatalogIcon}
+          recents={recents}
+          media={media}
+          hasTrack={hasTrack}
+          togglePlay={togglePlay}
+          onCmd={onCmd}
+          timer={timer}
+          connected={connected}
+          settings={settings}
+          onOrderChange={onOrderChange}
+          chromeAnim={chromeAnim}
+          chromeHidden={chromeHidden}
+          editBarOffset={editBarOffset}
+          onEditModeChange={onEditModeChange}
+          onWidgetDragChange={onWidgetDragChange}
+          onScrollReveal={onScrollReveal}
+        />
+      </View>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.paneWidth !== next.paneWidth ||
+      prev.isActive !== next.isActive ||
+      prev.masked !== next.masked ||
+      prev.paddingLeft !== next.paddingLeft ||
+      prev.paddingBottom !== next.paddingBottom ||
+      prev.theme !== next.theme ||
+      prev.settings !== next.settings ||
+      prev.connected !== next.connected ||
+      prev.serverUrl !== next.serverUrl ||
+      prev.chromeAnim !== next.chromeAnim ||
+      prev.chromeHidden !== next.chromeHidden ||
+      prev.editBarOffset !== next.editBarOffset ||
+      prev.update !== next.update ||
+      prev.onOrderChange !== next.onOrderChange ||
+      prev.onEditModeChange !== next.onEditModeChange ||
+      prev.onWidgetDragChange !== next.onWidgetDragChange ||
+      prev.onScrollReveal !== next.onScrollReveal ||
+      prev.onTouchStart !== next.onTouchStart ||
+      prev.onTouchMove !== next.onTouchMove ||
+      prev.onTouchEnd !== next.onTouchEnd
+    ) {
+      return false;
+    }
+    if (!prev.isActive && !next.isActive) return true;
+    return (
+      prev.stats === next.stats &&
+      prev.perf === next.perf &&
+      prev.perfMissing === next.perfMissing &&
+      prev.hist === next.hist &&
+      prev.recents === next.recents &&
+      prev.media === next.media &&
+      prev.hasTrack === next.hasTrack &&
+      prev.timer === next.timer &&
+      prev.togglePlay === next.togglePlay &&
+      prev.onCmd === next.onCmd
+    );
+  }
+);
+
+const ClassicMediaPane = React.memo(
+  function ClassicMediaPane({
+    paneWidth,
+    isActive,
+    masked,
+    paddingTop,
+    paddingLeft,
+    theme,
+    r,
+    portrait,
+    hVol,
+    mediaStageW,
+    safeNpH,
+    artSize,
+    lyricsSlotH,
+    lyricsSlotGap,
+    landPadV,
+    media,
+    ytVideoId,
+    ytFullscreen,
+    onToggleYtFullscreen,
+    onMediaLayout,
+    onAction,
+    togglePlay,
+    seekTo,
+    serverUrl,
+    lyrics,
+    lyricKey,
+    showInlineLyrics,
+    lyrAnim,
+    openLyricsFullscreen,
+    listOpen,
+    onCloseList,
+    refreshSpotifyList,
+    listLoading,
+    selectedPlaylist,
+    listData,
+    playSpotifyTrack,
+  }) {
+    const { C, ACCENT, s, isLight } = theme;
+    const isYtActive = Boolean(ytVideoId);
+    const glassOn = Boolean(C.isLiquidGlass);
+    const glassRim = glassOn ? getLiquidGlassBorder(!isLight) : null;
+
+    let body;
+    if (isYtActive) {
+      const maxYtH = clamp(safeNpH - (hVol ? 235 : 150), 96, hVol ? 210 : 190);
+      const maxYtWByH = Math.round(maxYtH * (16 / 9));
+      const baseYtW = clamp(Math.min(mediaStageW - 36, maxYtWByH), 170, 440);
+      const baseYtH = Math.round(baseYtW * (9 / 16));
+      const ytW = ytFullscreen ? Math.max(200, mediaStageW - 24) : baseYtW;
+      const ytH = ytFullscreen ? Math.max(130, safeNpH - 20) : baseYtH;
+
+      body = (
+        <View
+          style={{
+            flex: 1,
+            paddingHorizontal: r.isShortLandscape ? 16 : 22,
+            paddingTop: 6,
+            paddingBottom: portrait ? 96 : 16,
+            alignItems: 'center',
+            justifyContent: ytFullscreen ? 'center' : 'space-between',
+          }}
+          onLayout={onMediaLayout}
+        >
+          <View
+            style={{
+              width: ytW,
+              height: ytH,
+              borderRadius: 20,
+              backgroundColor: C.card,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 14 },
+              shadowOpacity: isLight ? 0.16 : 0.48,
+              shadowRadius: 24,
+              elevation: 14,
+            }}
+          >
+            <View style={[{ width: ytW, height: ytH, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }, glassRim]}>
+              <YoutubeLiveArtSlot
+                mediaInfo={media}
+                width={ytW}
+                height={ytH}
+                fullscreen={ytFullscreen}
+                onToggleFullscreen={onToggleYtFullscreen}
+                style={{ width: ytW, height: ytH }}
+              />
+            </View>
+          </View>
+          {!ytFullscreen && (
+            <View style={{ width: '100%', maxWidth: 460, alignItems: 'center' }}>
+              <Text style={[s.trackTitle, { fontSize: r.fs(22, 19, 24), fontWeight: '700', letterSpacing: -0.4, textAlign: 'center', marginBottom: 3 }]} numberOfLines={1}>
+                {media.title}
+              </Text>
+              <Text style={[s.trackArtist, { fontSize: r.fs(14.5, 13.5, 15.5), textAlign: 'center' }]} numberOfLines={1}>
+                {media.artist}
+              </Text>
+              <View style={{ width: '100%', marginTop: 12 }}>
+                <MediaProgress
+                  position={media.position}
+                  duration={media.duration}
+                  isPlaying={media.isPlaying}
+                  trackKey={`${media.title}|${media.artist}`}
+                  fetchedAt={media.fetchedAt}
+                  onSeek={seekTo}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 10 }}>
+                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+                <RoundBtn
+                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                  onAction={onAction}
+                  size={66}
+                  iconSize={glassOn ? 32 : 42}
+                  borderless
+                  glassCircle
+                  style={{ marginHorizontal: 24 }}
+                />
+                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+              </View>
+              <View style={{ width: '100%', marginTop: 4 }}>
+                <VolumeSlider horizontal serverUrl={serverUrl} />
+              </View>
+            </View>
+          )}
+        </View>
+      );
+    } else {
+      const landSplit = !hVol;
+      const glowOuter = Math.round(artSize * 1.48);
+      const glowMid = Math.round(artSize * 1.18);
+      const glowAlt = Math.round(artSize * 1.12);
+
+      const artworkStage = (
+        <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+          {!glassOn ? (
+            <>
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  width: glowOuter,
+                  height: glowOuter,
+                  borderRadius: 999,
+                  backgroundColor: ACCENT,
+                  opacity: isLight ? 0.06 : 0.08,
+                }}
+              />
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  width: glowMid,
+                  height: glowMid,
+                  borderRadius: 999,
+                  backgroundColor: ACCENT,
+                  opacity: isLight ? 0.07 : 0.11,
+                  transform: [{ translateX: -14 }, { translateY: -10 }],
+                }}
+              />
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  width: glowAlt,
+                  height: glowAlt,
+                  borderRadius: 999,
+                  backgroundColor: isLight ? C.sub : '#60A5FA',
+                  opacity: isLight ? 0.05 : 0.07,
+                  transform: [{ translateX: 16 }, { translateY: 14 }],
+                }}
+              />
+            </>
+          ) : null}
+          {glassOn ? (
+            <View
+              style={{
+                width: artSize,
+                height: artSize,
+                borderRadius: 24,
+                backgroundColor: isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.12)',
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 14 },
+                shadowOpacity: isLight ? 0.22 : 0.55,
+                shadowRadius: 28,
+                elevation: 16,
+              }}
+            >
+              <LinearGradient
+                colors={
+                  isLight
+                    ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.46)', 'rgba(15,23,42,0.12)', 'rgba(255,255,255,0.78)']
+                    : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.48)']
+                }
+                locations={[0, 0.34, 0.68, 1]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={{
+                  flex: 1,
+                  borderRadius: 24,
+                  padding: 2.5,
+                }}
+              >
+                <View
+                  style={{
+                    flex: 1,
+                    borderRadius: 21.5,
+                    overflow: 'hidden',
+                    backgroundColor: C.key,
+                  }}
+                >
+                  {media.artwork ? (
+                    <Image source={{ uri: media.artwork }} style={{ width: '100%', height: '100%', backgroundColor: C.key }} resizeMode="cover" />
+                  ) : (
+                    <View style={{ flex: 1, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                      <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.42)} color={ACCENT} />
+                    </View>
+                  )}
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={
+                      isLight
+                        ? ['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']
+                        : ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']
+                    }
+                    locations={[0, 0.35, 1]}
+                    start={{ x: 0.5, y: 0 }}
+                    end={{ x: 0.5, y: 1 }}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: Math.round(artSize * 0.22),
+                    }}
+                  />
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        borderRadius: 21.5,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: isLight ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)',
+                      },
+                    ]}
+                  />
+                </View>
+              </LinearGradient>
+            </View>
+          ) : (
+            <View
+              style={{
+                width: artSize,
+                height: artSize,
+                borderRadius: 24,
+                backgroundColor: C.card,
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 18 },
+                shadowOpacity: isLight ? 0.18 : 0.55,
+                shadowRadius: 28,
+                elevation: 16,
+              }}
+            >
+              <View
+                style={{
+                  width: artSize,
+                  height: artSize,
+                  borderRadius: 24,
+                  overflow: 'hidden',
+                  backgroundColor: C.key,
+                  borderWidth: 1,
+                  borderColor: C.hairline,
+                }}
+              >
+                {media.artwork ? (
+                  <Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
+                ) : (
+                  <View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                    <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.42)} color={ACCENT} />
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
+        </View>
+      );
+
+      const inlineLyrics = (
+        <>
+          <View style={{ height: lyricsSlotGap }} />
+          <View style={{ height: lyricsSlotH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
+            <Animated.View style={{ flex: 1, width: '100%', justifyContent: 'center', opacity: lyrAnim }} pointerEvents={showInlineLyrics ? 'auto' : 'none'}>
+              {showInlineLyrics ? (
+                <LyricsBox
+                  lyrics={lyrics}
+                  position={media.position}
+                  fetchedAt={media.fetchedAt}
+                  isPlaying={media.isPlaying}
+                  trackKey={lyricKey}
+                  onPress={openLyricsFullscreen}
+                />
+              ) : null}
+            </Animated.View>
+          </View>
+        </>
+      );
+
+      body = (
+        <View
+          style={{
+            flex: 1,
+            paddingHorizontal: landSplit ? (r.isShortLandscape ? 18 : 26) : 22,
+            paddingTop: landSplit ? landPadV : portrait ? 20 : 10,
+            paddingBottom: portrait ? 96 : Math.max(14, landPadV),
+            flexDirection: landSplit ? 'row' : 'column',
+            alignItems: 'center',
+            justifyContent: landSplit ? 'center' : 'space-between',
+          }}
+          onLayout={onMediaLayout}
+        >
+          {landSplit ? (
+            <>
+              <View
+                style={{
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: Math.max(180, artSize + 16),
+                  alignSelf: 'stretch',
+                }}
+              >
+                {artworkStage}
+                {inlineLyrics}
+              </View>
+
+              <View style={{ flex: 1, marginLeft: 28, justifyContent: 'center', alignSelf: 'stretch', maxWidth: 520 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <MarqueeText
+                      text={media.title}
+                      style={[s.trackTitle, { fontSize: r.fs(23, 20, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 3 }]}
+                      speed={38}
+                      gap={40}
+                      align="left"
+                    />
+                    <MarqueeText
+                      text={media.artist}
+                      style={[s.trackArtist, { fontSize: r.fs(14.5, 13.5, 15.5) }]}
+                      speed={34}
+                      gap={36}
+                      align="left"
+                    />
+                  </View>
+                </View>
+
+                <View style={{ marginTop: r.isShortLandscape ? 10 : 16, marginBottom: r.isShortLandscape ? 4 : 8 }}>
+                  <MediaProgress
+                    position={media.position}
+                    duration={media.duration}
+                    isPlaying={media.isPlaying}
+                    trackKey={`${media.title}|${media.artist}`}
+                    fetchedAt={media.fetchedAt}
+                    onSeek={seekTo}
+                  />
+                </View>
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 4 : 10 }}>
+                  <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+                  <RoundBtn
+                    item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                    onAction={onAction}
+                    size={66}
+                    iconSize={glassOn ? 32 : 42}
+                    borderless
+                    glassCircle
+                    style={{ marginHorizontal: 26 }}
+                  />
+                  <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+                </View>
+
+                <View style={{ marginTop: r.isShortLandscape ? 6 : 10 }}>
+                  <VolumeSlider horizontal serverUrl={serverUrl} />
+                </View>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={{ flex: 1, width: '100%', maxWidth: 460, alignItems: 'center', justifyContent: 'center', paddingTop: portrait ? 8 : 0, paddingBottom: 4 }}>
+                {artworkStage}
+
+                <View style={{ width: '100%', alignItems: 'center', marginTop: 18 }}>
+                  <MarqueeText
+                    text={media.title}
+                    style={[s.trackTitle, { fontSize: r.fs(23, 21, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 4 }]}
+                    speed={38}
+                    gap={40}
+                    align="center"
+                  />
+                  <MarqueeText
+                    text={media.artist}
+                    style={[s.trackArtist, { fontSize: r.fs(14.5, 14, 15.5) }]}
+                    speed={34}
+                    gap={36}
+                    align="center"
+                  />
+                </View>
+
+                {inlineLyrics}
+              </View>
+
+              <View style={{ width: '100%', maxWidth: 460 }}>
+                <View style={{ marginTop: 6, marginBottom: 4 }}>
+                  <MediaProgress
+                    position={media.position}
+                    duration={media.duration}
+                    isPlaying={media.isPlaying}
+                    trackKey={`${media.title}|${media.artist}`}
+                    fetchedAt={media.fetchedAt}
+                    onSeek={seekTo}
+                  />
+                </View>
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 10 }}>
+                  <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={54} iconSize={glassOn ? 24 : 32} borderless glassCircle />
+                  <RoundBtn
+                    item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                    onAction={onAction}
+                    size={68}
+                    iconSize={glassOn ? 32 : 44}
+                    borderless
+                    glassCircle
+                    style={{ marginHorizontal: 28 }}
+                  />
+                  <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={54} iconSize={glassOn ? 24 : 32} borderless glassCircle />
+                </View>
+
+                <View style={{ marginTop: 6 }}>
+                  <VolumeSlider horizontal serverUrl={serverUrl} />
+                </View>
+              </View>
+            </>
+          )}
+
+          <SpotifyListModal
+            visible={listOpen}
+            onClose={onCloseList}
+            onRefresh={refreshSpotifyList}
+            loading={listLoading}
+            selectedPlaylist={selectedPlaylist}
+            listData={listData}
+            onPlayTrack={playSpotifyTrack}
+          />
+        </View>
+      );
+    }
+
+    return (
+      <View
+        pointerEvents={isActive && !masked ? 'auto' : 'none'}
+        style={{ width: paneWidth, height: '100%', overflow: 'hidden', opacity: masked ? 0 : 1, paddingTop, paddingLeft }}
+      >
+        {body}
+      </View>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.paneWidth !== next.paneWidth ||
+      prev.isActive !== next.isActive ||
+      prev.masked !== next.masked ||
+      prev.paddingTop !== next.paddingTop ||
+      prev.paddingLeft !== next.paddingLeft ||
+      prev.theme !== next.theme ||
+      prev.portrait !== next.portrait ||
+      prev.hVol !== next.hVol ||
+      prev.mediaStageW !== next.mediaStageW ||
+      prev.safeNpH !== next.safeNpH ||
+      prev.artSize !== next.artSize ||
+      prev.lyricsSlotH !== next.lyricsSlotH ||
+      prev.lyricsSlotGap !== next.lyricsSlotGap ||
+      prev.landPadV !== next.landPadV ||
+      prev.ytVideoId !== next.ytVideoId ||
+      prev.ytFullscreen !== next.ytFullscreen ||
+      prev.listOpen !== next.listOpen ||
+      prev.listLoading !== next.listLoading ||
+      prev.selectedPlaylist !== next.selectedPlaylist ||
+      prev.listData !== next.listData ||
+      prev.serverUrl !== next.serverUrl ||
+      prev.r.isShortLandscape !== next.r.isShortLandscape ||
+      prev.r.fs !== next.r.fs
+    ) {
+      return false;
+    }
+    if (!prev.isActive && !next.isActive) return true;
+    return (
+      prev.media === next.media &&
+      prev.lyrics === next.lyrics &&
+      prev.lyricKey === next.lyricKey &&
+      prev.showInlineLyrics === next.showInlineLyrics &&
+      prev.onAction === next.onAction &&
+      prev.togglePlay === next.togglePlay &&
+      prev.seekTo === next.seekTo &&
+      prev.openLyricsFullscreen === next.openLyricsFullscreen &&
+      prev.refreshSpotifyList === next.refreshSpotifyList &&
+      prev.playSpotifyTrack === next.playSpotifyTrack
+    );
+  }
+);
+
+const ClassicDeckPane = React.memo(
+  function ClassicDeckPane({
+    paneWidth,
+    isActive,
+    masked,
+    paddingLeft,
+    paddingBottom,
+    pages,
+    activePageId,
+    onSelectPage,
+    onChangePages,
+    onExecuteSlot,
+    onOpenSlotPicker,
+    portrait,
+    editing,
+    onToggleEditing,
+    chromeVisible,
+    onToggleChrome,
+    onModalOpenChange,
+    renderWidgetSlot,
+  }) {
+    return (
+      <View
+        pointerEvents={isActive && !masked ? 'auto' : 'none'}
+        style={{ width: paneWidth, height: '100%', overflow: 'hidden', opacity: masked ? 0 : 1, paddingLeft, paddingBottom }}
+      >
+        <DeckScreen
+          pages={pages}
+          activePageId={activePageId}
+          onSelectPage={onSelectPage}
+          onChangePages={onChangePages}
+          onExecuteSlot={onExecuteSlot}
+          onOpenSlotPicker={onOpenSlotPicker}
+          portrait={portrait}
+          editing={editing}
+          onToggleEditing={onToggleEditing}
+          chromeVisible={chromeVisible}
+          onToggleChrome={onToggleChrome}
+          onModalOpenChange={onModalOpenChange}
+          renderWidgetSlot={renderWidgetSlot}
+        />
+      </View>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.paneWidth !== next.paneWidth ||
+      prev.isActive !== next.isActive ||
+      prev.masked !== next.masked ||
+      prev.paddingLeft !== next.paddingLeft ||
+      prev.paddingBottom !== next.paddingBottom ||
+      prev.theme !== next.theme ||
+      prev.pages !== next.pages ||
+      prev.activePageId !== next.activePageId ||
+      prev.portrait !== next.portrait ||
+      prev.editing !== next.editing ||
+      prev.chromeVisible !== next.chromeVisible ||
+      prev.hasWidgetSlots !== next.hasWidgetSlots ||
+      prev.onSelectPage !== next.onSelectPage ||
+      prev.onChangePages !== next.onChangePages ||
+      prev.onExecuteSlot !== next.onExecuteSlot ||
+      prev.onOpenSlotPicker !== next.onOpenSlotPicker ||
+      prev.onToggleEditing !== next.onToggleEditing ||
+      prev.onToggleChrome !== next.onToggleChrome ||
+      prev.onModalOpenChange !== next.onModalOpenChange
+    ) {
+      return false;
+    }
+    if (!prev.isActive && !next.isActive) return true;
+    if (!prev.hasWidgetSlots && !next.hasWidgetSlots) return true;
+    return prev.renderWidgetSlot === next.renderWidgetSlot;
+  }
+);
+
+const ClassicPrefsPane = React.memo(
+  function ClassicPrefsPane({
+    paneWidth,
+    isActive,
+    masked,
+    paddingTop,
+    paddingLeft,
+    paddingBottom,
+    settings,
+    update,
+    connected,
+    stats,
+    serverUrl,
+    onResetAll,
+    showToast,
+    onOpenOnboarding,
+    macrosCount,
+    onOpenMacroStudio,
+    onStopMacro,
+  }) {
+    return (
+      <View
+        pointerEvents={isActive && !masked ? 'auto' : 'none'}
+        style={{ width: paneWidth, height: '100%', overflow: 'hidden', opacity: masked ? 0 : 1, paddingTop, paddingLeft, paddingBottom }}
+      >
+        <SettingsPage
+          settings={settings}
+          update={update}
+          connected={connected}
+          stats={stats}
+          serverUrl={serverUrl}
+          onResetAll={onResetAll}
+          showToast={showToast}
+          onOpenOnboarding={onOpenOnboarding}
+          macrosCount={macrosCount}
+          onOpenMacroStudio={onOpenMacroStudio}
+          onStopMacro={onStopMacro}
+        />
+      </View>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.paneWidth !== next.paneWidth ||
+      prev.isActive !== next.isActive ||
+      prev.masked !== next.masked ||
+      prev.paddingTop !== next.paddingTop ||
+      prev.paddingLeft !== next.paddingLeft ||
+      prev.paddingBottom !== next.paddingBottom ||
+      prev.theme !== next.theme ||
+      prev.settings !== next.settings ||
+      prev.connected !== next.connected ||
+      prev.serverUrl !== next.serverUrl ||
+      prev.macrosCount !== next.macrosCount ||
+      prev.update !== next.update ||
+      prev.onResetAll !== next.onResetAll ||
+      prev.showToast !== next.showToast ||
+      prev.onOpenOnboarding !== next.onOpenOnboarding ||
+      prev.onOpenMacroStudio !== next.onOpenMacroStudio ||
+      prev.onStopMacro !== next.onStopMacro
+    ) {
+      return false;
+    }
+    if (!prev.isActive && !next.isActive) return true;
+    return prev.stats === next.stats;
+  }
+);
+
 function AppInner({
   settings,
   updateSettings,
@@ -1530,12 +2308,16 @@ function AppInner({
   tabsLoaded,
   onSaveTabs,
 }) {
-  const { C, ACCENT, RED, s, shape, railActive, classicUi, isLight } = useTheme();
+  const theme = useTheme();
+  const { C, ACCENT, RED, s, shape, railActive, classicUi, isLight } = theme;
   const r = useResponsive();
   const [pageKey, setPageKey] = useState('home');
   const [menuOpen, setMenuOpen] = useState(false);
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [macroOpen, setMacroOpen] = useState(false);
+  const [deckEditing, setDeckEditing] = useState(false);
+  const [deckModalOpen, setDeckModalOpen] = useState(false);
+  const [deckSlotPicker, setDeckSlotPicker] = useState(null);
   const macrosRef = useRef(macros);
 
   useEffect(() => {
@@ -1629,11 +2411,15 @@ function AppInner({
   );
 
   const navCleanupRef = useRef(null);
+  const clearClassicRotationMaskRef = useRef(null);
   const pageKeyRef = useRef(pageKey);
   pageKeyRef.current = pageKey;
 
   const goPage = useCallback((key) => {
     navigated.current = true;
+    if (clearClassicRotationMaskRef.current) {
+      clearClassicRotationMaskRef.current();
+    }
     if (navCleanupRef.current) {
       navCleanupRef.current(key);
     }
@@ -1724,7 +2510,20 @@ function AppInner({
   }, [serverUrl, onConnectedChange]);
 
   const needPerfRef = useRef(false);
-  const needPerf = pageKey === 'home' && PERF_WIDGETS.some((id) => !settings.widgets.hidden.includes(id));
+  const activeDeckPageForPerf = useMemo(() => {
+    const pages = settings.deckPages || DEFAULT_SETTINGS.deckPages;
+    return pages.find((p) => p.id === settings.activeDeckPageId) || pages[0] || null;
+  }, [settings.deckPages, settings.activeDeckPageId]);
+  const deckNeedsPerf = Boolean(
+    (pageKey === 'deck' || pageKey === 'controls_hub') &&
+      activeDeckPageForPerf &&
+      activeDeckPageForPerf.slots &&
+      Object.values(activeDeckPageForPerf.slots).some(
+        (sl) => sl && sl.kind === 'widget' && PERF_WIDGETS.includes(sl.widgetType)
+      )
+  );
+  const needPerf =
+    (pageKey === 'home' && PERF_WIDGETS.some((id) => !settings.widgets.hidden.includes(id))) || deckNeedsPerf;
   needPerfRef.current = needPerf;
 
   useEffect(() => {
@@ -2260,6 +3059,8 @@ function AppInner({
   );
 
   const isHome = pageKey === 'home';
+  const isDeck = pageKey === 'deck' || pageKey === 'controls_hub';
+  const isStandByPage = isHome || isDeck;
   const autoHideEnabled = settings.autoHideHomeChrome !== false;
   const [homeEditing, setHomeEditing] = useState(false);
   const [homeDragging, setHomeDragging] = useState(false);
@@ -2275,22 +3076,29 @@ function AppInner({
 
   const homeChromePaused =
     !autoHideEnabled ||
-    !isHome ||
+    !isStandByPage ||
     homeEditing ||
     homeDragging ||
+    deckEditing ||
+    deckModalOpen ||
     menuOpen ||
     clipboardOpen ||
     macroOpen ||
     Boolean(editor) ||
+    Boolean(deckSlotPicker) ||
     listOpen ||
     lyricsFullscreenVisible ||
     railDrag ||
     dimmed;
 
   const chromeAnim = useRef(new Animated.Value(1)).current;
+  const chromeAnimRunRef = useRef(null);
   const [homeChromeHidden, setHomeChromeHidden] = useState(false);
   const homeChromeHiddenRef = useRef(false);
   const chromeTimerRef = useRef(null);
+  const prevPortraitRef = useRef(portrait);
+  const canAutoHideChromeRef = useRef(false);
+  canAutoHideChromeRef.current = isStandByPage && autoHideEnabled && !homeChromePaused;
 
   const clearChromeTimer = useCallback(() => {
     if (chromeTimerRef.current) {
@@ -2299,21 +3107,46 @@ function AppInner({
     }
   }, []);
 
+  const stopChromeAnim = useCallback(() => {
+    if (chromeAnimRunRef.current) {
+      chromeAnimRunRef.current.stop();
+      chromeAnimRunRef.current = null;
+    }
+    chromeAnim.stopAnimation();
+  }, [chromeAnim]);
+
+  const forceChromeVisibleNow = useCallback(() => {
+    clearChromeTimer();
+    stopChromeAnim();
+    if (homeChromeHiddenRef.current) {
+      homeChromeHiddenRef.current = false;
+      setHomeChromeHidden(false);
+    }
+    chromeAnim.setValue(1);
+  }, [clearChromeTimer, stopChromeAnim, chromeAnim]);
+
   const animateHomeChrome = useCallback(
     (toVisible) => {
+      stopChromeAnim();
       const nextHidden = !toVisible;
       if (homeChromeHiddenRef.current !== nextHidden) {
         homeChromeHiddenRef.current = nextHidden;
         setHomeChromeHidden(nextHidden);
       }
-      Animated.timing(chromeAnim, {
+      const anim = Animated.timing(chromeAnim, {
         toValue: toVisible ? 1 : 0,
         duration: 280,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
-      }).start();
+      });
+      chromeAnimRunRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && chromeAnimRunRef.current === anim) {
+          chromeAnimRunRef.current = null;
+        }
+      });
     },
-    [chromeAnim]
+    [chromeAnim, stopChromeAnim]
   );
 
   const scheduleHideHomeChrome = useCallback(
@@ -2321,6 +3154,7 @@ function AppInner({
       clearChromeTimer();
       chromeTimerRef.current = setTimeout(() => {
         chromeTimerRef.current = null;
+        if (!canAutoHideChromeRef.current) return;
         animateHomeChrome(false);
       }, delayMs);
     },
@@ -2328,7 +3162,7 @@ function AppInner({
   );
 
   const revealHomeChrome = useCallback(() => {
-    if (!isHome || !autoHideEnabled) return;
+    if (!isStandByPage || !autoHideEnabled) return;
     if (homeChromeHiddenRef.current) {
       animateHomeChrome(true);
     }
@@ -2337,16 +3171,31 @@ function AppInner({
       return;
     }
     scheduleHideHomeChrome(3000);
-  }, [isHome, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
+  }, [isStandByPage, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
+
+  const toggleDeckChrome = useCallback(() => {
+    if (!isDeck || !autoHideEnabled) return;
+    if (homeChromeHiddenRef.current) {
+      animateHomeChrome(true);
+      if (homeChromePaused) {
+        clearChromeTimer();
+      } else {
+        scheduleHideHomeChrome(3000);
+      }
+    } else {
+      clearChromeTimer();
+      animateHomeChrome(false);
+    }
+  }, [isDeck, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
 
   const keepHomeChromeAlive = useCallback(() => {
-    if (!isHome || !autoHideEnabled || homeChromeHiddenRef.current) return;
+    if (!isStandByPage || !autoHideEnabled || homeChromeHiddenRef.current) return;
     if (homeChromePaused) {
       clearChromeTimer();
       return;
     }
     scheduleHideHomeChrome(3000);
-  }, [isHome, autoHideEnabled, homeChromePaused, clearChromeTimer, scheduleHideHomeChrome]);
+  }, [isStandByPage, autoHideEnabled, homeChromePaused, clearChromeTimer, scheduleHideHomeChrome]);
 
   const onHomeTouchStart = useCallback((e) => {
     const t = e.nativeEvent;
@@ -2378,40 +3227,67 @@ function AppInner({
   }, []);
 
   useEffect(() => {
+    const portraitChanged = prevPortraitRef.current !== portrait;
+    prevPortraitRef.current = portrait;
     clearChromeTimer();
-    if (!isHome || !autoHideEnabled || homeChromePaused) {
-      animateHomeChrome(true);
-      return;
+    if (!isStandByPage || !autoHideEnabled || homeChromePaused) {
+      if (portraitChanged || !isStandByPage) {
+        forceChromeVisibleNow();
+      } else {
+        animateHomeChrome(true);
+      }
+      return clearChromeTimer;
+    }
+    if (portraitChanged) {
+      forceChromeVisibleNow();
+      scheduleHideHomeChrome(3000);
+      return clearChromeTimer;
     }
     scheduleHideHomeChrome(1000);
     return clearChromeTimer;
-  }, [isHome, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
+  }, [
+    pageKey,
+    portrait,
+    isStandByPage,
+    autoHideEnabled,
+    homeChromePaused,
+    forceChromeVisibleNow,
+    animateHomeChrome,
+    clearChromeTimer,
+    scheduleHideHomeChrome,
+  ]);
 
-  useEffect(() => clearChromeTimer, [clearChromeTimer]);
+  useEffect(
+    () => () => {
+      clearChromeTimer();
+      stopChromeAnim();
+    },
+    [clearChromeTimer, stopChromeAnim]
+  );
 
   navCleanupRef.current = (nextKey) => {
-    if (nextKey !== 'media') {
-      closeLyricsFullscreen();
-      setListOpen((prev) => (prev ? false : prev));
-      setYtFullscreen((prev) => (prev ? false : prev));
+    closeLyricsFullscreen();
+    setListOpen((prev) => (prev ? false : prev));
+    setYtFullscreen((prev) => (prev ? false : prev));
+    setClipboardOpen((prev) => (prev ? false : prev));
+    setMacroOpen((prev) => (prev ? false : prev));
+    setDeckSlotPicker((prev) => (prev ? null : prev));
+    setEditor((prev) => (prev ? null : prev));
+    setMenuOpen((prev) => (prev ? false : prev));
+
+    if (nextKey !== 'deck' && nextKey !== 'controls_hub') {
+      setDeckEditing((prev) => (prev ? false : prev));
+      setDeckModalOpen((prev) => (prev ? false : prev));
     }
     if (nextKey !== 'home') {
-      clearChromeTimer();
       setHomeEditing((prev) => (prev ? false : prev));
       if (homeDraggingRef.current) {
         homeDraggingRef.current = false;
         setHomeDragging(false);
       }
-      if (homeChromeHiddenRef.current) {
-        homeChromeHiddenRef.current = false;
-        setHomeChromeHidden(false);
-      }
-      Animated.timing(chromeAnim, {
-        toValue: 1,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
+    }
+    if (nextKey !== 'home' && nextKey !== 'deck' && nextKey !== 'controls_hub') {
+      forceChromeVisibleNow();
     }
     if (dimmed) {
       clearTimeout(dimTimerRef.current);
@@ -2419,7 +3295,7 @@ function AppInner({
     }
   };
 
-  const overlayHomeChrome = isHome && autoHideEnabled;
+  const overlayHomeChrome = isStandByPage && autoHideEnabled;
   const chromePE = overlayHomeChrome && homeChromeHidden ? 'none' : 'auto';
   const chromeOpacity = chromeAnim.interpolate({
     inputRange: [0, 1],
@@ -2547,9 +3423,10 @@ function AppInner({
 
   useEffect(() => {
     if (pageKey === 'controls_hub') {
-      if (!classicUi) setPageKey('home');
+      setPageKey(classicUi ? 'deck' : 'home');
       return;
     }
+    if (pageKey === 'deck') return;
     if (pageKey !== 'home' && !railPages.some((p) => p.key === pageKey)) setPageKey('home');
   }, [railPages, pageKey, classicUi]);
 
@@ -2782,10 +3659,159 @@ function AppInner({
     if (anyOverlay) setMenuOpen(false);
   }, [openNewTab, anyOverlay]);
 
+  const deckPages = settings.deckPages || DEFAULT_SETTINGS.deckPages;
+  const activeDeckPageId = settings.activeDeckPageId || (deckPages[0] && deckPages[0].id) || 'deck_general';
+
+  const handleSelectDeckPage = useCallback(
+    (deckPageId) => {
+      if (!deckPageId) return;
+      updateSettings((p) => (p.activeDeckPageId === deckPageId ? p : { ...p, activeDeckPageId: deckPageId }));
+      goPage('deck');
+    },
+    [updateSettings, goPage]
+  );
+
+  const handleChangeDeckPages = useCallback(
+    (nextPages) => {
+      if (!Array.isArray(nextPages) || nextPages.length === 0) return;
+      updateSettings((p) => {
+        const activeValid = nextPages.some((pg) => pg.id === p.activeDeckPageId);
+        return {
+          ...p,
+          deckPages: nextPages,
+          activeDeckPageId: activeValid ? p.activeDeckPageId : nextPages[0].id,
+        };
+      });
+    },
+    [updateSettings]
+  );
+
+  const handleOpenDeckSlotPicker = useCallback((pageId, slotIndex, existingSlot) => {
+    setDeckSlotPicker({ pageId, slotIndex, existingSlot: existingSlot || null });
+  }, []);
+
+  const handleSaveDeckSlot = useCallback(
+    (slotObj) => {
+      if (!deckSlotPicker || !slotObj) {
+        setDeckSlotPicker(null);
+        return;
+      }
+      const { pageId, slotIndex } = deckSlotPicker;
+      updateSettings((p) => {
+        const curPages = Array.isArray(p.deckPages) ? p.deckPages : DEFAULT_SETTINGS.deckPages;
+        const nextPages = curPages.map((pg) =>
+          pg.id === pageId
+            ? { ...pg, slots: { ...(pg.slots || {}), [String(slotIndex)]: slotObj } }
+            : pg
+        );
+        return { ...p, deckPages: nextPages };
+      });
+      setDeckSlotPicker(null);
+    },
+    [deckSlotPicker, updateSettings]
+  );
+
+  const handleRemoveDeckSlot = useCallback(() => {
+    if (!deckSlotPicker) return;
+    const { pageId, slotIndex } = deckSlotPicker;
+    updateSettings((p) => {
+      const curPages = Array.isArray(p.deckPages) ? p.deckPages : DEFAULT_SETTINGS.deckPages;
+      const nextPages = curPages.map((pg) => {
+        if (pg.id !== pageId) return pg;
+        const nextSlots = { ...(pg.slots || {}) };
+        delete nextSlots[String(slotIndex)];
+        return { ...pg, slots: nextSlots };
+      });
+      return { ...p, deckPages: nextPages };
+    });
+    setDeckSlotPicker(null);
+  }, [deckSlotPicker, updateSettings]);
+
+  const handleExecuteDeckSlot = useCallback(
+    (slot) => {
+      if (!slot) return;
+      if (slot.kind === 'page') {
+        const exists = deckPages.some((pg) => pg.id === slot.refId);
+        if (exists) {
+          handleSelectDeckPage(slot.refId);
+        } else {
+          showToast('Hedef Deck sayfası bulunamadı');
+        }
+        return;
+      }
+      if (slot.kind === 'timer') {
+        goPage('time');
+        return;
+      }
+      if (slot.kind === 'macro') {
+        onAction({ id: 'run_macro', action: 'run_macro', macroId: slot.refId, label: slot.label || 'Makro' });
+        return;
+      }
+      if (slot.kind === 'shortcut') {
+        onAction({ id: 'open_target', action: 'open_target', target: slot.refId, label: slot.label || 'Kısayol' });
+        return;
+      }
+      if (slot.refId === 'play_pause') {
+        if (Platform.OS === 'android' && hapticsRef.current) Vibration.vibrate(8);
+        togglePlay();
+        return;
+      }
+      const found = ALL_ITEMS[slot.refId];
+      if (found) {
+        onAction({ ...found, label: slot.label || found.label });
+      } else if (slot.refId) {
+        onAction({ id: slot.refId, label: slot.label || slot.refId });
+      }
+    },
+    [deckPages, handleSelectDeckPage, showToast, goPage, onAction, togglePlay]
+  );
+
+  const deckSlotCats = useMemo(() => {
+    const transport = [
+      B('prev', 'Önceki', 'play-skip-back-outline'),
+      B('play_pause', 'Oynat / Duraklat', 'play-outline'),
+      B('next', 'Sonraki', 'play-skip-forward-outline'),
+    ];
+    return CATS.map((c) =>
+      c.key === 'mediaplus' ? { ...c, items: [...transport, ...(c.items || [])] } : c
+    );
+  }, []);
+
+  const deckShortcuts = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    const pushShortcut = (entry) => {
+      if (!entry || !entry.target) return;
+      const target = String(entry.target).trim();
+      if (!target || seen.has(target)) return;
+      seen.add(target);
+      list.push({
+        label: entry.label || 'Kısayol',
+        target,
+        icon: entry.icon || 'open-outline',
+        color: entry.color || null,
+      });
+    };
+    if (settings.shortcut && settings.shortcut.type === 'open_target') {
+      pushShortcut(settings.shortcut);
+    }
+    Object.values(settings.shortcutsMap || {}).forEach((sc) => {
+      if (sc && sc.type === 'open_target') pushShortcut(sc);
+    });
+    customTabs.forEach((t) => {
+      (t.items || []).forEach((entry) => {
+        if (entry && typeof entry === 'object' && entry.action === 'open_target') {
+          pushShortcut(entry);
+        }
+      });
+    });
+    return list;
+  }, [settings.shortcut, settings.shortcutsMap, customTabs]);
+
   const handleClassicBottomSelect = useCallback(
     (tabKey) => {
-      if (tabKey === 'controls') {
-        goPage('controls_hub');
+      if (tabKey === 'deck' || tabKey === 'controls') {
+        goPage('deck');
       } else {
         goPage(tabKey);
       }
@@ -2793,9 +3819,9 @@ function AppInner({
     [goPage]
   );
 
-  const handleClassicBack = useCallback(() => goPage('controls_hub'), [goPage]);
+  const handleClassicBack = useCallback(() => goPage('deck'), [goPage]);
   const handleClassicSearch = useCallback(() => {
-    goPage(pageKeyRef.current === 'search' ? 'controls_hub' : 'search');
+    goPage(pageKeyRef.current === 'search' ? 'deck' : 'search');
   }, [goPage]);
   const handleToggleClassicRailLabels = useCallback(() => {
     updateSettings((p) => ({ ...p, ui: { ...p.ui, railLabels: p.ui.railLabels === false } }));
@@ -3117,13 +4143,19 @@ function AppInner({
   );
   const cornerTrigStyle = [trigBase, { left: trigCx - TRIG / 2, top: trigCy - TRIG / 2, width: TRIG, height: TRIG, borderRadius: TRIG / 2, zIndex: 62 }];
 
-  const avail = Math.max(contentW, 240) - GRID_PAD * 2;
+  const classicRailFlowW = classicUi && !portrait ? (settings.ui.railLabels !== false ? 202 : 76) + 16 : 0;
+  const classicHeaderSpacerH = r.isShortLandscape ? 44 : 50;
+  const classicMediaHeaderSpacerH = r.isShortLandscape ? 42 : 46;
+  const effectiveContentW = Math.max(0, contentW - classicRailFlowW);
+  const mediaStageW = effectiveContentW > 0 ? effectiveContentW : Math.max(240, (Number.isFinite(r.width) ? r.width : 360) - classicRailFlowW);
+
+  const avail = Math.max(effectiveContentW > 0 ? effectiveContentW : contentW, 240) - GRID_PAD * 2;
   const rowTiles = shape.tileLayout === 'row';
   const minTile = ({ compact: 112, normal: 128, large: 150 }[settings.ui.tileSize] || 128) + (rowTiles ? 36 : 0);
   const cols = Math.max(narrow ? 2 : 3, Math.floor(avail / minTile));
   const tileW = Math.floor((avail - cols * shape.gap) / cols);
 
-  const compactMedia = contentW > 0 && contentW < 580;
+  const compactMedia = mediaStageW > 0 && mediaStageW < 580;
   const hVol = portrait || compactMedia;
   const safeNpH = npH > 0 ? npH : Math.max(240, r.height - (classicUi ? 120 : 60));
   const uiScale = settings.ui.scale || 1;
@@ -3136,16 +4168,16 @@ function AppInner({
   const lyricsSlotH = hVol ? portLyricsH : landLyricsH;
   const lyricsSlotGap = hVol ? portGap : landGap;
   const artSize = hVol
-    ? clamp(Math.min(contentW - 56, safeNpH - 310 - lyricsSlotH - lyricsSlotGap), 88, 260)
-    : clamp(Math.min(landInnerH - lyricsSlotH - lyricsSlotGap - 4, contentW * 0.34), 108, 250);
+    ? clamp(Math.min(mediaStageW - 56, safeNpH - 310 - lyricsSlotH - lyricsSlotGap), 88, 260)
+    : clamp(Math.min(landInnerH - lyricsSlotH - lyricsSlotGap - 4, mediaStageW * 0.34), 108, 250);
 
   const mediaPrimaryBtn = hVol ? 68 : r.isShortLandscape ? 62 : 76;
   const mediaSideBtn = hVol ? 52 : r.isShortLandscape ? 48 : 58;
   const miniCompact = MW < 370;
 
-  const isControlSubPage = classicUi && !['home', 'media', 'prefs', 'search', 'controls_hub'].includes(pageKey);
+  const isControlSubPage = classicUi && !['home', 'media', 'prefs', 'search', 'deck', 'controls_hub'].includes(pageKey);
   const classicHeaderInfo = useMemo(() => {
-    if (pageKey === 'controls_hub') return { title: 'Kontroller', icon: 'grid-outline', showBack: false };
+    if (pageKey === 'deck' || pageKey === 'controls_hub') return { title: 'Deck', icon: 'grid-outline', showBack: false };
     if (pageKey === 'search') return { title: 'Komut Ara', icon: 'search-outline', showBack: portrait };
     const found = allPages.find((p) => p.key === pageKey);
     return {
@@ -3155,528 +4187,188 @@ function AppInner({
     };
   }, [pageKey, portrait, isControlSubPage, allPages]);
 
-  const [pageFadeAnim] = useState(() => new Animated.Value(1));
-  const [pageSlideX] = useState(() => new Animated.Value(0));
-  const [pageSlideY] = useState(() => new Animated.Value(0));
-  const prevPageKeyRef = useRef(pageKey);
-  const pageAnimRef = useRef(null);
+  const isClassicCoreTab =
+    pageKey === 'home' ||
+    pageKey === 'media' ||
+    pageKey === 'deck' ||
+    pageKey === 'controls_hub' ||
+    pageKey === 'prefs';
 
-  const classicTabOrder = useMemo(
-    () => ['home', 'media', 'controls_hub', ...controlCategories.map((c) => c.key), 'search', 'prefs'],
-    [controlCategories]
-  );
+  const activeClassicTabIndex =
+    pageKey === 'home' ? 0 : pageKey === 'media' ? 1 : pageKey === 'prefs' ? 3 : 2;
+  const activeClassicTabIndexRef = useRef(activeClassicTabIndex);
+  activeClassicTabIndexRef.current = activeClassicTabIndex;
+
+  const { width: windowWidth } = useWindowDimensions();
+  const winW =
+    Number.isFinite(windowWidth) && windowWidth > 0
+      ? Math.round(windowWidth)
+      : Number.isFinite(r.width) && r.width > 0
+        ? Math.round(r.width)
+        : 0;
+  const winWRef = useRef(winW);
+  winWRef.current = winW;
+  const portraitRef = useRef(portrait);
+  portraitRef.current = portrait;
+
+  const [classicMeasured, setClassicMeasured] = useState({ w: 0, winW: 0, portrait });
+  const hasVerifiedClassicW =
+    classicMeasured.w > 0 &&
+    classicMeasured.portrait === portrait &&
+    Math.abs(classicMeasured.winW - winW) <= 1 &&
+    classicMeasured.w <= winW;
+  const classicPaneW = hasVerifiedClassicW ? classicMeasured.w : winW;
+
+  const prevClassicOrientRef = useRef({ portrait, winW });
+  const [classicRotating, setClassicRotating] = useState(false);
+  const classicRotateTimerRef = useRef(null);
+  const classicOrientFlipped =
+    prevClassicOrientRef.current.portrait !== portrait ||
+    (prevClassicOrientRef.current.winW > 0 && winW > 0 && Math.abs(prevClassicOrientRef.current.winW - winW) >= 2);
+  const isClassicRotating = classicRotating || classicOrientFlipped;
+
+  const clearClassicRotationMask = useCallback(() => {
+    if (classicRotateTimerRef.current) {
+      clearTimeout(classicRotateTimerRef.current);
+      classicRotateTimerRef.current = null;
+    }
+    setClassicRotating(false);
+  }, []);
+  clearClassicRotationMaskRef.current = clearClassicRotationMask;
 
   useLayoutEffect(() => {
-    const prevKey = prevPageKeyRef.current;
-    prevPageKeyRef.current = pageKey;
-    if (!classicUi) {
-      if (pageAnimRef.current) {
-        pageAnimRef.current.stop();
-        pageAnimRef.current = null;
+    const prev = prevClassicOrientRef.current;
+    const flipped =
+      prev.portrait !== portrait ||
+      (prev.winW > 0 && winW > 0 && Math.abs(prev.winW - winW) >= 2);
+    prevClassicOrientRef.current = { portrait, winW };
+    if (flipped) {
+      setClassicRotating(true);
+      if (classicRotateTimerRef.current) {
+        clearTimeout(classicRotateTimerRef.current);
       }
-      pageFadeAnim.setValue(1);
-      pageSlideX.setValue(0);
-      pageSlideY.setValue(0);
-      return undefined;
+      classicRotateTimerRef.current = setTimeout(() => {
+        classicRotateTimerRef.current = null;
+        setClassicRotating(false);
+      }, 220);
     }
-    if (prevKey === pageKey) {
-      return undefined;
-    }
+  }, [portrait, winW]);
 
-    const resolveRank = (k) => {
-      if (portrait) {
-        if (k === 'home') return 0;
-        if (k === 'media') return 1;
-        if (k === 'prefs') return 3;
-        return 2;
-      }
-      const idx = classicTabOrder.indexOf(k);
-      return idx >= 0 ? idx : 0;
-    };
+  const classicTrackProgress = useRef(new Animated.Value(activeClassicTabIndex)).current;
+  const classicTrackAnimRef = useRef(null);
+  const prevClassicTabIndexRef = useRef(null);
 
-    const prevRank = resolveRank(prevKey);
-    const nextRank = resolveRank(pageKey);
-    const dir =
-      nextRank === prevRank
-        ? classicTabOrder.indexOf(pageKey) >= classicTabOrder.indexOf(prevKey)
-          ? 1
-          : -1
-        : nextRank > prevRank
-          ? 1
-          : -1;
-
-    if (pageAnimRef.current) {
-      pageAnimRef.current.stop();
-      pageAnimRef.current = null;
-    }
-
-    pageFadeAnim.setValue(0.55);
-    if (portrait) {
-      pageSlideX.setValue(dir * 10);
-      pageSlideY.setValue(0);
-    } else {
-      pageSlideX.setValue(0);
-      pageSlideY.setValue(dir * 8);
-    }
-
-    let cancelled = false;
-    const anim = Animated.parallel([
-      Animated.timing(pageFadeAnim, {
-        toValue: 1,
-        duration: 170,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+  const classicTrackTranslateX = useMemo(
+    () =>
+      classicTrackProgress.interpolate({
+        inputRange: [0, 1, 2, 3],
+        outputRange: [0, -classicPaneW, -2 * classicPaneW, -3 * classicPaneW],
       }),
-      Animated.timing(portrait ? pageSlideX : pageSlideY, {
-        toValue: 0,
-        duration: 170,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]);
-    pageAnimRef.current = anim;
-    anim.start(({ finished }) => {
-      if (pageAnimRef.current === anim) {
-        pageAnimRef.current = null;
+    [classicTrackProgress, classicPaneW]
+  );
+
+  const stopClassicTrackAnim = useCallback(() => {
+    if (classicTrackAnimRef.current) {
+      classicTrackAnimRef.current.stop();
+      classicTrackAnimRef.current = null;
+    }
+    classicTrackProgress.stopAnimation();
+  }, [classicTrackProgress]);
+
+  useEffect(
+    () => () => {
+      stopClassicTrackAnim();
+      if (classicRotateTimerRef.current) {
+        clearTimeout(classicRotateTimerRef.current);
+        classicRotateTimerRef.current = null;
       }
-      if (finished && !cancelled) {
-        pageFadeAnim.setValue(1);
-        pageSlideX.setValue(0);
-        pageSlideY.setValue(0);
-      }
-    });
+    },
+    [stopClassicTrackAnim]
+  );
 
-    return () => {
-      cancelled = true;
-      if (pageAnimRef.current === anim) {
-        anim.stop();
-        pageAnimRef.current = null;
-      }
-    };
-  }, [pageKey, classicUi, portrait, classicTabOrder, pageFadeAnim, pageSlideX, pageSlideY]);
-
-  const renderClassicMedia = () => {
-    const isYtActive = Boolean(ytVideoId);
-    const glassOn = Boolean(C.isLiquidGlass);
-    const glassRim = glassOn ? getLiquidGlassBorder(!isLight) : null;
-
-    if (isYtActive) {
-      const maxYtH = clamp(safeNpH - (hVol ? 235 : 150), 96, hVol ? 210 : 190);
-      const maxYtWByH = Math.round(maxYtH * (16 / 9));
-      const baseYtW = clamp(Math.min(contentW - 36, maxYtWByH), 170, 440);
-      const baseYtH = Math.round(baseYtW * (9 / 16));
-      const ytW = ytFullscreen ? Math.max(200, contentW - 24) : baseYtW;
-      const ytH = ytFullscreen ? Math.max(130, safeNpH - 20) : baseYtH;
-
-      return (
-        <View
-          style={{
-            flex: 1,
-            paddingHorizontal: r.isShortLandscape ? 16 : 22,
-            paddingTop: 6,
-            paddingBottom: portrait ? 96 : 16,
-            alignItems: 'center',
-            justifyContent: ytFullscreen ? 'center' : 'space-between',
-          }}
-          onLayout={(e) => {
-            const nh = Math.round(e.nativeEvent.layout.height);
-            if (nh > 0 && nh !== npH) setNpH(nh);
-          }}
-        >
-          <View
-            style={{
-              width: ytW,
-              height: ytH,
-              borderRadius: 20,
-              backgroundColor: C.card,
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 14 },
-              shadowOpacity: isLight ? 0.16 : 0.48,
-              shadowRadius: 24,
-              elevation: 14,
-            }}
-          >
-            <View style={[{ width: ytW, height: ytH, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }, glassRim]}>
-              <YoutubeLiveArtSlot
-                mediaInfo={media}
-                width={ytW}
-                height={ytH}
-                fullscreen={ytFullscreen}
-                onToggleFullscreen={() => setYtFullscreen((v) => !v)}
-                style={{ width: ytW, height: ytH }}
-              />
-            </View>
-          </View>
-          {!ytFullscreen && (
-            <View style={{ width: '100%', maxWidth: 460, alignItems: 'center' }}>
-              <Text style={[s.trackTitle, { fontSize: r.fs(22, 19, 24), fontWeight: '700', letterSpacing: -0.4, textAlign: 'center', marginBottom: 3 }]} numberOfLines={1}>
-                {media.title}
-              </Text>
-              <Text style={[s.trackArtist, { fontSize: r.fs(14.5, 13.5, 15.5), textAlign: 'center' }]} numberOfLines={1}>
-                {media.artist}
-              </Text>
-              <View style={{ width: '100%', marginTop: 12 }}>
-                <MediaProgress
-                  position={media.position}
-                  duration={media.duration}
-                  isPlaying={media.isPlaying}
-                  trackKey={`${media.title}|${media.artist}`}
-                  fetchedAt={media.fetchedAt}
-                  onSeek={seekTo}
-                />
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 10 }}>
-                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
-                <RoundBtn
-                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                  onAction={onAction}
-                  size={66}
-                  iconSize={glassOn ? 32 : 42}
-                  borderless
-                  glassCircle
-                  style={{ marginHorizontal: 24 }}
-                />
-                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
-              </View>
-              <View style={{ width: '100%', marginTop: 4 }}>
-                <VolumeSlider horizontal serverUrl={serverUrl} />
-              </View>
-            </View>
-          )}
-        </View>
+  const handleClassicViewportLayout = useCallback((e) => {
+    const layout = e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
+    const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
+    if (nw > 0) {
+      const curWinW = winWRef.current;
+      const curPortrait = portraitRef.current;
+      setContentW((prev) => (prev === nw ? prev : nw));
+      setClassicMeasured((prev) =>
+        prev.w === nw && prev.winW === curWinW && prev.portrait === curPortrait
+          ? prev
+          : { w: nw, winW: curWinW, portrait: curPortrait }
       );
     }
+    if (nh > 0) {
+      setContentH((prev) => (prev === nh ? prev : nh));
+    }
+  }, []);
 
-    const landSplit = !hVol;
-    const glowOuter = Math.round(artSize * 1.48);
-    const glowMid = Math.round(artSize * 1.18);
-    const glowAlt = Math.round(artSize * 1.12);
+  useLayoutEffect(() => {
+    if (!classicUi) {
+      stopClassicTrackAnim();
+      prevClassicTabIndexRef.current = activeClassicTabIndex;
+      classicTrackProgress.setValue(activeClassicTabIndex);
+      return undefined;
+    }
 
-    const artworkStage = (
-      <View style={{ alignItems: 'center', justifyContent: 'center' }}>
-        {!glassOn ? (
-          <>
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                width: glowOuter,
-                height: glowOuter,
-                borderRadius: 999,
-                backgroundColor: ACCENT,
-                opacity: isLight ? 0.06 : 0.08,
-              }}
-            />
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                width: glowMid,
-                height: glowMid,
-                borderRadius: 999,
-                backgroundColor: ACCENT,
-                opacity: isLight ? 0.07 : 0.11,
-                transform: [{ translateX: -14 }, { translateY: -10 }],
-              }}
-            />
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                width: glowAlt,
-                height: glowAlt,
-                borderRadius: 999,
-                backgroundColor: isLight ? C.sub : '#60A5FA',
-                opacity: isLight ? 0.05 : 0.07,
-                transform: [{ translateX: 16 }, { translateY: 14 }],
-              }}
-            />
-          </>
-        ) : null}
-        {glassOn ? (
-          <View
-            style={{
-              width: artSize,
-              height: artSize,
-              borderRadius: 24,
-              backgroundColor: isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.12)',
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 14 },
-              shadowOpacity: isLight ? 0.22 : 0.55,
-              shadowRadius: 28,
-              elevation: 16,
-            }}
-          >
-            <LinearGradient
-              colors={
-                isLight
-                  ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.46)', 'rgba(15,23,42,0.12)', 'rgba(255,255,255,0.78)']
-                  : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.48)']
-              }
-              locations={[0, 0.34, 0.68, 1]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={{
-                flex: 1,
-                borderRadius: 24,
-                padding: 2.5,
-              }}
-            >
-              <View
-                style={{
-                  flex: 1,
-                  borderRadius: 21.5,
-                  overflow: 'hidden',
-                  backgroundColor: C.key,
-                }}
-              >
-                {media.artwork ? (
-                  <Image source={{ uri: media.artwork }} style={{ width: '100%', height: '100%', backgroundColor: C.key }} resizeMode="cover" />
-                ) : (
-                  <View style={{ flex: 1, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
-                    <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.42)} color={ACCENT} />
-                  </View>
-                )}
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={
-                    isLight
-                      ? ['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']
-                      : ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']
-                  }
-                  locations={[0, 0.35, 1]}
-                  start={{ x: 0.5, y: 0 }}
-                  end={{ x: 0.5, y: 1 }}
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: Math.round(artSize * 0.22),
-                  }}
-                />
-                <View
-                  pointerEvents="none"
-                  style={[
-                    StyleSheet.absoluteFill,
-                    {
-                      borderRadius: 21.5,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: isLight ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.18)',
-                    },
-                  ]}
-                />
-              </View>
-            </LinearGradient>
-          </View>
-        ) : (
-          <View
-            style={{
-              width: artSize,
-              height: artSize,
-              borderRadius: 24,
-              backgroundColor: C.card,
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 18 },
-              shadowOpacity: isLight ? 0.18 : 0.55,
-              shadowRadius: 28,
-              elevation: 16,
-            }}
-          >
-            <View
-              style={{
-                width: artSize,
-                height: artSize,
-                borderRadius: 24,
-                overflow: 'hidden',
-                backgroundColor: C.key,
-                borderWidth: 1,
-                borderColor: C.hairline,
-              }}
-            >
-              {media.artwork ? (
-                <Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
-              ) : (
-                <View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
-                  <Ionicons name={placeholderIcon(media, true)} size={Math.round(artSize * 0.42)} color={ACCENT} />
-                </View>
-              )}
-            </View>
-          </View>
-        )}
-      </View>
-    );
+    const prevIdx = prevClassicTabIndexRef.current;
+    const isFirst = typeof prevIdx !== 'number' || prevIdx < 0;
+    prevClassicTabIndexRef.current = activeClassicTabIndex;
 
-    const inlineLyrics = (
-      <>
-        <View style={{ height: lyricsSlotGap }} />
-        <View style={{ height: lyricsSlotH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
-          <Animated.View style={{ flex: 1, width: '100%', justifyContent: 'center', opacity: lyrAnim }} pointerEvents={showInlineLyrics ? 'auto' : 'none'}>
-            {showInlineLyrics ? (
-              <LyricsBox
-                lyrics={lyrics}
-                position={media.position}
-                fetchedAt={media.fetchedAt}
-                isPlaying={media.isPlaying}
-                trackKey={lyricKey}
-                onPress={openLyricsFullscreen}
-              />
-            ) : null}
-          </Animated.View>
-        </View>
-      </>
-    );
+    if (isFirst) {
+      stopClassicTrackAnim();
+      classicTrackProgress.setValue(activeClassicTabIndex);
+      return undefined;
+    }
 
-    return (
-      <View
-        style={{
-          flex: 1,
-          paddingHorizontal: landSplit ? (r.isShortLandscape ? 18 : 26) : 22,
-          paddingTop: landSplit ? landPadV : portrait ? 20 : 10,
-          paddingBottom: portrait ? 96 : Math.max(14, landPadV),
-          flexDirection: landSplit ? 'row' : 'column',
-          alignItems: 'center',
-          justifyContent: landSplit ? 'center' : 'space-between',
-        }}
-        onLayout={(e) => {
-          const nh = Math.round(e.nativeEvent.layout.height);
-          if (nh > 0 && nh !== npH) setNpH(nh);
-        }}
-      >
-        {landSplit ? (
-          <>
-            <View
-              style={{
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: Math.max(180, artSize + 16),
-                alignSelf: 'stretch',
-              }}
-            >
-              {artworkStage}
-              {inlineLyrics}
-            </View>
+    if (prevIdx !== activeClassicTabIndex) {
+      clearClassicRotationMask();
+      stopClassicTrackAnim();
+      const anim = Animated.spring(classicTrackProgress, {
+        toValue: activeClassicTabIndex,
+        tension: 145,
+        friction: 22,
+        overshootClamping: true,
+        useNativeDriver: true,
+      });
+      classicTrackAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (classicTrackAnimRef.current === anim) {
+          classicTrackAnimRef.current = null;
+        }
+        if (finished && activeClassicTabIndexRef.current === activeClassicTabIndex) {
+          classicTrackProgress.setValue(activeClassicTabIndex);
+        }
+      });
+    }
 
-            <View style={{ flex: 1, marginLeft: 28, justifyContent: 'center', alignSelf: 'stretch', maxWidth: 520 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <MarqueeText
-                    text={media.title}
-                    style={[s.trackTitle, { fontSize: r.fs(23, 20, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 3 }]}
-                    speed={38}
-                    gap={40}
-                    align="left"
-                  />
-                  <MarqueeText
-                    text={media.artist}
-                    style={[s.trackArtist, { fontSize: r.fs(14.5, 13.5, 15.5) }]}
-                    speed={34}
-                    gap={36}
-                    align="left"
-                  />
-                </View>
-              </View>
+    return undefined;
+  }, [activeClassicTabIndex, classicUi, classicTrackProgress, stopClassicTrackAnim, clearClassicRotationMask]);
 
-              <View style={{ marginTop: r.isShortLandscape ? 10 : 16, marginBottom: r.isShortLandscape ? 4 : 8 }}>
-                <MediaProgress
-                  position={media.position}
-                  duration={media.duration}
-                  isPlaying={media.isPlaying}
-                  trackKey={`${media.title}|${media.artist}`}
-                  fetchedAt={media.fetchedAt}
-                  onSeek={seekTo}
-                />
-              </View>
+  const handleToggleDeckEditing = useCallback(() => setDeckEditing((v) => !v), []);
+  const handleOpenMacroStudio = useCallback(() => setMacroOpen(true), []);
+  const handleStopMacro = useCallback(async () => {
+    await stopMacro();
+    showToast('Makro durduruldu');
+  }, [showToast]);
+  const handleCloseSpotifyList = useCallback(() => setListOpen(false), []);
+  const handleToggleYtFullscreen = useCallback(() => setYtFullscreen((v) => !v), []);
+  const handleMediaLayout = useCallback((e) => {
+    const rawH = e.nativeEvent && e.nativeEvent.layout ? e.nativeEvent.layout.height : 0;
+    const nh = Number.isFinite(rawH) ? Math.round(rawH) : 0;
+    if (nh > 0) setNpH((prev) => (prev === nh ? prev : nh));
+  }, []);
 
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 4 : 10 }}>
-                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
-                <RoundBtn
-                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                  onAction={onAction}
-                  size={66}
-                  iconSize={glassOn ? 32 : 42}
-                  borderless
-                  glassCircle
-                  style={{ marginHorizontal: 26 }}
-                />
-                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
-              </View>
-
-              <View style={{ marginTop: r.isShortLandscape ? 6 : 10 }}>
-                <VolumeSlider horizontal serverUrl={serverUrl} />
-              </View>
-            </View>
-          </>
-        ) : (
-          <>
-            <View style={{ flex: 1, width: '100%', maxWidth: 460, alignItems: 'center', justifyContent: 'center', paddingTop: portrait ? 8 : 0, paddingBottom: 4 }}>
-              {artworkStage}
-
-              <View style={{ width: '100%', alignItems: 'center', marginTop: 18 }}>
-                <MarqueeText
-                  text={media.title}
-                  style={[s.trackTitle, { fontSize: r.fs(23, 21, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 4 }]}
-                  speed={38}
-                  gap={40}
-                  align="center"
-                />
-                <MarqueeText
-                  text={media.artist}
-                  style={[s.trackArtist, { fontSize: r.fs(14.5, 14, 15.5) }]}
-                  speed={34}
-                  gap={36}
-                  align="center"
-                />
-              </View>
-
-              {inlineLyrics}
-            </View>
-
-            <View style={{ width: '100%', maxWidth: 460 }}>
-              <View style={{ marginTop: 6, marginBottom: 4 }}>
-                <MediaProgress
-                  position={media.position}
-                  duration={media.duration}
-                  isPlaying={media.isPlaying}
-                  trackKey={`${media.title}|${media.artist}`}
-                  fetchedAt={media.fetchedAt}
-                  onSeek={seekTo}
-                />
-              </View>
-
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 10 }}>
-                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={54} iconSize={glassOn ? 24 : 32} borderless glassCircle />
-                <RoundBtn
-                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                  onAction={onAction}
-                  size={68}
-                  iconSize={glassOn ? 32 : 44}
-                  borderless
-                  glassCircle
-                  style={{ marginHorizontal: 28 }}
-                />
-                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={54} iconSize={glassOn ? 24 : 32} borderless glassCircle />
-              </View>
-
-              <View style={{ marginTop: 6 }}>
-                <VolumeSlider horizontal serverUrl={serverUrl} />
-              </View>
-            </View>
-          </>
-        )}
-
-        <SpotifyListModal
-          visible={listOpen}
-          onClose={() => setListOpen(false)}
-          onRefresh={refreshSpotifyList}
-          loading={listLoading}
-          selectedPlaylist={selectedPlaylist}
-          listData={listData}
-          onPlayTrack={playSpotifyTrack}
-        />
-      </View>
-    );
-  };
+  const deckHasWidgetSlots = useMemo(
+    () =>
+      deckPages.some(
+        (pg) => pg && pg.slots && Object.values(pg.slots).some((sl) => sl && sl.kind === 'widget')
+      ),
+    [deckPages]
+  );
 
   const homeEditBarOffset = useMemo(() => {
     let right = 12;
@@ -3713,82 +4405,136 @@ function AppInner({
     miniCompact,
   ]);
 
+  const renderDeckWidgetSlot = useCallback(
+    (slot, opts) => (
+      <DeckWidgetSlot
+        slot={slot}
+        cellSize={opts ? opts.cellSize : 96}
+        editing={Boolean(opts && opts.editing)}
+        stats={stats}
+        perf={perfState.data}
+        perfMissing={perfState.missing}
+        hist={hist}
+        media={media}
+        hasTrack={hasTrack}
+        togglePlay={togglePlay}
+        onCmd={onCmd}
+        timer={timerInfo}
+        connected={connected}
+        settings={settings}
+        serverUrl={serverUrl}
+        itemMap={ALL_ITEMS}
+        renderIcon={renderCatalogIcon}
+        recents={recents}
+      />
+    ),
+    [
+      stats,
+      perfState.data,
+      perfState.missing,
+      hist,
+      media,
+      hasTrack,
+      togglePlay,
+      onCmd,
+      timerInfo,
+      connected,
+      settings,
+      serverUrl,
+      recents,
+    ]
+  );
+
+  const renderDeckTab = () => (
+    <View style={{ flex: 1, paddingBottom: classicUi && portrait && (!autoHideEnabled || deckEditing) ? (showMini ? 156 : 84) : 0 }}>
+      <DeckScreen
+        pages={deckPages}
+        activePageId={activeDeckPageId}
+        onSelectPage={handleSelectDeckPage}
+        onChangePages={handleChangeDeckPages}
+        onExecuteSlot={handleExecuteDeckSlot}
+        onOpenSlotPicker={handleOpenDeckSlotPicker}
+        portrait={portrait}
+        editing={deckEditing}
+        onToggleEditing={handleToggleDeckEditing}
+        chromeVisible={chromeVisible}
+        onToggleChrome={toggleDeckChrome}
+        onModalOpenChange={setDeckModalOpen}
+        renderWidgetSlot={renderDeckWidgetSlot}
+      />
+    </View>
+  );
+
+  const renderHomeTab = () => (
+    <View
+      style={{ flex: 1, paddingBottom: classicUi && portrait && !autoHideEnabled ? 84 : 0 }}
+      onTouchStart={onHomeTouchStart}
+      onTouchMove={onHomeTouchMove}
+      onTouchEnd={onHomeTouchEnd}
+      onTouchCancel={onHomeTouchEnd}
+    >
+      <Home
+        stats={stats}
+        perf={perfState.data}
+        perfMissing={perfState.missing}
+        hist={hist}
+        update={updateSettings}
+        serverUrl={serverUrl}
+        catalog={CATS}
+        itemMap={ALL_ITEMS}
+        renderIcon={renderCatalogIcon}
+        recents={recents}
+        media={media}
+        hasTrack={hasTrack}
+        togglePlay={togglePlay}
+        onCmd={onCmd}
+        timer={timerInfo}
+        connected={connected}
+        settings={settings}
+        onOrderChange={onOrderChange}
+        chromeAnim={autoHideEnabled ? chromeAnim : null}
+        chromeHidden={autoHideEnabled && homeChromeHidden}
+        editBarOffset={homeEditBarOffset}
+        onEditModeChange={handleHomeEditModeChange}
+        onWidgetDragChange={handleHomeDragChange}
+        onScrollReveal={revealHomeChrome}
+      />
+    </View>
+  );
+
+  const renderPrefsTab = () => (
+    <View style={{ flex: 1, paddingBottom: classicUi && portrait ? (showMini ? 156 : 84) : 0 }}>
+      <SettingsPage
+        settings={settings}
+        update={updateSettings}
+        connected={connected}
+        stats={stats}
+        serverUrl={serverUrl}
+        onResetAll={resetSettings}
+        showToast={showToast}
+        onOpenOnboarding={onOpenOnboarding}
+        macrosCount={macros.length}
+        onOpenMacroStudio={handleOpenMacroStudio}
+        onStopMacro={handleStopMacro}
+      />
+    </View>
+  );
+
   const renderContent = () => {
-    if (pageKey === 'controls_hub') {
-      return (
-        <ClassicControlsHub
-          categories={controlCategories}
-          onSelect={goPage}
-          onSearch={() => goPage('search')}
-          onNewTab={openNewTab}
-        />
-      );
+    if (pageKey === 'deck' || pageKey === 'controls_hub') {
+      return renderDeckTab();
     }
 
     if (pageKey === 'home') {
-      return (
-        <View
-          style={{ flex: 1, paddingBottom: classicUi && portrait && !overlayHomeChrome ? 84 : 0 }}
-          onTouchStart={onHomeTouchStart}
-          onTouchMove={onHomeTouchMove}
-          onTouchEnd={onHomeTouchEnd}
-          onTouchCancel={onHomeTouchEnd}
-        >
-          <Home
-            stats={stats}
-            perf={perfState.data}
-            perfMissing={perfState.missing}
-            hist={hist}
-            update={updateSettings}
-            serverUrl={serverUrl}
-            catalog={CATS}
-            itemMap={ALL_ITEMS}
-            renderIcon={renderCatalogIcon}
-            recents={recents}
-            media={media}
-            hasTrack={hasTrack}
-            togglePlay={togglePlay}
-            onCmd={onCmd}
-            timer={timerInfo}
-            connected={connected}
-            settings={settings}
-            onOrderChange={onOrderChange}
-            chromeAnim={overlayHomeChrome ? chromeAnim : null}
-            chromeHidden={overlayHomeChrome && homeChromeHidden}
-            editBarOffset={homeEditBarOffset}
-            onEditModeChange={handleHomeEditModeChange}
-            onWidgetDragChange={handleHomeDragChange}
-            onScrollReveal={revealHomeChrome}
-          />
-        </View>
-      );
+      return renderHomeTab();
     }
 
     if (pageKey === 'prefs') {
-      return (
-        <View style={{ flex: 1, paddingBottom: classicUi && portrait ? (showMini ? 156 : 84) : 0 }}>
-          <SettingsPage
-            settings={settings}
-            update={updateSettings}
-            connected={connected}
-            stats={stats}
-            serverUrl={serverUrl}
-            onResetAll={resetSettings}
-            showToast={showToast}
-            onOpenOnboarding={onOpenOnboarding}
-            macrosCount={macros.length}
-            onOpenMacroStudio={() => setMacroOpen(true)}
-            onStopMacro={async () => {
-              await stopMacro();
-              showToast('Makro durduruldu');
-            }}
-          />
-        </View>
-      );
+      return renderPrefsTab();
     }
 
     if (pageKey === 'media') {
-      if (classicUi) return renderClassicMedia();
+      if (classicUi) return null;
 
       const isYtActive = Boolean(ytVideoId);
       if (isYtActive) {
@@ -4197,6 +4943,21 @@ function AppInner({
         showToast={showToast}
       />
 
+      <DeckSlotModal
+        visible={Boolean(deckSlotPicker)}
+        slotIndex={deckSlotPicker ? deckSlotPicker.slotIndex : null}
+        existingSlot={deckSlotPicker ? deckSlotPicker.existingSlot : null}
+        cats={deckSlotCats}
+        macros={macros}
+        shortcuts={deckShortcuts}
+        deckPages={deckPages}
+        activePageId={deckSlotPicker ? deckSlotPicker.pageId : activeDeckPageId}
+        settings={settings}
+        onSave={handleSaveDeckSlot}
+        onRemove={handleRemoveDeckSlot}
+        onClose={() => setDeckSlotPicker(null)}
+      />
+
       {editor && (
         <TabEditor
           key={editor.id || 'new'}
@@ -4505,7 +5266,6 @@ function AppInner({
   ) : null;
 
   if (classicUi) {
-    const classicSideOffset = !portrait && overlayHomeChrome ? (settings.ui.railLabels !== false ? 202 : 76) + 20 : 0;
     const miniGlass = Boolean(C.isLiquidGlass);
     const miniArtFrame = miniGlass
       ? {
@@ -4631,10 +5391,8 @@ function AppInner({
             pointerEvents={overlayHomeChrome ? chromePE : 'auto'}
             onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
             style={[
-              overlayHomeChrome
-                ? { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48, flexDirection: 'row' }
-                : { zIndex: 48, flexDirection: 'row' },
-              chromeLeftStyle,
+              { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48, flexDirection: 'row' },
+              overlayHomeChrome ? chromeLeftStyle : null,
             ]}
           >
             <ClassicSidebar
@@ -4645,82 +5403,203 @@ function AppInner({
               onSelect={goPage}
               onNewTab={openNewTab}
               connected={connected}
+              deckPages={deckPages}
+              activeDeckPageId={activeDeckPageId}
+              onSelectDeckPage={handleSelectDeckPage}
             />
           </Animated.View>
         )}
 
         <View style={{ flex: 1, flexDirection: 'column', minWidth: 0 }}>
           <Animated.View
-            pointerEvents={overlayHomeChrome ? chromePE : 'auto'}
+            pointerEvents={overlayHomeChrome ? (homeChromeHidden ? 'none' : 'box-none') : 'box-none'}
             onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
             style={[
-              overlayHomeChrome ? { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 45 } : null,
-              chromeTopStyle,
+              { position: 'absolute', top: 0, left: classicRailFlowW, right: 0, zIndex: 45 },
+              overlayHomeChrome ? chromeTopStyle : null,
             ]}
           >
             <ClassicHeader
               connected={connected}
               showBack={classicHeaderInfo.showBack}
               onBack={handleClassicBack}
-              onSearch={pageKey === 'media' ? undefined : handleClassicSearch}
+              onSearch={pageKey === 'media' || isDeck ? undefined : handleClassicSearch}
               searchActive={pageKey === 'search'}
               isHome={pageKey === 'home'}
               hideHomeDot={!portrait}
               isMedia={pageKey === 'media'}
+              isDeck={isDeck}
               onOpenList={pageKey === 'media' && !ytVideoId ? openSpotifyList : undefined}
             />
           </Animated.View>
 
-          {portrait && isControlSubPage && (
-            <ClassicCategoryStrip
-              categories={controlCategories}
-              activeKey={pageKey}
-              onSelect={goPage}
-              onNewTab={openNewTab}
-            />
-          )}
-
           <View
-            style={{ flex: 1 }}
-            onLayout={(e) => {
-              const nw = Math.round(e.nativeEvent.layout.width);
-              const nh = Math.round(e.nativeEvent.layout.height);
-              if (nw !== contentW) setContentW(nw);
-              if (nh !== contentH) setContentH(nh);
-            }}
+            style={{ flex: 1, overflow: 'hidden' }}
+            onLayout={handleClassicViewportLayout}
           >
-            <Animated.View
-              style={{
-                flex: 1,
-                opacity: pageFadeAnim,
-                transform: [{ translateX: pageSlideX }, { translateY: pageSlideY }],
-              }}
+            <View
+              pointerEvents={isClassicCoreTab ? 'auto' : 'none'}
+              style={{ flex: 1, overflow: 'hidden', opacity: isClassicCoreTab ? 1 : 0 }}
             >
-              {renderContent()}
-            </Animated.View>
-            {undoBanner}
-            {overlayHomeChrome ? (
-              miniStrip ? (
+              {classicPaneW > 0 ? (
                 <Animated.View
-                  pointerEvents={chromePE}
-                  onTouchStart={keepHomeChromeAlive}
-                  style={[
-                    { position: 'absolute', left: classicSideOffset, right: 0, bottom: portrait ? 82 : 0, zIndex: 42 },
-                    chromeBottomStyle,
-                  ]}
+                  style={{
+                    flexDirection: 'row',
+                    width: classicPaneW * 4,
+                    height: '100%',
+                    transform: [{ translateX: classicTrackTranslateX }],
+                  }}
                 >
-                  {miniStrip}
+                  <ClassicHomePane
+                    paneWidth={classicPaneW}
+                    isActive={isClassicCoreTab && pageKey === 'home'}
+                    masked={isClassicRotating && activeClassicTabIndex !== 0}
+                    paddingLeft={!portrait && !autoHideEnabled ? classicRailFlowW : 0}
+                    paddingBottom={portrait && !autoHideEnabled ? 84 : 0}
+                    theme={theme}
+                    onTouchStart={onHomeTouchStart}
+                    onTouchMove={onHomeTouchMove}
+                    onTouchEnd={onHomeTouchEnd}
+                    stats={stats}
+                    perf={perfState.data}
+                    perfMissing={perfState.missing}
+                    hist={hist}
+                    update={updateSettings}
+                    serverUrl={serverUrl}
+                    recents={recents}
+                    media={media}
+                    hasTrack={hasTrack}
+                    togglePlay={togglePlay}
+                    onCmd={onCmd}
+                    timer={timerInfo}
+                    connected={connected}
+                    settings={settings}
+                    onOrderChange={onOrderChange}
+                    chromeAnim={autoHideEnabled ? chromeAnim : null}
+                    chromeHidden={autoHideEnabled && homeChromeHidden}
+                    editBarOffset={homeEditBarOffset}
+                    onEditModeChange={handleHomeEditModeChange}
+                    onWidgetDragChange={handleHomeDragChange}
+                    onScrollReveal={revealHomeChrome}
+                  />
+                  <ClassicMediaPane
+                    paneWidth={classicPaneW}
+                    isActive={isClassicCoreTab && pageKey === 'media'}
+                    masked={isClassicRotating && activeClassicTabIndex !== 1}
+                    paddingTop={classicMediaHeaderSpacerH}
+                    paddingLeft={classicRailFlowW}
+                    theme={theme}
+                    r={r}
+                    portrait={portrait}
+                    hVol={hVol}
+                    mediaStageW={mediaStageW}
+                    safeNpH={safeNpH}
+                    artSize={artSize}
+                    lyricsSlotH={lyricsSlotH}
+                    lyricsSlotGap={lyricsSlotGap}
+                    landPadV={landPadV}
+                    media={media}
+                    ytVideoId={ytVideoId}
+                    ytFullscreen={ytFullscreen}
+                    onToggleYtFullscreen={handleToggleYtFullscreen}
+                    onMediaLayout={handleMediaLayout}
+                    onAction={onAction}
+                    togglePlay={togglePlay}
+                    seekTo={seekTo}
+                    serverUrl={serverUrl}
+                    lyrics={lyrics}
+                    lyricKey={lyricKey}
+                    showInlineLyrics={showInlineLyrics}
+                    lyrAnim={lyrAnim}
+                    openLyricsFullscreen={openLyricsFullscreen}
+                    listOpen={listOpen}
+                    onCloseList={handleCloseSpotifyList}
+                    refreshSpotifyList={refreshSpotifyList}
+                    listLoading={listLoading}
+                    selectedPlaylist={selectedPlaylist}
+                    listData={listData}
+                    playSpotifyTrack={playSpotifyTrack}
+                  />
+                  <ClassicDeckPane
+                    paneWidth={classicPaneW}
+                    isActive={isClassicCoreTab && isDeck}
+                    masked={isClassicRotating && activeClassicTabIndex !== 2}
+                    paddingLeft={!portrait && !autoHideEnabled ? classicRailFlowW : 0}
+                    paddingBottom={portrait && (!autoHideEnabled || deckEditing) ? (showMini ? 156 : 84) : 0}
+                    theme={theme}
+                    pages={deckPages}
+                    activePageId={activeDeckPageId}
+                    onSelectPage={handleSelectDeckPage}
+                    onChangePages={handleChangeDeckPages}
+                    onExecuteSlot={handleExecuteDeckSlot}
+                    onOpenSlotPicker={handleOpenDeckSlotPicker}
+                    portrait={portrait}
+                    editing={deckEditing}
+                    onToggleEditing={handleToggleDeckEditing}
+                    chromeVisible={chromeVisible}
+                    onToggleChrome={toggleDeckChrome}
+                    onModalOpenChange={setDeckModalOpen}
+                    hasWidgetSlots={deckHasWidgetSlots}
+                    renderWidgetSlot={renderDeckWidgetSlot}
+                  />
+                  <ClassicPrefsPane
+                    paneWidth={classicPaneW}
+                    isActive={isClassicCoreTab && pageKey === 'prefs'}
+                    masked={isClassicRotating && activeClassicTabIndex !== 3}
+                    paddingTop={classicHeaderSpacerH}
+                    paddingLeft={classicRailFlowW}
+                    paddingBottom={portrait ? (showMini ? 156 : 84) : showMini ? 74 : 0}
+                    theme={theme}
+                    settings={settings}
+                    update={updateSettings}
+                    connected={connected}
+                    stats={stats}
+                    serverUrl={serverUrl}
+                    onResetAll={resetSettings}
+                    showToast={showToast}
+                    onOpenOnboarding={onOpenOnboarding}
+                    macrosCount={macros.length}
+                    onOpenMacroStudio={handleOpenMacroStudio}
+                    onStopMacro={handleStopMacro}
+                  />
                 </Animated.View>
-              ) : null
-            ) : portrait ? (
-              miniStrip ? (
-                <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 82, zIndex: 42 }}>
-                  {miniStrip}
-                </View>
-              ) : null
-            ) : (
-              miniStrip
-            )}
+              ) : null}
+            </View>
+            {!isClassicCoreTab ? (
+              <View
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    paddingTop: classicHeaderSpacerH,
+                    paddingLeft: classicRailFlowW,
+                    paddingBottom: !portrait && showMini ? 74 : 0,
+                  },
+                ]}
+              >
+                {portrait && isControlSubPage && pageKey !== 'time' && (
+                  <ClassicCategoryStrip
+                    categories={controlCategories}
+                    activeKey={pageKey}
+                    onSelect={goPage}
+                    onNewTab={openNewTab}
+                  />
+                )}
+                {renderContent()}
+              </View>
+            ) : null}
+            {undoBanner}
+            {miniStrip ? (
+              <Animated.View
+                pointerEvents={overlayHomeChrome ? chromePE : 'box-none'}
+                onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
+                style={[
+                  { position: 'absolute', left: !portrait ? classicRailFlowW : 0, right: 0, bottom: portrait ? 82 : 0, zIndex: 42 },
+                  overlayHomeChrome ? chromeBottomStyle : null,
+                ]}
+              >
+                {miniStrip}
+              </Animated.View>
+            ) : null}
           </View>
 
           {portrait && (
@@ -4729,7 +5608,7 @@ function AppInner({
               onTouchStart={overlayHomeChrome ? keepHomeChromeAlive : undefined}
               style={[
                 { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 45 },
-                chromeBottomStyle,
+                overlayHomeChrome ? chromeBottomStyle : null,
               ]}
             >
               <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
@@ -6218,9 +7097,10 @@ export default function App() {
 
   const scheme = useColorScheme();
   const isClassicUi = Boolean(settings.ui && settings.ui.layoutProfile === 'klasik');
+  const activeThemeAccent = getThemeAccentOverride(settings, settings.theme);
   const base = useMemo(
-    () => buildTheme(settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase, Boolean(settings.liquidGlass)),
-    [settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase, settings.liquidGlass]
+    () => buildTheme(settings.theme, activeThemeAccent, scheme, isClassicUi, settings.customBase, Boolean(settings.liquidGlass)),
+    [settings.theme, activeThemeAccent, scheme, isClassicUi, settings.customBase, settings.liquidGlass]
   );
   const tileH = { compact: 90, normal: 106, large: 124 }[settings.ui.tileSize] || 106;
   const uiScale = settings.ui.scale || 1;

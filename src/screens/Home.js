@@ -32,15 +32,18 @@ import * as Haptics from 'expo-haptics';
 const wxCache = {};
 const GRID_GAP = 12;
 const GRID_PAD = 14;
+const WEATHER_WIDGET_IDS = ['weather', 'forecast', 'hourly', 'sun', 'wxdetail'];
+const noop = () => {};
 
 const slotsOverlap = (ax, ay, aw, ah, bx, by, bw, bh) =>
   ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
 
-function useWeather(cfg) {
+export function useWeather(cfg, enabled = true) {
   const [state, setState] = useState({ data: null, error: false, loading: true });
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
+    if (!enabled || !cfg) return undefined;
     let alive = true;
     let activeCtrl = null;
     let inFlight = false;
@@ -116,11 +119,297 @@ function useWeather(cfg) {
       clearInterval(id);
       if (activeCtrl) activeCtrl.abort();
     };
-  }, [cfg.lat, cfg.lon, cfg.unit, tick]);
+  }, [enabled, cfg && cfg.lat, cfg && cfg.lon, cfg && cfg.unit, tick]);
 
   const retry = useCallback(() => setTick((t) => t + 1), []);
-  return useMemo(() => ({ ...state, retry }), [state, retry]);
+  return useMemo(
+    () => (enabled ? { ...state, retry } : { data: null, error: false, loading: false, retry: noop }),
+    [enabled, state, retry]
+  );
 }
+
+export function buildWidgetStyles(appTheme, uiScale) {
+  const { C, shape, classicUi, isLight } = appTheme;
+  const hasBitmapTexture = Boolean(shape.pixel || shape.skin === 'spider' || isKit(shape.skin));
+  const f = fontOf(shape);
+  const text = (o) => ({ ...o, ...f });
+  return StyleSheet.create(scaleFonts({
+    card: {
+      backgroundColor: C.card,
+      ...surface(appTheme, classicUi ? 20 : shape.card),
+      ...(C.isLiquidGlass && !hasBitmapTexture
+        ? {
+            backgroundColor: isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.66)',
+            ...getLiquidGlassBorder(!isLight),
+            shadowColor: isLight ? '#0F172A' : '#000000',
+            shadowOpacity: isLight ? 0.08 : 0.42,
+            shadowRadius: 14,
+            shadowOffset: { width: 0, height: 6 },
+            elevation: 5,
+          }
+        : classicUi
+          ? { borderWidth: 1, borderColor: C.hairline }
+          : null),
+      padding: classicUi ? 16 : 12,
+      overflow: 'hidden',
+    },
+    center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    rowC: { flexDirection: 'row', alignItems: 'center' },
+    bigNum: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: false }),
+    num: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.3, includeFontPadding: false }),
+    kicker: text({ color: C.artist, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.9 }),
+    subText: text({ color: C.sub, fontSize: 12.5, fontWeight: '500', fontVariant: ['tabular-nums'] }),
+    tinyText: text({ color: C.artist, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'] }),
+    tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 4, textAlign: 'center' }),
+    tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600', letterSpacing: 0.3 }),
+    clockSub: text({ color: C.sub, fontSize: 13, fontWeight: '600', letterSpacing: 1.5, marginTop: 6 }),
+    trackTitle: text({ color: C.title, fontSize: 18, fontWeight: '700', letterSpacing: -0.35 }),
+    barHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+    barLabel: text({ color: C.sub, fontSize: 12, fontWeight: '600', flexShrink: 1, marginRight: 6 }),
+    barText: text({ color: C.title, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }),
+    barBadge: {
+      backgroundColor: C.subtle || C.keyHi,
+      borderRadius: 999,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+    },
+    barTrack: {
+      height: classicUi ? 8 : Math.min(shape.track, 8),
+      borderRadius: shape.card === 0 ? 0 : 999,
+      backgroundColor: C.track,
+      overflow: 'hidden',
+    },
+    calHead: text({ flex: 1, textAlign: 'center', color: C.artist, fontSize: 10, fontWeight: '700' }),
+    calNum: text({ color: C.text, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }),
+    hint: text({ color: C.dim, fontSize: 11.5, fontWeight: '500', textAlign: 'center' }),
+  }, uiScale));
+}
+
+export function renderLiveWidget(id, r, ctx) {
+  const {
+    st,
+    C,
+    ACCENT,
+    RED,
+    shape,
+    isLight,
+    themeBits,
+    settings,
+    wx,
+    stats,
+    perf,
+    perfMissing,
+    hist,
+    media,
+    hasTrack,
+    togglePlay,
+    onCmd,
+    timer,
+    connected,
+    serverUrl,
+    itemMap,
+    renderIcon,
+    recents,
+    shortcutCfgOverride,
+  } = ctx;
+
+  const base = {
+    st,
+    C,
+    ACCENT,
+    RED,
+    shape,
+    isLight,
+    theme: themeBits,
+    w: r.w,
+    h: r.h,
+    cardWidth: r.w,
+    cardHeight: r.h,
+    wUnits: r.wUnits,
+    hUnits: r.hUnits,
+  };
+  if (isShortcutWidget(id)) {
+    const cfg =
+      shortcutCfgOverride ||
+      (id === 'shortcut' ? settings.shortcut : ((settings.shortcutsMap && settings.shortcutsMap[id]) || settings.shortcut));
+    return <Wg.ShortcutWidget {...base} cfg={cfg} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
+  }
+  switch (id) {
+    case 'clock':
+      return <ClockWidget {...base} cfg={settings.clock} />;
+    case 'date':
+      return <Wg.DateWidget {...base} />;
+    case 'calendar':
+      return <Wg.CalendarWidget {...base} />;
+    case 'timer':
+      return <Wg.TimerWidget {...base} timer={timer} />;
+    case 'world':
+      return <Wg.WorldWidget {...base} ids={settings.world} />;
+    case 'progress':
+      return <Wg.ProgressWidget {...base} />;
+    case 'countdown':
+      return <Wg.CountdownWidget {...base} cfg={settings.countdown} />;
+    case 'moon':
+      return <Wg.MoonWidget {...base} />;
+    case 'greeting':
+      return <Wg.GreetingWidget {...base} stats={stats} connected={connected} />;
+    case 'weather':
+      return <Wg.WeatherWidget {...base} wx={wx} cfg={settings.weather} />;
+    case 'forecast':
+      return <Wg.ForecastWidget {...base} wx={wx} />;
+    case 'hourly':
+      return <Wg.HourlyWidget {...base} wx={wx} cfg={settings.weather} />;
+    case 'sun':
+      return <Wg.SunWidget {...base} wx={wx} />;
+    case 'wxdetail':
+      return <Wg.WxDetailWidget {...base} wx={wx} />;
+    case 'perf':
+      return <Wg.PerfWidget {...base} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} cfg={settings.perf} />;
+    case 'cpu':
+    case 'ram':
+    case 'gpu':
+      return <Wg.FocusWidget {...base} kind={id} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} />;
+    case 'network':
+      return <Wg.NetworkWidget {...base} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} />;
+    case 'storage':
+      return <Wg.StorageWidget {...base} stats={stats} perf={perf} />;
+    case 'battery':
+      return <Wg.BatteryWidget {...base} stats={stats} />;
+    case 'procs':
+      return <Wg.ProcessWidget {...base} perf={perf} perfMissing={perfMissing} />;
+    case 'system':
+      return <Wg.SystemWidget {...base} stats={stats} perf={perf} connected={connected} />;
+    case 'media':
+      return <Wg.MediaWidget {...base} media={media} hasTrack={hasTrack} togglePlay={togglePlay} onCmd={onCmd} />;
+    case 'volume':
+      return <Wg.VolumeWidget {...base} serverUrl={serverUrl} onCmd={onCmd} />;
+    case 'clipboard':
+      return <Wg.ClipboardWidget {...base} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
+    case 'quick':
+    case 'power':
+    case 'apps':
+    case 'shortcuts':
+    case 'recents':
+    case 'youtube':
+      return <Wg.CommandWidget {...base} kind={id} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} favorites={settings.favorites} recents={recents} />;
+    default:
+      return null;
+  }
+}
+
+export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
+  slot,
+  cellSize,
+  stats,
+  perf,
+  perfMissing,
+  hist,
+  media,
+  hasTrack,
+  togglePlay,
+  onCmd,
+  timer,
+  connected,
+  settings,
+  serverUrl,
+  itemMap,
+  renderIcon,
+  recents,
+}) {
+  const appTheme = useTheme();
+  const uiScale = useUiScale();
+  const { C, RED, shape, isLight } = appTheme;
+  const effectiveAccent = (slot && slot.color) || appTheme.ACCENT;
+  const widgetType = slot && slot.widgetType ? slot.widgetType : null;
+  const cfg = slot && slot.widgetConfig && typeof slot.widgetConfig === 'object' ? slot.widgetConfig : {};
+
+  const effectiveSettings = useMemo(() => {
+    const base = settings || {};
+    return {
+      ...base,
+      clock: {
+        ...(base.clock || {}),
+        ...(typeof cfg.style === 'string' && cfg.style ? { style: cfg.style } : {}),
+        ...(typeof cfg.h24 === 'boolean' ? { h24: cfg.h24 } : {}),
+        ...(typeof cfg.seconds === 'boolean' ? { seconds: cfg.seconds } : {}),
+      },
+      weather: {
+        ...(base.weather || {}),
+        ...(cfg.unit === 'C' || cfg.unit === 'F' ? { unit: cfg.unit } : {}),
+        ...(typeof cfg.city === 'string' && cfg.city ? { city: cfg.city } : {}),
+      },
+      perf: {
+        ...(base.perf || {}),
+        ...(Array.isArray(cfg.metrics) ? { metrics: cfg.metrics } : {}),
+        ...(typeof cfg.chart === 'string' && cfg.chart ? { chart: cfg.chart } : {}),
+      },
+      world: Array.isArray(cfg.ids) && cfg.ids.length > 0 ? cfg.ids : base.world || [],
+      countdown: {
+        ...(base.countdown || {}),
+        ...(typeof cfg.label === 'string' ? { label: cfg.label } : {}),
+        ...(typeof cfg.date === 'string' ? { date: cfg.date } : {}),
+      },
+      shortcut: {
+        ...(base.shortcut || {}),
+        ...cfg,
+        ...(slot && slot.label ? { label: slot.label } : {}),
+      },
+    };
+  }, [settings, cfg, slot]);
+
+  const needsWeather = Boolean(widgetType && WEATHER_WIDGET_IDS.includes(widgetType));
+  const wx = useWeather(effectiveSettings.weather, needsWeather);
+
+  const safeCell = Math.max(48, Math.round(cellSize || 96));
+  const innerPad = safeCell < 96 ? 4 : safeCell < 120 ? 6 : safeCell < 150 ? 8 : 10;
+  const cellScale = Math.max(0.76, Math.min(1, safeCell / 128)) * uiScale;
+
+  const st = useMemo(() => buildWidgetStyles(appTheme, cellScale), [appTheme, cellScale]);
+  const themeBits = useMemo(
+    () => ({ C, ACCENT: effectiveAccent, shape, isLight }),
+    [C, effectiveAccent, shape, isLight]
+  );
+
+  if (!widgetType || !widgetDef(widgetType)) return null;
+
+  const unitSpan = safeCell < 105 ? 0.5 : 1;
+  const content = renderLiveWidget(
+    widgetType,
+    { w: safeCell, h: safeCell, wUnits: unitSpan, hUnits: unitSpan },
+    {
+      st,
+      C,
+      ACCENT: effectiveAccent,
+      RED,
+      shape,
+      isLight,
+      themeBits,
+      settings: effectiveSettings,
+      wx,
+      stats,
+      perf,
+      perfMissing,
+      hist,
+      media,
+      hasTrack,
+      togglePlay,
+      onCmd,
+      timer,
+      connected,
+      serverUrl,
+      itemMap,
+      renderIcon,
+      recents,
+      shortcutCfgOverride: widgetType === 'shortcut' ? effectiveSettings.shortcut : undefined,
+    }
+  );
+
+  return (
+    <View style={{ flex: 1, padding: innerPad, overflow: 'hidden' }}>
+      {content}
+    </View>
+  );
+});
 
 const DashWidget = React.memo(function DashWidget({
   id, rect, dragging, locked, haptics, scrollGet, registerUpdate,
@@ -445,60 +734,7 @@ const Home = React.memo(function Home({
     [onEditModeChange, onWidgetDragChange]
   );
 
-  const st = useMemo(() => {
-    const f = fontOf(shape);
-    const text = (o) => ({ ...o, ...f });
-    return StyleSheet.create(scaleFonts({
-      card: {
-        backgroundColor: C.card,
-        ...surface(appTheme, classicUi ? 20 : shape.card),
-        ...(C.isLiquidGlass && !hasBitmapTexture
-          ? {
-              backgroundColor: isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.66)',
-              ...getLiquidGlassBorder(!isLight),
-              shadowColor: isLight ? '#0F172A' : '#000000',
-              shadowOpacity: isLight ? 0.08 : 0.42,
-              shadowRadius: 14,
-              shadowOffset: { width: 0, height: 6 },
-              elevation: 5,
-            }
-          : classicUi
-            ? { borderWidth: 1, borderColor: C.hairline }
-            : null),
-        padding: classicUi ? 16 : 12,
-        overflow: 'hidden',
-      },
-      center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-      rowC: { flexDirection: 'row', alignItems: 'center' },
-      bigNum: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: false }),
-      num: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.3, includeFontPadding: false }),
-      kicker: text({ color: C.artist, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.9 }),
-      subText: text({ color: C.sub, fontSize: 12.5, fontWeight: '500', fontVariant: ['tabular-nums'] }),
-      tinyText: text({ color: C.artist, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'] }),
-      tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 4, textAlign: 'center' }),
-      tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600', letterSpacing: 0.3 }),
-      clockSub: text({ color: C.sub, fontSize: 13, fontWeight: '600', letterSpacing: 1.5, marginTop: 6 }),
-      trackTitle: text({ color: C.title, fontSize: 18, fontWeight: '700', letterSpacing: -0.35 }),
-      barHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
-      barLabel: text({ color: C.sub, fontSize: 12, fontWeight: '600', flexShrink: 1, marginRight: 6 }),
-      barText: text({ color: C.title, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }),
-      barBadge: {
-        backgroundColor: C.subtle || C.keyHi,
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-      },
-      barTrack: {
-        height: classicUi ? 8 : Math.min(shape.track, 8),
-        borderRadius: shape.card === 0 ? 0 : 999,
-        backgroundColor: C.track,
-        overflow: 'hidden',
-      },
-      calHead: text({ flex: 1, textAlign: 'center', color: C.artist, fontSize: 10, fontWeight: '700' }),
-      calNum: text({ color: C.text, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }),
-      hint: text({ color: C.dim, fontSize: 11.5, fontWeight: '500', textAlign: 'center' }),
-    }, uiScale));
-  }, [appTheme, C, shape, classicUi, isLight, hasBitmapTexture, uiScale]);
+  const st = useMemo(() => buildWidgetStyles(appTheme, uiScale), [appTheme, uiScale]);
 
   const { order, hidden, locked } = settings.widgets;
   const autoArrange = settings.autoArrangeWidgets !== false;
@@ -1020,90 +1256,32 @@ const Home = React.memo(function Home({
 
   const themeBits = useMemo(() => ({ C, ACCENT, shape, isLight }), [C, ACCENT, shape, isLight]);
 
-  const renderWidget = (id, r) => {
-    const base = {
+  const renderWidget = (id, r) =>
+    renderLiveWidget(id, r, {
       st,
       C,
       ACCENT,
       RED,
       shape,
       isLight,
-      theme: themeBits,
-      w: r.w,
-      h: r.h,
-      cardWidth: r.w,
-      cardHeight: r.h,
-      wUnits: r.wUnits,
-      hUnits: r.hUnits,
-    };
-    if (isShortcutWidget(id)) {
-      const cfg = id === 'shortcut' ? settings.shortcut : ((settings.shortcutsMap && settings.shortcutsMap[id]) || settings.shortcut);
-      return <Wg.ShortcutWidget {...base} cfg={cfg} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
-    }
-    switch (id) {
-      case 'clock':
-        return <ClockWidget {...base} cfg={settings.clock} />;
-      case 'date':
-        return <Wg.DateWidget {...base} />;
-      case 'calendar':
-        return <Wg.CalendarWidget {...base} />;
-      case 'timer':
-        return <Wg.TimerWidget {...base} timer={timer} />;
-      case 'world':
-        return <Wg.WorldWidget {...base} ids={settings.world} />;
-      case 'progress':
-        return <Wg.ProgressWidget {...base} />;
-      case 'countdown':
-        return <Wg.CountdownWidget {...base} cfg={settings.countdown} />;
-      case 'moon':
-        return <Wg.MoonWidget {...base} />;
-      case 'greeting':
-        return <Wg.GreetingWidget {...base} stats={stats} connected={connected} />;
-      case 'weather':
-        return <Wg.WeatherWidget {...base} wx={wx} cfg={settings.weather} />;
-      case 'forecast':
-        return <Wg.ForecastWidget {...base} wx={wx} />;
-      case 'hourly':
-        return <Wg.HourlyWidget {...base} wx={wx} cfg={settings.weather} />;
-      case 'sun':
-        return <Wg.SunWidget {...base} wx={wx} />;
-      case 'wxdetail':
-        return <Wg.WxDetailWidget {...base} wx={wx} />;
-      case 'perf':
-        return <Wg.PerfWidget {...base} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} cfg={settings.perf} />;
-      case 'cpu':
-      case 'ram':
-      case 'gpu':
-        return <Wg.FocusWidget {...base} kind={id} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} />;
-      case 'network':
-        return <Wg.NetworkWidget {...base} stats={stats} perf={perf} perfMissing={perfMissing} hist={hist} />;
-      case 'storage':
-        return <Wg.StorageWidget {...base} stats={stats} perf={perf} />;
-      case 'battery':
-        return <Wg.BatteryWidget {...base} stats={stats} />;
-      case 'procs':
-        return <Wg.ProcessWidget {...base} perf={perf} perfMissing={perfMissing} />;
-      case 'system':
-        return <Wg.SystemWidget {...base} stats={stats} perf={perf} connected={connected} />;
-      case 'media':
-        return <Wg.MediaWidget {...base} media={media} hasTrack={hasTrack} togglePlay={togglePlay} onCmd={onCmd} />;
-      case 'volume':
-        return <Wg.VolumeWidget {...base} serverUrl={serverUrl} onCmd={onCmd} />;
-      case 'shortcut':
-        return <Wg.ShortcutWidget {...base} cfg={settings.shortcut} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
-      case 'clipboard':
-        return <Wg.ClipboardWidget {...base} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} />;
-      case 'quick':
-      case 'power':
-      case 'apps':
-      case 'shortcuts':
-      case 'recents':
-      case 'youtube':
-        return <Wg.CommandWidget {...base} kind={id} onCmd={onCmd} itemMap={itemMap} renderIcon={renderIcon} favorites={settings.favorites} recents={recents} />;
-      default:
-        return null;
-    }
-  };
+      themeBits,
+      settings,
+      wx,
+      stats,
+      perf,
+      perfMissing,
+      hist,
+      media,
+      hasTrack,
+      togglePlay,
+      onCmd,
+      timer,
+      connected,
+      serverUrl,
+      itemMap,
+      renderIcon,
+      recents,
+    });
 
   const renderToolBtn = (label, icon, onPress, primary) => (
     <Pressable

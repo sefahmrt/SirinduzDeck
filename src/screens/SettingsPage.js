@@ -15,12 +15,12 @@ import { Pressable } from '../components/Press';
 import { GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { THEMES, THEME_IDS, buildTheme, isHex, useTheme } from '../themes/theme';
+import { THEMES, THEME_IDS, buildTheme, getThemeDefaultAccent, isHex, useTheme } from '../themes/theme';
 import ColorPickerModal from '../components/ColorPickerModal';
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
 import { SkinTexture, isKit } from '../themes/SkinKit';
-import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile, LAYOUT_PROFILES } from '../data/settings';
+import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile, LAYOUT_PROFILES, getThemeAccentOverride } from '../data/settings';
 import { setServerUrl } from '../utils/serverUrl';
 import { fetchJson } from '../utils/api';
 import { useResponsive } from '../utils/responsive';
@@ -62,6 +62,8 @@ const UI_SCALES = [
   { v: 1.15, label: 'Çok Büyük' },
 ];
 
+const SHOW_PROFILE_SETTINGS = false;
+
 const TABS = [
   { k: 'layout', t: 'Düzen & Profil', icon: 'albums-outline' },
   { k: 'theme', t: 'Tema & Görünüm', icon: 'color-palette-outline' },
@@ -69,6 +71,8 @@ const TABS = [
   { k: 'menu', t: 'Menü & Sekmeler', icon: 'menu-outline' },
   { k: 'system', t: 'Sunucu & Sistem', icon: 'server-outline' },
 ];
+
+const VISIBLE_TABS = SHOW_PROFILE_SETTINGS ? TABS : TABS.filter((x) => x.k !== 'layout');
 
 function normalizeIpInput(raw) {
   let v = String(raw || '').trim();
@@ -256,15 +260,15 @@ function Toggle({ value, onChange }) {
   );
 }
 
-const ThemeTile = React.memo(function ThemeTile({ id, on, isLast, scheme, st, onSelect, customBase, liquidGlass, classicUi, glassOn, isLight, onAccentColor, ACCENT }) {
+const ThemeTile = React.memo(function ThemeTile({ id, on, isLast, scheme, st, onSelect, themeAccent, customBase, liquidGlass, classicUi, glassOn, isLight, onAccentColor, ACCENT }) {
   const preview = useMemo(
     () =>
       id === 'custom'
-        ? buildTheme('custom', null, scheme, false, customBase, liquidGlass)
-        : id === 'system' || liquidGlass
-          ? buildTheme(id, null, scheme, false, null, liquidGlass)
+        ? buildTheme('custom', themeAccent, scheme, false, customBase, liquidGlass)
+        : id === 'system' || liquidGlass || themeAccent
+          ? buildTheme(id, themeAccent, scheme, false, null, liquidGlass)
           : THEMES[id],
-    [id, scheme, customBase, liquidGlass]
+    [id, themeAccent, scheme, customBase, liquidGlass]
   );
   const label = THEMES[id].name;
 
@@ -402,7 +406,8 @@ const SettingsPage = React.memo(function SettingsPage({
   const [cityRes, setCityRes] = useState([]);
   const [searching, setSearching] = useState(false);
   const [ping, setPing] = useState(null);
-  const [tab, setTab] = useState('layout');
+  const [tab, setTab] = useState(VISIBLE_TABS[0].k);
+  const activeTab = VISIBLE_TABS.some((x) => x.k === tab) ? tab : VISIBLE_TABS[0].k;
   const [pickerTarget, setPickerTarget] = useState(null);
   const searchCtrlRef = useRef(null);
   const pingCtrlRef = useRef(null);
@@ -811,6 +816,89 @@ const SettingsPage = React.memo(function SettingsPage({
           borderWidth: 1,
           borderColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
         },
+        accentSectionHeader: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: 10,
+        },
+        accentStatusPill: {
+          flexShrink: 0,
+          paddingHorizontal: 9,
+          paddingVertical: 3,
+          borderRadius: 999,
+          backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.16 : 0.24) : C.subtleStrong,
+          borderWidth: 1,
+          borderColor: glassOn ? withAlpha(ACCENT, isLight ? 0.42 : 0.56) : C.hairline,
+        },
+        accentStatusText: {
+          ...F,
+          color: glassOn ? (isLight ? ACCENT : '#FFFFFF') : C.sub,
+          fontSize: 10.5,
+          fontWeight: '700',
+        },
+        accentControlsWrap: {
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        },
+        accentActionChip: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          minHeight: 34,
+          paddingLeft: 7,
+          paddingRight: 11,
+          borderRadius: classicUi || glassOn ? 999 : R(10),
+          marginRight: 8,
+          marginBottom: 6,
+          backgroundColor: glassOn
+            ? (isLight ? 'rgba(255,255,255,0.56)' : 'rgba(255,255,255,0.08)')
+            : C.subtle,
+          borderWidth: 1,
+          borderColor: classicUi ? C.hairline : C.line,
+          overflow: glassOn ? 'hidden' : 'visible',
+          ...(glassOn ? getLiquidGlassBorder(!isLight) : null),
+        },
+        accentActionChipOn: {
+          borderColor: ACCENT,
+          borderWidth: 1.5,
+          backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.16 : 0.24) : C.accentSoft,
+          ...(glassOn
+            ? {
+                shadowColor: ACCENT,
+                shadowOpacity: isLight ? 0.26 : 0.55,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 0 },
+                elevation: 4,
+              }
+            : null),
+        },
+        accentChipSwatch: {
+          width: 18,
+          height: 18,
+          borderRadius: 9,
+          marginRight: 7,
+          overflow: 'hidden',
+          borderWidth: 1,
+          borderColor: isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.28)',
+        },
+        accentChipLabel: {
+          ...F,
+          color: classicUi ? C.title : C.text,
+          fontSize: r.fs(12, 11, 13.5),
+          fontWeight: '700',
+        },
+        accentPresetOrb: {
+          width: 32,
+          height: 32,
+          borderRadius: 16,
+          marginRight: 6,
+          marginBottom: 6,
+          borderWidth: 1.75,
+          borderColor: 'transparent',
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
         input: {
           flex: 1,
           height: classicUi ? 44 : 42,
@@ -1022,6 +1110,28 @@ const SettingsPage = React.memo(function SettingsPage({
   );
 
   const onAccentColor = classicUi ? C.onAccent : C.onAccent;
+  const activeThemeId = settings.theme || 'system';
+  const themeDefaultAccent = getThemeDefaultAccent(activeThemeId, scheme);
+  const activeAccentOverride = getThemeAccentOverride(settings, activeThemeId);
+  const resolvedActiveAccent = activeAccentOverride || themeDefaultAccent;
+  const isUsingThemeDefault = !activeAccentOverride;
+
+  const setThemeAccent = useCallback(
+    (hex) => {
+      const clean = isHex(hex) ? hex.toLowerCase() : null;
+      update((p) => {
+        const id = p.theme || 'system';
+        const nextMap = { ...(p.themeAccents || {}) };
+        if (clean) nextMap[id] = clean;
+        else delete nextMap[id];
+        return { ...p, themeAccents: nextMap, customAccent: clean };
+      });
+    },
+    [update]
+  );
+
+  const resetThemeAccent = useCallback(() => setThemeAccent(null), [setThemeAccent]);
+
   const onSelectTheme = useCallback((id) => set('theme', id), [set]);
   const themeKeyExtractor = useCallback((id) => id, []);
   const renderThemeItem = useCallback(
@@ -1032,6 +1142,7 @@ const SettingsPage = React.memo(function SettingsPage({
         scheme={scheme}
         st={st}
         onSelect={onSelectTheme}
+        themeAccent={getThemeAccentOverride(settings, id)}
         customBase={id === 'custom' ? settings.customBase : null}
         liquidGlass={Boolean(settings.liquidGlass)}
         classicUi={classicUi}
@@ -1041,7 +1152,7 @@ const SettingsPage = React.memo(function SettingsPage({
         ACCENT={ACCENT}
       />
     ),
-    [settings.theme, settings.customBase, settings.liquidGlass, scheme, st, onSelectTheme, classicUi, glassOn, isLight, onAccentColor, ACCENT]
+    [settings, scheme, st, onSelectTheme, classicUi, glassOn, isLight, onAccentColor, ACCENT]
   );
 
   const ctxVal = useMemo(() => ({ st, ACCENT, C, px, sp, kit, classicUi, glassOn, isLight, narrow }), [st, ACCENT, C, px, sp, kit, classicUi, glassOn, isLight, narrow]);
@@ -1172,24 +1283,137 @@ const SettingsPage = React.memo(function SettingsPage({
       onOpenPicker: () => setPickerTarget('base'),
     });
 
-  const renderAccentSection = (firstInCard = false) =>
-    renderCompactColorRow({
-      firstInCard,
-      dotColor: ACCENT,
-      title: 'Vurgu Rengi',
-      sub: 'Uygulama genelindeki canlı renkler',
-      presets: QUICK_ACCENT_COLORS,
-      value: settings.customAccent,
-      onSelectColor: (c) => set('customAccent', c),
-      onOpenPicker: () => setPickerTarget('accent'),
-    });
+  const renderAccentSection = (firstInCard = false) => {
+    const isCustomHexActive =
+      !isUsingThemeDefault && !QUICK_ACCENT_COLORS.some((c) => c.toLowerCase() === activeAccentOverride);
+    const dotGlowStyle = glassOn
+      ? {
+          shadowColor: resolvedActiveAccent,
+          shadowOpacity: 0.85,
+          shadowRadius: 6,
+          shadowOffset: { width: 0, height: 0 },
+          elevation: 3,
+        }
+      : null;
+
+    return (
+      <View style={[st.rowCol, firstInCard && st.rowFirst]}>
+        <View style={st.accentSectionHeader}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, paddingRight: 10 }}>
+            {classicUi ? <View style={[st.rowDot, dotGlowStyle, { backgroundColor: resolvedActiveAccent }]} /> : null}
+            <View style={{ flex: 1 }}>
+              <Text style={st.label} numberOfLines={1}>Vurgu Rengi</Text>
+              <Text style={st.sub} numberOfLines={2}>
+                {isUsingThemeDefault
+                  ? `Tema Varsayılanı · ${themeDefaultAccent.toUpperCase()}`
+                  : `Özel vurgu · ${activeAccentOverride.toUpperCase()}`}
+              </Text>
+            </View>
+          </View>
+          <View style={st.accentStatusPill}>
+            <Text style={st.accentStatusText}>{isUsingThemeDefault ? 'Tema Varsayılanı' : 'Özel'}</Text>
+          </View>
+        </View>
+
+        <View style={st.accentControlsWrap}>
+          <Pressable
+            onPress={resetThemeAccent}
+            style={[st.accentActionChip, isUsingThemeDefault && st.accentActionChipOn]}
+          >
+            {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+            <View style={[st.accentChipSwatch, { backgroundColor: themeDefaultAccent }]}>
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(255,255,255,0.70)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                  locations={[0, 0.45, 1]}
+                  start={{ x: 0.25, y: 0 }}
+                  end={{ x: 0.75, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </View>
+            <Text style={[st.accentChipLabel, isUsingThemeDefault && { color: ACCENT }]}>Tema Varsayılanı</Text>
+            {isUsingThemeDefault ? (
+              <Ionicons name="checkmark" size={14} color={ACCENT} style={{ marginLeft: 5 }} />
+            ) : null}
+          </Pressable>
+
+          {QUICK_ACCENT_COLORS.map((c) => {
+            const active = !isUsingThemeDefault && activeAccentOverride === c.toLowerCase();
+            return (
+              <Pressable
+                key={c}
+                onPress={() => setThemeAccent(c)}
+                hitSlop={4}
+                style={[
+                  st.accentPresetOrb,
+                  active && {
+                    borderColor: glassOn ? mixWhite(c, 0.52) : ACCENT,
+                    ...(glassOn
+                      ? {
+                          shadowColor: c,
+                          shadowOpacity: 0.9,
+                          shadowRadius: 8,
+                          shadowOffset: { width: 0, height: 0 },
+                          elevation: 5,
+                        }
+                      : null),
+                  },
+                ]}
+              >
+                <View style={[st.colorOrbCore, { backgroundColor: c }]}>
+                  {glassOn ? (
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0.70)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
+                      locations={[0, 0.45, 1]}
+                      start={{ x: 0.25, y: 0 }}
+                      end={{ x: 0.75, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          })}
+
+          <Pressable
+            onPress={() => setPickerTarget('accent')}
+            style={[st.accentActionChip, isCustomHexActive && st.accentActionChipOn]}
+          >
+            {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+            <View style={st.accentChipSwatch}>
+              <LinearGradient
+                colors={RAINBOW_COLORS}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+                  locations={[0, 0.45, 1]}
+                  start={{ x: 0.25, y: 0 }}
+                  end={{ x: 0.75, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </View>
+            <Text style={[st.accentChipLabel, isCustomHexActive && { color: ACCENT }]}>Özel Renk</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <SCtx.Provider value={ctxVal}>
       <View style={{ flex: 1 }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={st.tabBar} contentContainerStyle={st.tabBarIn} keyboardShouldPersistTaps="handled">
-          {TABS.map((x) => {
-            const on = tab === x.k;
+          {VISIBLE_TABS.map((x) => {
+            const on = activeTab === x.k;
             return (
               <Pressable key={x.k} onPress={() => setTab(x.k)} style={[st.tabBtn, on && st.tabBtnOn]}>
                 {glassOn && on ? (
@@ -1220,8 +1444,8 @@ const SettingsPage = React.memo(function SettingsPage({
             );
           })}
         </ScrollView>
-        <ScrollView key={tab} contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {tab === 'layout' && classicUi && (
+        <ScrollView key={activeTab} contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {SHOW_PROFILE_SETTINGS && activeTab === 'layout' && classicUi && (
             <>
               <View style={st.groupWrap}>
                 <View style={st.groupHeader}>
@@ -1433,7 +1657,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </>
           )}
 
-          {tab === 'layout' && !classicUi && (
+          {SHOW_PROFILE_SETTINGS && activeTab === 'layout' && !classicUi && (
             <>
               <Card icon="phone-landscape-outline" title="ARAYÜZ PROFİLİ">
                 <Row
@@ -1520,7 +1744,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </>
           )}
 
-          {tab === 'menu' && (
+          {activeTab === 'menu' && (
             <Card icon="menu-outline" title="MENÜ SEKMELERİ">
               <View style={[st.rowCol, { borderTopWidth: 0 }]}>
                 <Text style={st.label}>Menü sekmeleri</Text>
@@ -1549,7 +1773,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'theme' && classicUi && (
+          {activeTab === 'theme' && classicUi && (
             <>
               <View style={st.groupWrap}>
                 <View style={st.groupHeader}>
@@ -1570,6 +1794,7 @@ const SettingsPage = React.memo(function SettingsPage({
                       scheme={scheme}
                       st={st}
                       onSelect={onSelectTheme}
+                      themeAccent={getThemeAccentOverride(settings, id)}
                       customBase={id === 'custom' ? settings.customBase : null}
                       liquidGlass={Boolean(settings.liquidGlass)}
                       classicUi={classicUi}
@@ -1603,7 +1828,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </>
           )}
 
-          {tab === 'theme' && !classicUi && (
+          {activeTab === 'theme' && !classicUi && (
             <Card icon="color-palette-outline" title="TEMA">
               <FlatList
                 data={THEME_IDS}
@@ -1629,7 +1854,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'home' && (
+          {activeTab === 'home' && (
             <Card icon="home-outline" title="ANA EKRAN">
               <Row first stack dotColor={ACCENT} label="Saat stili">
                 <Seg
@@ -1712,7 +1937,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'home' && (
+          {activeTab === 'home' && (
             <Card icon="partly-sunny-outline" title="HAVA DURUMU">
               <Row first dotColor="#38bdf8" label="Konum" sub="Telefonun interneti kullanılır (Open-Meteo)">
                 <Text style={[st.label, { color: ACCENT }]}>{settings.weather.city}</Text>
@@ -1755,7 +1980,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'menu' && (
+          {activeTab === 'menu' && (
             <Card icon="options-outline" title="ARAYÜZ">
               <Row first stack dotColor={ACCENT} label="Açılış sayfası">
                 <Seg
@@ -1830,7 +2055,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'system' && (
+          {activeTab === 'system' && (
             <Card icon="hardware-chip-outline" title="SİSTEM">
               <Row first dotColor="#38bdf8" label="Üstte CPU / RAM bilgisi">
                 <Toggle value={settings.ui.headerStats} onChange={(v) => setIn('ui', { headerStats: v })} />
@@ -1857,7 +2082,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'system' && (
+          {activeTab === 'system' && (
             <Card icon="wifi-outline" title="BAĞLANTI">
               <Row first label="Durum">
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -1904,7 +2129,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'system' && onOpenOnboarding && (
+          {activeTab === 'system' && onOpenOnboarding && (
             <Card icon="book-outline" title="KULLANIM REHBERİ">
               <Row
                 first
@@ -1923,7 +2148,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'system' && onOpenMacroStudio && (
+          {activeTab === 'system' && onOpenMacroStudio && (
             <Card icon="git-network-outline" title="MAKROLAR (BLUEPRINT)">
               <Row
                 first
@@ -1952,7 +2177,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'system' && (
+          {activeTab === 'system' && (
             <Card icon="refresh-outline" title="SIFIRLA">
               <Row first label="Tüm ayarları varsayılana döndür" sub="Tema, widget düzeni ve tercihler. Özel sekmeleriniz korunur.">
                 <Pressable style={[st.btn, st.btnDanger]} onPress={confirmReset}>
@@ -1967,14 +2192,25 @@ const SettingsPage = React.memo(function SettingsPage({
           initial={
             pickerTarget === 'base'
               ? settings.customBase || (isHex(C.bg) ? C.bg : '#16181d')
-              : settings.customAccent
+              : resolvedActiveAccent
+          }
+          defaultColor={pickerTarget === 'accent' ? themeDefaultAccent : null}
+          defaultLabel={pickerTarget === 'accent' ? 'Tema Varsayılanı' : null}
+          isUsingDefault={pickerTarget === 'accent' ? isUsingThemeDefault : false}
+          onResetDefault={
+            pickerTarget === 'accent'
+              ? () => {
+                  resetThemeAccent();
+                  setPickerTarget(null);
+                }
+              : undefined
           }
           onClose={() => setPickerTarget(null)}
           onApply={(c) => {
             if (pickerTarget === 'base') {
               set('customBase', c);
             } else {
-              set('customAccent', c);
+              setThemeAccent(c);
             }
             setPickerTarget(null);
           }}

@@ -1,4 +1,4 @@
-import { THEMES, LEGACY_THEME_ACCENTS } from '../themes/theme';
+import { THEMES, LEGACY_THEME_ACCENTS, getThemeDefaultAccent, isHex } from '../themes/theme';
 import { METRIC_IDS, DEFAULT_METRICS } from './metrics';
 
 const W = (id, title, icon, size, sizes, group, extra = true) => {
@@ -103,11 +103,173 @@ export const LAYOUT_PROFILES = [
 ];
 export const LAYOUT_IDS = LAYOUT_PROFILES.map((x) => x.id);
 
+export const DECK_GRID_PRESETS = [
+  { id: '2x4', cols: 2, rows: 4, label: '2×4', name: 'Büyük' },
+  { id: '3x6', cols: 3, rows: 6, label: '3×6', name: 'Standart' },
+  { id: '4x8', cols: 4, rows: 8, label: '4×8', name: 'Kompakt' },
+];
+
+export const DECK_SLOT_KINDS = ['cmd', 'macro', 'shortcut', 'page', 'timer', 'widget'];
+const DECK_ICON_SETS = ['ion', 'mci', 'feather', 'fa5'];
+
+export const DEFAULT_DECK_PAGES = [
+  {
+    id: 'deck_general',
+    name: 'Genel',
+    cols: 3,
+    rows: 6,
+    slots: {
+      '0': { kind: 'cmd', refId: 'copy', label: 'Kopyala', icon: 'copy-outline', iconSet: 'ion', color: '#3B82F6', repeat: false },
+      '1': { kind: 'cmd', refId: 'paste', label: 'Yapıştır', icon: 'clipboard-outline', iconSet: 'ion', color: '#6366F1', repeat: false },
+      '2': { kind: 'cmd', refId: 'tool_shot', label: 'Ekran Görüntüsü', icon: 'camera-outline', iconSet: 'ion', color: '#10B981', repeat: false },
+      '3': { kind: 'cmd', refId: 'alt_tab', label: 'Pencere Değiş', icon: 'albums-outline', iconSet: 'ion', color: '#0EA5E9', repeat: false },
+      '4': { kind: 'cmd', refId: 'show_desktop', label: 'Masaüstü', icon: 'desktop-outline', iconSet: 'ion', color: '#8B5CF6', repeat: false },
+      '5': { kind: 'cmd', refId: 'lock', label: 'Kilitle', icon: 'lock-closed-outline', iconSet: 'ion', color: '#F59E0B', repeat: false },
+      '6': { kind: 'cmd', refId: 'app_chrome', label: 'Chrome', icon: 'globe-outline', iconSet: 'ion', color: '#38BDF8', repeat: false },
+      '7': { kind: 'cmd', refId: 'app_spotify', label: 'Spotify', icon: 'musical-notes-outline', iconSet: 'ion', color: '#22C55E', repeat: false },
+      '8': { kind: 'timer', refId: 'pomodoro', label: 'Zamanlayıcı', icon: 'timer-outline', iconSet: 'ion', color: '#EC4899', repeat: false },
+      '12': { kind: 'page', refId: 'deck_media', label: 'Medya & Sistem', icon: 'layers-outline', iconSet: 'ion', color: '#A855F7', repeat: false },
+    },
+  },
+  {
+    id: 'deck_media',
+    name: 'Medya & Sistem',
+    cols: 3,
+    rows: 6,
+    slots: {
+      '0': { kind: 'cmd', refId: 'prev', label: 'Önceki', icon: 'play-skip-back-outline', iconSet: 'ion', color: '#38BDF8', repeat: false },
+      '1': { kind: 'cmd', refId: 'play_pause', label: 'Oynat / Duraklat', icon: 'play-outline', iconSet: 'ion', color: '#22C55E', repeat: false },
+      '2': { kind: 'cmd', refId: 'next', label: 'Sonraki', icon: 'play-skip-forward-outline', iconSet: 'ion', color: '#38BDF8', repeat: false },
+      '3': { kind: 'cmd', refId: 'vol_down5', label: 'Ses Kıs', icon: 'volume-low-outline', iconSet: 'ion', color: '#F59E0B', repeat: true },
+      '4': { kind: 'cmd', refId: 'tool_mute', label: 'Sessize Al', icon: 'volume-mute-outline', iconSet: 'ion', color: '#EF4444', repeat: false },
+      '5': { kind: 'cmd', refId: 'vol_up5', label: 'Ses Aç', icon: 'volume-high-outline', iconSet: 'ion', color: '#F59E0B', repeat: true },
+      '6': { kind: 'cmd', refId: 'monitor_off', label: 'Ekranı Kapat', icon: 'desktop-outline', iconSet: 'ion', color: '#EC4899', repeat: false },
+      '7': { kind: 'cmd', refId: 'app_taskmgr', label: 'Görev Yön.', icon: 'speedometer-outline', iconSet: 'ion', color: '#6366F1', repeat: false },
+      '8': { kind: 'cmd', refId: 'sleep', label: 'Uyku', icon: 'moon-outline', iconSet: 'ion', color: '#8B5CF6', repeat: false },
+      '9': { kind: 'page', refId: 'deck_general', label: 'Genel Sayfa', icon: 'grid-outline', iconSet: 'ion', color: '#3B82F6', repeat: false },
+    },
+  },
+];
+
+const cloneDefaultDeckPages = () =>
+  DEFAULT_DECK_PAGES.map((page) => ({
+    ...page,
+    slots: Object.fromEntries(Object.entries(page.slots).map(([k, v]) => [k, { ...v }])),
+  }));
+
+const sanitizeWidgetConfig = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  Object.entries(raw).forEach(([k, v]) => {
+    if (typeof k !== 'string' || !k || k.length > 64) return;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || v === null) {
+      out[k] = v;
+    } else if (Array.isArray(v)) {
+      out[k] = v.filter(
+        (item) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
+      );
+    } else if (v && typeof v === 'object') {
+      const nested = {};
+      Object.entries(v).forEach(([nk, nv]) => {
+        if (
+          typeof nk === 'string' &&
+          nk &&
+          nk.length <= 64 &&
+          (typeof nv === 'string' || typeof nv === 'number' || typeof nv === 'boolean' || nv === null)
+        ) {
+          nested[nk] = nv;
+        }
+      });
+      out[k] = nested;
+    }
+  });
+  return out;
+};
+
+const sanitizeDeckSlot = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = DECK_SLOT_KINDS.includes(raw.kind) ? raw.kind : 'cmd';
+  const refId = typeof raw.refId === 'string' ? raw.refId.slice(0, 500) : '';
+  const label = typeof raw.label === 'string' ? raw.label.slice(0, 32) : '';
+  const icon = typeof raw.icon === 'string' ? raw.icon.slice(0, 80) : '';
+  const iconSet = DECK_ICON_SETS.includes(raw.iconSet) ? raw.iconSet : 'ion';
+  const color = typeof raw.color === 'string' && /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : null;
+  if (kind === 'widget') {
+    const rawWidgetType = typeof raw.widgetType === 'string' ? raw.widgetType : refId;
+    const widgetType = rawWidgetType && WIDGET_MAP[rawWidgetType] ? rawWidgetType : null;
+    if (!widgetType) return null;
+    return {
+      kind: 'widget',
+      refId: refId || widgetType,
+      widgetType,
+      widgetConfig: sanitizeWidgetConfig(raw.widgetConfig),
+      label,
+      icon,
+      iconSet,
+      color,
+      repeat: false,
+    };
+  }
+  if (!refId && !label) return null;
+  return {
+    kind,
+    refId,
+    label,
+    icon,
+    iconSet,
+    color,
+    repeat: Boolean(raw.repeat),
+  };
+};
+
+const resolveDeckPreset = (colsNum, rowsNum) => {
+  const exact = DECK_GRID_PRESETS.find((p) => p.cols === colsNum && p.rows === rowsNum);
+  if (exact) return exact;
+  if (colsNum === 3 && (rowsNum === 4 || rowsNum === 5)) return DECK_GRID_PRESETS[1];
+  if (colsNum === 4 && rowsNum === 6) return DECK_GRID_PRESETS[2];
+  return DECK_GRID_PRESETS[1];
+};
+
+const sanitizeDeckPages = (rawPages) => {
+  if (!Array.isArray(rawPages) || rawPages.length === 0) return cloneDefaultDeckPages();
+  const seenIds = new Set();
+  const out = [];
+  rawPages.forEach((raw, idx) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const rawId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 48) : `deck_page_${idx + 1}`;
+    if (seenIds.has(rawId)) return;
+    seenIds.add(rawId);
+    const colsNum = Number(raw.cols);
+    const rowsNum = Number(raw.rows);
+    const preset = resolveDeckPreset(colsNum, rowsNum);
+    const maxSlots = preset.cols * preset.rows;
+    const rawSlots = raw.slots && typeof raw.slots === 'object' && !Array.isArray(raw.slots) ? raw.slots : {};
+    const slots = {};
+    Object.entries(rawSlots).forEach(([k, v]) => {
+      if (!/^\d+$/.test(k)) return;
+      const slotIdx = Number(k);
+      if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= maxSlots) return;
+      const cleaned = sanitizeDeckSlot(v);
+      if (cleaned) slots[String(slotIdx)] = cleaned;
+    });
+    const rawName = typeof raw.name === 'string' ? raw.name.trim().slice(0, 28) : '';
+    out.push({
+      id: rawId,
+      name: rawName || `Sayfa ${out.length + 1}`,
+      cols: preset.cols,
+      rows: preset.rows,
+      slots,
+    });
+  });
+  return out.length > 0 ? out : cloneDefaultDeckPages();
+};
+
 export const DEFAULT_SETTINGS = {
   theme: 'system',
   customAccent: null,
+  themeAccents: {},
   customBase: null,
-  liquidGlass: false,
+  liquidGlass: true,
   startPage: 'home',
   autoHideHomeChrome: true,
   autoArrangeWidgets: true,
@@ -123,11 +285,13 @@ export const DEFAULT_SETTINGS = {
   dim: { after: 0, level: 0.6 },
   shortcut: { type: 'cmd', target: '', cmd: null, macroId: null, label: '', icon: '', customIcon: '', toggleMode: false, continuousRepeat: false },
   shortcutsMap: {},
-  ui: { orientation: 'auto', scale: 1, tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true, sounds: true, layoutProfile: 'klasik', bubble: { x: 0.93, y: 0.66 } },
+  ui: { orientation: 'auto', scale: 1, tileSize: 'normal', railLabels: true, railOpen: true, headerStats: true, haptics: true, sounds: false, layoutProfile: 'klasik', bubble: { x: 0.93, y: 0.66 } },
   profile: null,
   railHidden: [],
   railOrder: [],
   pageItems: {},
+  deckPages: cloneDefaultDeckPages(),
+  activeDeckPageId: 'deck_general',
   statsMs: 3000,
 };
 
@@ -142,6 +306,27 @@ const cleanGridPos = (raw) => {
   if (!Number.isFinite(gx) || !Number.isFinite(gy) || gx < 0 || gy < 0) return null;
   return { gx: Math.round(gx), gy: Math.round(gy) };
 };
+
+const sanitizeThemeAccents = (raw) => {
+  const out = {};
+  Object.entries(obj(raw)).forEach(([id, v]) => {
+    if (!THEMES[id]) return;
+    if (isHex(v)) out[id] = v.toLowerCase();
+  });
+  return out;
+};
+
+export function getThemeAccentOverride(settings, themeId) {
+  const id = themeId || (settings && settings.theme) || 'system';
+  const map = settings && settings.themeAccents && typeof settings.themeAccents === 'object' ? settings.themeAccents : null;
+  if (map && isHex(map[id])) return map[id].toLowerCase();
+  return null;
+}
+
+export function resolveThemeAccent(settings, themeId, scheme) {
+  const id = themeId || (settings && settings.theme) || 'system';
+  return getThemeAccentOverride(settings, id) || getThemeDefaultAccent(id, scheme);
+}
 
 export function mergeSettings(saved) {
   const d = DEFAULT_SETTINGS;
@@ -183,17 +368,35 @@ export function mergeSettings(saved) {
   if (!CLOCK_STYLES.some((c) => c.id === clock.style)) clock.style = d.clock.style;
   const cityIds = WORLD_CITIES.map((c) => c.id);
   const legacyAccent = LEGACY_THEME_ACCENTS[s.theme];
+  const resolvedTheme = legacyAccent ? 'dark' : THEMES[s.theme] ? s.theme : d.theme;
+  const hasThemeAccentsMap = Boolean(s.themeAccents && typeof s.themeAccents === 'object' && !Array.isArray(s.themeAccents));
+  const themeAccents = hasThemeAccentsMap ? sanitizeThemeAccents(s.themeAccents) : {};
+  if (!hasThemeAccentsMap) {
+    const legacyCustom = isHex(s.customAccent) ? s.customAccent.toLowerCase() : legacyAccent || null;
+    const defaultLight = getThemeDefaultAccent(resolvedTheme, 'light');
+    const defaultDark = getThemeDefaultAccent(resolvedTheme, 'dark');
+    if (legacyCustom && legacyCustom !== defaultLight && legacyCustom !== defaultDark) {
+      themeAccents[resolvedTheme] = legacyCustom;
+    }
+  }
+  const activeCustomAccent = themeAccents[resolvedTheme] || null;
   const sc = obj(s.shortcut);
+  const deckPages = sanitizeDeckPages(s.deckPages);
+  const activeDeckPageId =
+    typeof s.activeDeckPageId === 'string' && deckPages.some((p) => p.id === s.activeDeckPageId)
+      ? s.activeDeckPageId
+      : deckPages[0].id;
 
   return {
     ...d,
     ...s,
     autoHideHomeChrome: typeof s.autoHideHomeChrome === 'boolean' ? s.autoHideHomeChrome : d.autoHideHomeChrome,
     autoArrangeWidgets: typeof s.autoArrangeWidgets === 'boolean' ? s.autoArrangeWidgets : d.autoArrangeWidgets,
-    theme: legacyAccent ? 'dark' : THEMES[s.theme] ? s.theme : d.theme,
-    customAccent: /^#[0-9a-f]{6}$/i.test(s.customAccent || '') ? s.customAccent.toLowerCase() : legacyAccent || null,
-    customBase: /^#[0-9a-f]{6}$/i.test(s.customBase || '') ? s.customBase.toLowerCase() : null,
-    liquidGlass: Boolean(s.liquidGlass),
+    theme: resolvedTheme,
+    customAccent: activeCustomAccent,
+    themeAccents,
+    customBase: isHex(s.customBase) ? s.customBase.toLowerCase() : null,
+    liquidGlass: typeof s.liquidGlass === 'boolean' ? s.liquidGlass : d.liquidGlass,
     shortcut: {
       type: sc.type === 'open_target' ? 'open_target' : sc.type === 'macro' ? 'macro' : 'cmd',
       target: typeof sc.target === 'string' ? sc.target.slice(0, 500) : '',
@@ -240,6 +443,7 @@ export function mergeSettings(saved) {
     ui: (() => {
       const u = { ...d.ui, ...obj(s.ui) };
       if (!LAYOUT_IDS.includes(u.layoutProfile)) u.layoutProfile = d.ui.layoutProfile;
+      u.sounds = typeof u.sounds === 'boolean' ? u.sounds : d.ui.sounds;
       const scl = Number(u.scale);
       u.scale = scl >= 0.8 && scl <= 1.2 ? scl : 1;
       const bb = obj(u.bubble);
@@ -259,6 +463,8 @@ export function mergeSettings(saved) {
         .filter(([, v]) => Array.isArray(v))
         .map(([k, v]) => [k, v.filter((x) => typeof x === 'string')])
     ),
+    deckPages,
+    activeDeckPageId,
   };
 }
 
