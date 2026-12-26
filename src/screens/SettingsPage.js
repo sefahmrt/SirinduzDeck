@@ -12,6 +12,7 @@ import {
   useColorScheme,
 } from 'react-native';
 import { Pressable } from '../components/Press';
+import { GlassCardSheen } from '../components/LiquidGlass';
 import { Ionicons } from '@expo/vector-icons';
 import { ACCENT_PRESETS, BASE_COLOR_PRESETS, THEMES, THEME_IDS, buildTheme, isHex, useTheme } from '../themes/theme';
 import ColorPickerModal from '../components/ColorPickerModal';
@@ -83,47 +84,57 @@ const PREVIEWS = {
   bubble: [{ left: 8, top: 6, width: 9, height: 9, borderRadius: 5 }, { left: 20, top: 10, width: 16, height: 14, borderRadius: 3 }],
 };
 
-const LayoutPreview = React.memo(function LayoutPreview({ pv, on }) {
+const LayoutPreview = React.memo(function LayoutPreview({ pv, on, large = false }) {
   const { C, ACCENT } = useTheme();
   const fg = on ? ACCENT : C.sub;
-  return (
+  const frame = (
     <View
       style={{
         width: 46,
         height: 32,
-        marginLeft: 8,
+        marginLeft: large ? 0 : 8,
         borderRadius: 6,
         borderWidth: 1,
         borderColor: on ? ACCENT : C.hairline,
-        backgroundColor: C.subtle,
+        backgroundColor: large ? C.bg : C.subtle,
         overflow: 'hidden',
+        transform: large ? [{ scale: 1.75 }] : undefined,
       }}
     >
       {pv !== 'klasik' ? (
         <View style={{ position: 'absolute', left: 12, right: 12, top: 12, bottom: 12, borderRadius: 3, backgroundColor: C.subtleStrong }} />
       ) : null}
       {(PREVIEWS[pv] || PREVIEWS.right).map((r, i) => (
-        <View key={i} style={[{ position: 'absolute', borderRadius: 2, backgroundColor: fg, opacity: 0.9 }, r]} />
+        <View key={i} style={[{ position: 'absolute', borderRadius: 2, backgroundColor: fg, opacity: 0.92 }, r]} />
       ))}
+    </View>
+  );
+  if (!large) return frame;
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      {frame}
     </View>
   );
 });
 
 const Card = React.memo(function Card({ icon, title, children }) {
-  const { st, ACCENT, px, sp, kit, classicUi, C } = React.useContext(SCtx);
+  const { st, ACCENT, px, sp, kit, classicUi, glassOn, isLight } = React.useContext(SCtx);
   if (classicUi) {
     return (
       <View style={st.groupWrap}>
         <View style={st.groupHeader}>
-          <Ionicons name={icon} size={13.5} color={C.artist} />
           <Text style={st.groupHeaderText}>{title}</Text>
         </View>
-        <View style={st.card}>{children}</View>
+        <View style={st.card}>
+          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+          {children}
+        </View>
       </View>
     );
   }
   return (
-    <View style={[st.card, (px || sp || kit) && { overflow: 'hidden' }]}>
+    <View style={[st.card, (px || sp || kit || glassOn) && { overflow: 'hidden' }]}>
+      {glassOn && !px && !sp && !kit ? <GlassCardSheen radius={18} isDark={!isLight} /> : null}
       {sp ? <SpiderTexture kind="card" seed={title} w={360} h={260} /> : null}
       {kit ? <SkinTexture kind="card" w={360} h={260} /> : null}
       {px ? <PixelTexture kind="dirt" seed={title} count={70} /> : null}
@@ -136,15 +147,18 @@ const Card = React.memo(function Card({ icon, title, children }) {
   );
 });
 
-function Row({ label, sub, first, stack, children }) {
-  const { st, narrow } = React.useContext(SCtx);
+function Row({ label, sub, first, stack, dotColor, children }) {
+  const { st, narrow, classicUi } = React.useContext(SCtx);
   const vertical = !!stack && narrow;
   if (vertical) {
     return (
       <View style={[st.rowCol, first && st.rowFirst]}>
-        <View style={{ marginBottom: children ? 8 : 0 }}>
-          <Text style={st.label}>{label}</Text>
-          {sub ? <Text style={st.sub}>{sub}</Text> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: children ? 10 : 0 }}>
+          {classicUi && dotColor ? <View style={[st.rowDot, { backgroundColor: dotColor, marginTop: 6 }]} /> : null}
+          <View style={{ flex: 1 }}>
+            <Text style={st.label}>{label}</Text>
+            {sub ? <Text style={st.sub}>{sub}</Text> : null}
+          </View>
         </View>
         {children}
       </View>
@@ -152,6 +166,7 @@ function Row({ label, sub, first, stack, children }) {
   }
   return (
     <View style={[st.row, first && st.rowFirst]}>
+      {classicUi && dotColor ? <View style={[st.rowDot, { backgroundColor: dotColor }]} /> : null}
       <View style={{ flex: 1, flexShrink: 1, paddingRight: children ? 12 : 0 }}>
         <Text style={st.label}>{label}</Text>
         {sub ? <Text style={st.sub}>{sub}</Text> : null}
@@ -170,7 +185,7 @@ function Seg({ options, value, onChange, alignStart = false }) {
           const on = o.v === value;
           return (
             <Pressable key={String(o.v)} onPress={() => onChange(o.v)} style={[st.segGroupItem, on && st.segGroupItemOn]}>
-              <Text style={[st.segText, on && { color: C.accentFg }]}>{o.label}</Text>
+              <Text style={[st.segText, on && { color: C.onAccent }]}>{o.label}</Text>
             </Pressable>
           );
         })}
@@ -198,22 +213,79 @@ function Toggle({ value, onChange }) {
       value={value}
       onValueChange={onChange}
       trackColor={{ false: C.track, true: ACCENT }}
-      thumbColor="#fff"
+      thumbColor="#ffffff"
+      ios_backgroundColor={C.track}
     />
   );
 }
 
-const ThemeTile = React.memo(function ThemeTile({ id, on, scheme, st, onSelect, customBase }) {
+const ThemeTile = React.memo(function ThemeTile({ id, on, scheme, st, onSelect, customBase, liquidGlass, classicUi, glassOn, isLight, onAccentColor, ACCENT }) {
   const preview = useMemo(
     () =>
       id === 'custom'
-        ? buildTheme('custom', null, scheme, false, customBase)
-        : id === 'system'
-          ? buildTheme(id, null, scheme)
+        ? buildTheme('custom', null, scheme, false, customBase, liquidGlass)
+        : id === 'system' || liquidGlass
+          ? buildTheme(id, null, scheme, false, null, liquidGlass)
           : THEMES[id],
-    [id, scheme, customBase]
+    [id, scheme, customBase, liquidGlass]
   );
   const label = THEMES[id].name;
+
+  if (classicUi) {
+    return (
+      <Pressable
+        onPress={() => onSelect(id)}
+        style={[st.visualCard, on && st.visualCardOn]}
+      >
+        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+        <View style={st.visualPreviewStage}>
+          <View
+            style={[
+              st.miniDeckFrame,
+              { backgroundColor: preview.C.bg, borderColor: preview.C.line },
+            ]}
+          >
+            <View style={{ flex: 1, justifyContent: 'space-between', marginRight: 6 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                <View style={[st.miniKeyWide, { backgroundColor: preview.C.card, borderColor: preview.ACCENT }]} />
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+                <View style={[st.miniKey, { backgroundColor: preview.C.key, borderColor: preview.C.line }]} />
+              </View>
+              <View style={[st.miniBar, { backgroundColor: preview.C.card, borderColor: preview.ACCENT }]} />
+            </View>
+            <View style={{ width: 20, flexDirection: 'row', justifyContent: 'space-between' }}>
+              <View style={[st.miniFader, { backgroundColor: preview.C.card, borderColor: preview.C.line }]}>
+                <View style={{ position: 'absolute', left: 1, right: 1, bottom: 2, height: 12, borderRadius: 2, backgroundColor: preview.ACCENT, opacity: 0.75 }} />
+              </View>
+              <View style={[st.miniFader, { backgroundColor: preview.C.rail, borderColor: preview.C.line }]} />
+            </View>
+          </View>
+          {on ? (
+            <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
+              <Ionicons name="checkmark" size={14} color={onAccentColor} />
+            </View>
+          ) : null}
+        </View>
+        <View style={st.visualCardFooter}>
+          <Text style={st.visualCardTitle} numberOfLines={1}>
+            {label}
+          </Text>
+          {on ? (
+            <View style={st.selectedPill}>
+              <Text style={st.selectedPillText}>Seçili</Text>
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+    );
+  }
+
   return (
     <Pressable
       onPress={() => onSelect(id)}
@@ -245,6 +317,7 @@ const SettingsPage = React.memo(function SettingsPage({
   macrosCount = 0, onOpenMacroStudio, onStopMacro,
 }) {
   const { C, ACCENT, RED, shape, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
   const scheme = useColorScheme();
   const r = useResponsive();
   const slim = r.width < 680;
@@ -293,39 +366,60 @@ const SettingsPage = React.memo(function SettingsPage({
     []
   );
 
+  const portraitBottomPad = classicUi && r.isPortrait
+    ? Math.max(112, (r.insets && r.insets.bottom ? r.insets.bottom : 0) + 96)
+    : 32;
+
   const st = useMemo(
     () =>
       StyleSheet.create({
-        scroll: { padding: classicUi ? 16 : r.isCompact ? 10 : 12, paddingBottom: 32 },
-        groupWrap: { marginBottom: 18 },
+        scroll: {
+          paddingHorizontal: classicUi ? 16 : r.isCompact ? 10 : 12,
+          paddingTop: classicUi ? 8 : r.isCompact ? 10 : 12,
+          paddingBottom: portraitBottomPad,
+        },
+        groupWrap: { marginBottom: 22 },
         groupHeader: {
           flexDirection: 'row',
           alignItems: 'center',
           marginLeft: 4,
-          marginBottom: 8,
+          marginBottom: 10,
         },
         groupHeaderText: {
-          color: C.artist,
+          color: C.sub,
           fontSize: r.fs(11, 10.5, 12.5),
           fontWeight: '700',
-          letterSpacing: 0.7,
+          letterSpacing: 1,
           textTransform: 'uppercase',
-          marginLeft: 6,
         },
         card: {
           backgroundColor: C.card,
-          borderRadius: classicUi ? 16 : R(18),
+          borderRadius: classicUi ? 20 : R(18),
           borderWidth: 1,
           borderColor: classicUi ? C.hairline : C.line,
           paddingHorizontal: classicUi ? 16 : r.isCompact ? 13 : 16,
-          paddingTop: classicUi ? 4 : 12,
-          paddingBottom: classicUi ? 4 : 6,
+          paddingTop: classicUi ? 2 : 12,
+          paddingBottom: classicUi ? 2 : 6,
           marginBottom: classicUi ? 0 : 12,
-          ...(classicUi && isLight
+          overflow: classicUi || glassOn ? 'hidden' : undefined,
+          ...(glassOn
+            ? {
+                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+                shadowColor: isLight ? '#0F172A' : '#000000',
+                shadowOpacity: isLight ? 0.06 : 0.34,
+                shadowRadius: 12,
+                shadowOffset: { width: 0, height: 5 },
+                elevation: 4,
+              }
+            : null),
+          ...(classicUi && isLight && !glassOn
             ? {
                 shadowColor: '#0F172A',
                 shadowOpacity: 0.04,
-                shadowRadius: 8,
+                shadowRadius: 10,
                 shadowOffset: { width: 0, height: 2 },
                 elevation: 1,
               }
@@ -343,19 +437,37 @@ const SettingsPage = React.memo(function SettingsPage({
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          minHeight: classicUi ? 48 : undefined,
-          paddingVertical: classicUi ? 12 : 10,
+          minHeight: classicUi ? 54 : undefined,
+          paddingVertical: classicUi ? 13 : 10,
           borderTopWidth: classicUi ? 1 : StyleSheet.hairlineWidth,
           borderTopColor: classicUi ? C.hairline : C.line,
         },
         rowFirst: { borderTopWidth: 0 },
         rowCol: {
-          paddingVertical: classicUi ? 12 : 10,
+          minHeight: classicUi ? 54 : undefined,
+          paddingVertical: classicUi ? 13 : 10,
           borderTopWidth: classicUi ? 1 : StyleSheet.hairlineWidth,
           borderTopColor: classicUi ? C.hairline : C.line,
         },
-        label: { ...F, color: C.text, fontSize: r.fs(14, 13, 15.5), fontWeight: '600' },
-        sub: { ...F, color: C.artist, fontSize: r.fs(12, 11, 13.5), lineHeight: Math.round(r.fs(12, 11, 13.5) * 1.38), marginTop: 2 },
+        rowDot: {
+          width: 9,
+          height: 9,
+          borderRadius: 4.5,
+          marginRight: 12,
+        },
+        label: {
+          ...F,
+          color: classicUi ? C.title : C.text,
+          fontSize: classicUi ? r.fs(14.5, 13.5, 16) : r.fs(14, 13, 15.5),
+          fontWeight: classicUi ? '700' : '600',
+        },
+        sub: {
+          ...F,
+          color: C.artist,
+          fontSize: r.fs(12, 11, 13.5),
+          lineHeight: Math.round(r.fs(12, 11, 13.5) * 1.4),
+          marginTop: 2,
+        },
         seg: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1 },
         segItem: {
           paddingHorizontal: 13,
@@ -371,16 +483,16 @@ const SettingsPage = React.memo(function SettingsPage({
           flexDirection: 'row',
           flexWrap: 'wrap',
           backgroundColor: C.subtle,
-          borderRadius: 10,
+          borderRadius: 14,
           borderWidth: 1,
           borderColor: C.hairline,
           padding: 3,
         },
         segGroupItem: {
-          paddingHorizontal: 12,
-          minHeight: 32,
+          paddingHorizontal: 13,
+          minHeight: 34,
           justifyContent: 'center',
-          borderRadius: 8,
+          borderRadius: 11,
           margin: 1,
         },
         segGroupItemOn: {
@@ -398,7 +510,188 @@ const SettingsPage = React.memo(function SettingsPage({
         },
         themeTileOn: { borderWidth: 2, borderColor: ACCENT },
         themeName: { fontSize: 11, fontWeight: '700', marginTop: 3, marginLeft: 7 },
-        swatchRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 8 },
+        visualGrid: {
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+        },
+        visualCard: {
+          width: '48.3%',
+          borderRadius: 20,
+          backgroundColor: C.card,
+          borderWidth: 1,
+          borderColor: C.hairline,
+          overflow: 'hidden',
+          marginBottom: 12,
+          ...(glassOn
+            ? {
+                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+                shadowColor: isLight ? '#0F172A' : '#000000',
+                shadowOpacity: isLight ? 0.06 : 0.32,
+                shadowRadius: 12,
+                shadowOffset: { width: 0, height: 5 },
+                elevation: 4,
+              }
+            : isLight
+              ? {
+                  shadowColor: '#0F172A',
+                  shadowOpacity: 0.04,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 2 },
+                  elevation: 1,
+                }
+              : null),
+        },
+        visualCardOn: {
+          borderWidth: 2,
+          borderColor: ACCENT,
+          shadowColor: ACCENT,
+          shadowOpacity: isLight ? 0.16 : 0.28,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 4 },
+          elevation: 3,
+        },
+        visualPreviewStage: {
+          height: 110,
+          padding: 12,
+          backgroundColor: glassOn ? 'transparent' : C.subtle,
+          justifyContent: 'center',
+        },
+        visualPreviewStageCompact: {
+          height: 96,
+          padding: 12,
+          backgroundColor: glassOn ? 'transparent' : C.subtle,
+          justifyContent: 'center',
+          alignItems: 'center',
+        },
+        miniDeckFrame: {
+          flex: 1,
+          borderRadius: 12,
+          borderWidth: 1,
+          padding: 8,
+          flexDirection: 'row',
+          overflow: 'hidden',
+        },
+        miniKey: {
+          width: 14,
+          height: 14,
+          borderRadius: 4,
+          borderWidth: StyleSheet.hairlineWidth,
+        },
+        miniKeyWide: {
+          width: 32,
+          height: 14,
+          borderRadius: 4,
+          borderWidth: 1,
+        },
+        miniBar: {
+          height: 14,
+          borderRadius: 5,
+          borderWidth: 1,
+        },
+        miniFader: {
+          width: 8,
+          flex: 1,
+          borderRadius: 4,
+          borderWidth: StyleSheet.hairlineWidth,
+          overflow: 'hidden',
+        },
+        checkBadge: {
+          position: 'absolute',
+          top: 8,
+          right: 8,
+          width: 24,
+          height: 24,
+          borderRadius: 12,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        visualCardFooter: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: 13,
+          paddingVertical: 11,
+          backgroundColor: glassOn ? 'transparent' : C.card,
+          borderTopWidth: 1,
+          borderTopColor: C.hairline,
+        },
+        visualCardFooterCol: {
+          paddingHorizontal: 13,
+          paddingVertical: 11,
+          backgroundColor: glassOn ? 'transparent' : C.card,
+          borderTopWidth: 1,
+          borderTopColor: C.hairline,
+        },
+        visualCardFooterTop: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        },
+        visualCardTitle: {
+          color: C.title,
+          fontSize: r.fs(13.5, 12.5, 15),
+          fontWeight: '700',
+          flex: 1,
+          marginRight: 6,
+        },
+        visualCardDesc: {
+          color: C.artist,
+          fontSize: r.fs(11.5, 10.5, 12.5),
+          lineHeight: 15,
+          marginTop: 4,
+        },
+        selectedPill: {
+          paddingHorizontal: 9,
+          paddingVertical: 3,
+          borderRadius: 999,
+          backgroundColor: C.subtleStrong,
+          borderWidth: 1,
+          borderColor: C.hairline,
+        },
+        selectedPillText: {
+          color: C.sub,
+          fontSize: 10.5,
+          fontWeight: '700',
+        },
+        profileVisualBox: {
+          width: 48,
+          height: 48,
+          borderRadius: 15,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: C.card,
+          borderWidth: 1,
+          borderColor: C.hairline,
+        },
+        swatchRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 10 },
+        swatchRing: {
+          width: 36,
+          height: 36,
+          borderRadius: 18,
+          marginRight: 10,
+          marginBottom: 10,
+          borderWidth: 2,
+          borderColor: 'transparent',
+          justifyContent: 'center',
+          alignItems: 'center',
+          padding: 2,
+        },
+        swatchRingOn: {
+          borderColor: ACCENT,
+        },
+        swatchInner: {
+          width: 28,
+          height: 28,
+          borderRadius: 14,
+          justifyContent: 'center',
+          alignItems: 'center',
+          borderWidth: 1,
+          borderColor: C.hairline,
+        },
         swatch: {
           width: 34,
           height: 34,
@@ -413,19 +706,19 @@ const SettingsPage = React.memo(function SettingsPage({
         swatchOn: { borderColor: C.title },
         input: {
           flex: 1,
-          height: 42,
-          borderRadius: R(12),
-          backgroundColor: C.key,
+          height: classicUi ? 44 : 42,
+          borderRadius: classicUi ? 14 : R(12),
+          backgroundColor: classicUi ? C.subtle : C.key,
           borderWidth: 1,
           borderColor: classicUi ? C.hairline : C.line,
-          color: C.text,
-          paddingHorizontal: 12,
+          color: classicUi ? C.title : C.text,
+          paddingHorizontal: classicUi ? 14 : 12,
           fontSize: r.fs(14, 13, 15.5),
         },
         btn: {
-          minHeight: 40,
-          paddingHorizontal: 15,
-          borderRadius: R(12),
+          minHeight: classicUi ? 42 : 40,
+          paddingHorizontal: classicUi ? 16 : 15,
+          borderRadius: classicUi ? 14 : R(12),
           justifyContent: 'center',
           alignItems: 'center',
           marginLeft: 8,
@@ -435,18 +728,18 @@ const SettingsPage = React.memo(function SettingsPage({
         },
         btnPrimary: { backgroundColor: ACCENT, borderColor: ACCENT },
         btnDanger: { backgroundColor: 'rgba(255,69,58,0.14)', borderColor: 'rgba(255,69,58,0.32)' },
-        btnText: { ...F, color: C.text, fontSize: r.fs(13.5, 12.5, 15), fontWeight: '700' },
+        btnText: { ...F, color: classicUi ? C.title : C.text, fontSize: r.fs(13.5, 12.5, 15), fontWeight: '700' },
         cityRow: { paddingVertical: 12, borderTopWidth: classicUi ? 1 : StyleSheet.hairlineWidth, borderTopColor: classicUi ? C.hairline : C.line },
         dot: { width: 9, height: 9, borderRadius: R(5), marginRight: 8 },
-        chipWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 4, paddingBottom: 10 },
+        chipWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingTop: 6, paddingBottom: 12 },
         chip: {
           flexDirection: 'row',
           alignItems: 'center',
           minHeight: 36,
-          paddingHorizontal: 12,
+          paddingHorizontal: 13,
           borderRadius: classicUi ? 999 : R(10),
-          marginRight: 6,
-          marginBottom: 6,
+          marginRight: 8,
+          marginBottom: 8,
           backgroundColor: C.subtle,
           borderWidth: classicUi ? 1 : 0,
           borderColor: C.hairline,
@@ -460,36 +753,80 @@ const SettingsPage = React.memo(function SettingsPage({
           alignItems: 'center',
           paddingHorizontal: 12,
           paddingVertical: 10,
-          borderRadius: classicUi ? 14 : R(11),
+          borderRadius: R(11),
           borderWidth: 1,
-          borderColor: classicUi ? C.hairline : C.line,
-          backgroundColor: classicUi ? C.bg : C.subtle,
+          borderColor: C.line,
+          backgroundColor: C.subtle,
           marginRight: slim ? 0 : '1.5%',
           marginBottom: 10,
         },
-        profTileOn: { borderColor: ACCENT, borderWidth: 1.5, backgroundColor: classicUi ? C.accentSoft : C.subtleStrong },
-        profIcon: { width: 38, height: 38, borderRadius: classicUi ? 10 : R(10), justifyContent: 'center', alignItems: 'center', backgroundColor: classicUi ? C.card : C.key, marginRight: 10, borderWidth: classicUi ? 1 : 0, borderColor: C.hairline },
+        profTileOn: { borderColor: ACCENT, borderWidth: 1.5, backgroundColor: C.subtleStrong },
+        profIcon: { width: 38, height: 38, borderRadius: R(10), justifyContent: 'center', alignItems: 'center', backgroundColor: C.key, marginRight: 10 },
         profTitle: { ...F, color: C.title, fontSize: r.fs(14, 13, 15.5), lineHeight: 18, fontWeight: '700', flexShrink: 1 },
         profDesc: { ...F, color: C.artist, fontSize: r.fs(11.5, 10.5, 13), lineHeight: 15, marginTop: 2, flexShrink: 1 },
         profSel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5, marginTop: 3 },
-        tabBar: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: classicUi ? C.hairline : C.line, backgroundColor: C.rail },
-        tabBarIn: { paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center' },
+        tabBar: {
+          flexGrow: 0,
+          borderBottomWidth: classicUi || glassOn ? 0 : 1,
+          borderBottomColor: C.line,
+          backgroundColor: classicUi || glassOn ? 'transparent' : C.rail,
+        },
+        tabBarIn: {
+          paddingHorizontal: classicUi ? 16 : 12,
+          paddingTop: classicUi ? 10 : 8,
+          paddingBottom: classicUi ? 12 : 8,
+          alignItems: 'center',
+        },
         tabBtn: {
           flexDirection: 'row',
           alignItems: 'center',
-          height: 36,
-          paddingHorizontal: 14,
-          borderRadius: classicUi ? 999 : R(10),
+          height: classicUi ? 38 : 36,
+          paddingHorizontal: classicUi ? 16 : 14,
+          borderRadius: classicUi || glassOn ? 999 : R(10),
           marginRight: 8,
-          backgroundColor: C.subtle,
-          borderWidth: classicUi ? 1 : 0,
+          backgroundColor: classicUi || glassOn ? C.card : C.subtle,
+          borderWidth: classicUi || glassOn ? 1 : 0,
           borderColor: C.hairline,
+          overflow: glassOn ? 'hidden' : 'visible',
+          ...(glassOn
+            ? {
+                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.18)',
+                shadowColor: isLight ? '#0F172A' : '#000000',
+                shadowOpacity: isLight ? 0.06 : 0.28,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 3 },
+                elevation: 3,
+              }
+            : null),
         },
-        tabBtnOn: { backgroundColor: ACCENT, borderColor: ACCENT },
-        tabText: { ...F, color: C.sub, fontSize: r.fs(12.5, 11.5, 14), fontWeight: '700', marginLeft: 7 },
-        chipText: { ...F, color: C.text, fontSize: r.fs(12.5, 11.5, 14), fontWeight: '600', marginLeft: 6 },
+        tabBtnOn: {
+          backgroundColor: ACCENT,
+          borderColor: ACCENT,
+          ...(glassOn
+            ? {
+                borderTopColor: isLight ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.55)',
+                borderLeftColor: isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.35)',
+                borderRightColor: ACCENT,
+                borderBottomColor: ACCENT,
+              }
+            : null),
+          ...(classicUi || glassOn
+            ? {
+                shadowColor: ACCENT,
+                shadowOpacity: isLight ? 0.28 : 0.48,
+                shadowRadius: 11,
+                shadowOffset: { width: 0, height: 3 },
+                elevation: 5,
+              }
+            : null),
+        },
+        tabText: { ...F, color: C.sub, fontSize: r.fs(13, 12, 14), fontWeight: '700', marginLeft: 7 },
+        chipText: { ...F, color: classicUi ? C.title : C.text, fontSize: r.fs(12.5, 11.5, 14), fontWeight: '600', marginLeft: 6 },
       }),
-    [C, ACCENT, px, sp, classicUi, isLight, slim, r]
+    [C, ACCENT, px, sp, classicUi, glassOn, isLight, slim, r, portraitBottomPad]
   );
 
   const set = useCallback((k, v) => update((p) => ({ ...p, [k]: v })), [update]);
@@ -603,6 +940,7 @@ const SettingsPage = React.memo(function SettingsPage({
     [hiddenSet, setIn]
   );
 
+  const onAccentColor = classicUi ? C.onAccent : C.onAccent;
   const onSelectTheme = useCallback((id) => set('theme', id), [set]);
   const themeKeyExtractor = useCallback((id) => id, []);
   const renderThemeItem = useCallback(
@@ -614,13 +952,201 @@ const SettingsPage = React.memo(function SettingsPage({
         st={st}
         onSelect={onSelectTheme}
         customBase={id === 'custom' ? settings.customBase : null}
+        liquidGlass={Boolean(settings.liquidGlass)}
+        classicUi={classicUi}
+        glassOn={glassOn}
+        isLight={isLight}
+        onAccentColor={onAccentColor}
+        ACCENT={ACCENT}
       />
     ),
-    [settings.theme, settings.customBase, scheme, st, onSelectTheme]
+    [settings.theme, settings.customBase, settings.liquidGlass, scheme, st, onSelectTheme, classicUi, glassOn, isLight, onAccentColor, ACCENT]
   );
 
-  const onAccentColor = classicUi ? C.accentFg : C.onAccent;
-  const ctxVal = useMemo(() => ({ st, ACCENT, C, px, sp, kit, classicUi, narrow }), [st, ACCENT, C, px, sp, kit, classicUi, narrow]);
+  const ctxVal = useMemo(() => ({ st, ACCENT, C, px, sp, kit, classicUi, glassOn, isLight, narrow }), [st, ACCENT, C, px, sp, kit, classicUi, glassOn, isLight, narrow]);
+
+  const activeLayoutProfile = LAYOUT_PROFILES.find((x) => x.id === (settings.ui.layoutProfile || 'klasik')) || LAYOUT_PROFILES[0];
+
+  const renderBaseColorSection = (firstInCard = false) => (
+    <View style={[st.rowCol, firstInCard && st.rowFirst]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {classicUi ? <View style={[st.rowDot, { backgroundColor: '#a855f7' }]} /> : null}
+        <View style={{ flex: 1 }}>
+          <Text style={st.label}>Tema Rengi</Text>
+          <Text style={st.sub}>Arka plan, kart, kenarlık ve metin paletinin tamamını seçilen ana renge göre üretir.</Text>
+        </View>
+      </View>
+      <View style={[st.chipWrap, { marginTop: 8, paddingBottom: 4 }]}>
+        <Pressable
+          onPress={clearBase}
+          style={[st.chip, !settings.customBase && st.chipOn]}
+        >
+          <Ionicons name="refresh-outline" size={15} color={!settings.customBase ? onAccentColor : C.sub} />
+          <Text style={[st.chipText, !settings.customBase && { color: onAccentColor }]}>Varsayılan</Text>
+        </Pressable>
+        {BASE_COLOR_PRESETS.map((p) => {
+          const on = settings.customBase === p.hex;
+          return (
+            <Pressable
+              key={p.id}
+              onPress={() => {
+                setBaseHex(p.hex);
+                set('customBase', p.hex);
+              }}
+              style={[st.chip, on && st.chipOn]}
+            >
+              <View
+                style={{
+                  width: 16,
+                  height: 16,
+                  borderRadius: R(8),
+                  backgroundColor: p.hex,
+                  borderWidth: on ? 1.5 : 1,
+                  borderColor: on ? onAccentColor : C.hairline,
+                }}
+              />
+              <Text style={[st.chipText, on && { color: onAccentColor }]}>{p.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+        <Pressable
+          style={[st.btn, { marginLeft: 0, flexDirection: 'row', alignItems: 'center' }]}
+          onPress={() => setPickerTarget('base')}
+        >
+          <Ionicons name="color-palette" size={16} color={classicUi ? C.title : C.text} style={{ marginRight: 6 }} />
+          <Text style={st.btnText}>Özel Renk</Text>
+        </Pressable>
+        {settings.customBase ? (
+          <Pressable
+            style={[st.btn, { flexDirection: 'row', alignItems: 'center' }]}
+            onPress={clearBase}
+          >
+            <Ionicons name="refresh-outline" size={16} color={classicUi ? C.title : C.text} style={{ marginRight: 6 }} />
+            <Text style={st.btnText}>Varsayılan</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <TextInput
+          style={st.input}
+          value={baseHex}
+          onChangeText={applyBaseHex}
+          placeholder="#rrggbb  (özel tema rengi)"
+          placeholderTextColor={C.dim}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={7}
+        />
+        <View
+          style={{
+            width: classicUi ? 44 : 42,
+            height: classicUi ? 44 : 42,
+            borderRadius: classicUi ? 14 : R(12),
+            marginLeft: 8,
+            backgroundColor: isHex(baseHex.startsWith('#') ? baseHex : '#' + baseHex)
+              ? (baseHex.startsWith('#') ? baseHex : '#' + baseHex)
+              : C.bg,
+            borderWidth: 1,
+            borderColor: classicUi ? C.hairline : C.line,
+          }}
+        />
+      </View>
+      <View style={{ height: 4 }} />
+    </View>
+  );
+
+  const renderAccentSection = (firstInCard = false) => (
+    <View style={[st.rowCol, firstInCard && st.rowFirst]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {classicUi ? <View style={[st.rowDot, { backgroundColor: ACCENT }]} /> : null}
+        <View style={{ flex: 1 }}>
+          <Text style={st.label}>Vurgu Rengi</Text>
+          <Text style={st.sub}>Aktif sekmeleri, vurguları, kaydırıcıları ve ana düğmeleri değiştirir. İlk düğme temanın kendi vurgu rengine döndürür.</Text>
+        </View>
+      </View>
+      <View style={st.swatchRow}>
+        {classicUi ? (
+          <>
+            <Pressable
+              onPress={clearAccent}
+              style={[st.swatchRing, !settings.customAccent && st.swatchRingOn]}
+            >
+              <View style={[st.swatchInner, { backgroundColor: C.subtleStrong }]}>
+                <Ionicons name="color-wand-outline" size={14} color={C.sub} />
+              </View>
+            </Pressable>
+            {ACCENT_PRESETS.map((c) => {
+              const on = settings.customAccent === c;
+              return (
+                <Pressable
+                  key={c}
+                  onPress={() => {
+                    setHex(c);
+                    set('customAccent', c);
+                  }}
+                  style={[st.swatchRing, on && { borderColor: c }]}
+                >
+                  <View style={[st.swatchInner, { backgroundColor: c, borderColor: 'transparent' }]} />
+                </Pressable>
+              );
+            })}
+          </>
+        ) : (
+          <>
+            <Pressable
+              onPress={clearAccent}
+              style={[st.swatch, { backgroundColor: C.key, borderColor: settings.customAccent ? C.hairline : C.title }]}
+            >
+              <Ionicons name="color-wand-outline" size={16} color={C.sub} />
+            </Pressable>
+            {ACCENT_PRESETS.map((c) => (
+              <Pressable
+                key={c}
+                onPress={() => {
+                  setHex(c);
+                  set('customAccent', c);
+                }}
+                style={[st.swatch, { backgroundColor: c }, settings.customAccent === c && st.swatchOn]}
+              />
+            ))}
+          </>
+        )}
+      </View>
+      <Pressable
+        style={[st.btn, { alignSelf: 'flex-start', marginLeft: 0, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }]}
+        onPress={() => setPickerTarget('accent')}
+      >
+        <Ionicons name="color-palette" size={16} color={classicUi ? C.title : C.text} style={{ marginRight: 6 }} />
+        <Text style={st.btnText}>Özel Renk</Text>
+      </Pressable>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <TextInput
+          style={st.input}
+          value={hex}
+          onChangeText={applyHex}
+          placeholder="#rrggbb  (özel vurgu rengi)"
+          placeholderTextColor={C.dim}
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={7}
+        />
+        <View
+          style={{
+            width: classicUi ? 44 : 42,
+            height: classicUi ? 44 : 42,
+            borderRadius: classicUi ? 14 : R(12),
+            marginLeft: 8,
+            backgroundColor: isHex(hex.startsWith('#') ? hex : '#' + hex) ? (hex.startsWith('#') ? hex : '#' + hex) : C.key,
+            borderWidth: 1,
+            borderColor: classicUi ? C.hairline : C.line,
+          }}
+        />
+      </View>
+      <View style={{ height: 6 }} />
+    </View>
+  );
 
   return (
     <SCtx.Provider value={ctxVal}>
@@ -630,98 +1156,231 @@ const SettingsPage = React.memo(function SettingsPage({
             const on = tab === x.k;
             return (
               <Pressable key={x.k} onPress={() => setTab(x.k)} style={[st.tabBtn, on && st.tabBtnOn]}>
-                <Ionicons name={x.icon} size={16} color={on ? onAccentColor : C.sub} />
+                {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+                <Ionicons name={x.icon} size={15} color={on ? onAccentColor : C.sub} />
                 <Text style={[st.tabText, on && { color: onAccentColor }]}>{x.t}</Text>
               </Pressable>
             );
           })}
         </ScrollView>
         <ScrollView key={tab} contentContainerStyle={st.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {tab === 'layout' && (
-            <Card icon="phone-landscape-outline" title="ARAYÜZ PROFİLİ">
-              <Row
-                first
-                label={`Seçili: ${(LAYOUT_PROFILES.find((x) => x.id === (settings.ui.layoutProfile || 'klasik')) || LAYOUT_PROFILES[0]).title}`}
-                sub="Menünün, navigasyonun ve bileşenlerin yapısal yerleşimini değiştirir. Tüm renk temalarıyla tam uyumludur."
-              />
-              <View style={st.profWrap}>
-                {LAYOUT_PROFILES.map((lp) => {
-                  const on = (settings.ui.layoutProfile || 'klasik') === lp.id;
-                  return (
-                    <Pressable
-                      key={lp.id}
-                      style={[st.profTile, on && st.profTileOn]}
-                      onPress={() => {
-                        setIn('ui', { layoutProfile: lp.id });
-                        showToast(`Arayüz: ${lp.title}`);
-                      }}
-                    >
-                      <View style={[st.profIcon, on && { backgroundColor: ACCENT, borderColor: ACCENT }]}>
-                        <Ionicons name={on ? 'checkmark' : lp.icon} size={19} color={on ? onAccentColor : C.sub} />
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{lp.title}</Text>
-                        <Text style={st.profDesc} numberOfLines={3}>{lp.desc}</Text>
-                        {on ? <Text style={[st.profSel, { color: ACCENT }]}>SEÇİLİ</Text> : null}
-                      </View>
-                      <LayoutPreview pv={lp.pv} on={on} />
-                    </Pressable>
-                  );
-                })}
+          {tab === 'layout' && classicUi && (
+            <>
+              <View style={st.groupWrap}>
+                <View style={st.groupHeader}>
+                  <Text style={st.groupHeaderText}>ARAYÜZ PROFİLİ</Text>
+                </View>
+                <View style={[st.card, { marginBottom: 12 }]}>
+                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  <Row
+                    first
+                    dotColor={ACCENT}
+                    label={`Seçili: ${activeLayoutProfile.title}`}
+                    sub="Menünün, navigasyonun ve bileşenlerin yapısal yerleşimini değiştirir. Tüm renk temalarıyla tam uyumludur."
+                  />
+                </View>
+                <View style={st.visualGrid}>
+                  {LAYOUT_PROFILES.map((lp) => {
+                    const on = (settings.ui.layoutProfile || 'klasik') === lp.id;
+                    return (
+                      <Pressable
+                        key={lp.id}
+                        style={[st.visualCard, on && st.visualCardOn]}
+                        onPress={() => {
+                          setIn('ui', { layoutProfile: lp.id });
+                          showToast(`Arayüz: ${lp.title}`);
+                        }}
+                      >
+                        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                        <View style={st.visualPreviewStageCompact}>
+                          <LayoutPreview pv={lp.pv} on={on} large />
+                          {on ? (
+                            <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
+                              <Ionicons name="checkmark" size={14} color={onAccentColor} />
+                            </View>
+                          ) : null}
+                        </View>
+                        <View style={st.visualCardFooterCol}>
+                          <View style={st.visualCardFooterTop}>
+                            <Text style={st.visualCardTitle} numberOfLines={1}>{lp.title}</Text>
+                            {on ? (
+                              <View style={st.selectedPill}>
+                                <Text style={st.selectedPillText}>Seçili</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text style={st.visualCardDesc} numberOfLines={2}>{lp.desc}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={st.card}>
+                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  <Row
+                    first
+                    dotColor="#a855f7"
+                    label="Ana Sayfada Panelleri Otomatik Gizle"
+                    sub="Ana sayfadayken 1 sn sonra üst/alt/yan menüleri gizler; ekranı kaydırınca geri gelir"
+                  >
+                    <Toggle
+                      value={settings.autoHideHomeChrome !== false}
+                      onChange={(v) => set('autoHideHomeChrome', v)}
+                    />
+                  </Row>
+                  <Row
+                    dotColor="#f59e0b"
+                    label="Widget'ları Otomatik Düzenle"
+                    sub="Kapalıyken widget'ları ekranda istediğin konuma serbestçe yerleştirebilirsin"
+                  >
+                    <Toggle
+                      value={settings.autoArrangeWidgets !== false}
+                      onChange={(v) => set('autoArrangeWidgets', v)}
+                    />
+                  </Row>
+                </View>
               </View>
-              <Row
-                label="Ana Sayfada Panelleri Otomatik Gizle"
-                sub="Ana sayfadayken 1 sn sonra üst/alt/yan menüleri gizler; ekranı kaydırınca geri gelir"
-              >
-                <Toggle
-                  value={settings.autoHideHomeChrome !== false}
-                  onChange={(v) => set('autoHideHomeChrome', v)}
-                />
-              </Row>
-              <Row
-                label="Widget'ları Otomatik Düzenle"
-                sub="Kapalıyken widget'ları ekranda istediğin konuma serbestçe yerleştirebilirsin"
-              >
-                <Toggle
-                  value={settings.autoArrangeWidgets !== false}
-                  onChange={(v) => set('autoArrangeWidgets', v)}
-                />
-              </Row>
-            </Card>
+
+              <View style={st.groupWrap}>
+                <View style={st.groupHeader}>
+                  <Text style={st.groupHeaderText}>DÜZEN PROFİLLERİ</Text>
+                </View>
+                <View style={[st.card, { marginBottom: 12 }]}>
+                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  <Row
+                    first
+                    dotColor="#22c55e"
+                    label={settings.profile ? `Seçili: ${PROFILE_MAP[settings.profile].title}` : 'Seçili profil yok'}
+                    sub="Dokununca ana sayfa widget düzeni ve menü hemen o profile geçer. Özel sekmeleriniz korunur."
+                  />
+                </View>
+                <View style={st.visualGrid}>
+                  {PROFILES.map((pr) => {
+                    const on = settings.profile === pr.id;
+                    return (
+                      <Pressable
+                        key={pr.id}
+                        style={[st.visualCard, on && st.visualCardOn]}
+                        onPress={() => {
+                          update((p) => applyProfile(p, pr.id));
+                          showToast(`Profil: ${pr.title}`);
+                        }}
+                      >
+                        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                        <View style={st.visualPreviewStageCompact}>
+                          <View style={[st.profileVisualBox, on && { backgroundColor: C.accentSoft, borderColor: ACCENT }]}>
+                            <Ionicons name={pr.icon} size={23} color={on ? ACCENT : C.sub} />
+                          </View>
+                          {on ? (
+                            <View style={[st.checkBadge, { backgroundColor: ACCENT }]}>
+                              <Ionicons name="checkmark" size={14} color={onAccentColor} />
+                            </View>
+                          ) : null}
+                        </View>
+                        <View style={st.visualCardFooterCol}>
+                          <View style={st.visualCardFooterTop}>
+                            <Text style={st.visualCardTitle} numberOfLines={1}>{pr.title}</Text>
+                            {on ? (
+                              <View style={st.selectedPill}>
+                                <Text style={st.selectedPillText}>Seçili</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text style={st.visualCardDesc} numberOfLines={2}>{pr.desc}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </>
           )}
 
-          {tab === 'layout' && (
-            <Card icon="albums-outline" title="DÜZEN PROFİLLERİ">
-              <Row
-                first
-                label={settings.profile ? `Seçili: ${PROFILE_MAP[settings.profile].title}` : 'Seçili profil yok'}
-                sub="Dokununca ana sayfa widget düzeni ve menü hemen o profile geçer. Özel sekmeleriniz korunur."
-              />
-              <View style={st.profWrap}>
-                {PROFILES.map((pr) => {
-                  const on = settings.profile === pr.id;
-                  return (
-                    <Pressable
-                      key={pr.id}
-                      style={[st.profTile, on && st.profTileOn]}
-                      onPress={() => {
-                        update((p) => applyProfile(p, pr.id));
-                        showToast(`Profil: ${pr.title}`);
-                      }}
-                    >
-                      <View style={[st.profIcon, on && { backgroundColor: ACCENT, borderColor: ACCENT }]}>
-                        <Ionicons name={on ? 'checkmark' : pr.icon} size={19} color={on ? onAccentColor : C.sub} />
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{pr.title}</Text>
-                        <Text style={st.profDesc} numberOfLines={2}>{pr.desc}</Text>
-                        {on ? <Text style={[st.profSel, { color: ACCENT }]}>SEÇİLİ</Text> : null}
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </Card>
+          {tab === 'layout' && !classicUi && (
+            <>
+              <Card icon="phone-landscape-outline" title="ARAYÜZ PROFİLİ">
+                <Row
+                  first
+                  label={`Seçili: ${activeLayoutProfile.title}`}
+                  sub="Menünün, navigasyonun ve bileşenlerin yapısal yerleşimini değiştirir. Tüm renk temalarıyla tam uyumludur."
+                />
+                <View style={st.profWrap}>
+                  {LAYOUT_PROFILES.map((lp) => {
+                    const on = (settings.ui.layoutProfile || 'klasik') === lp.id;
+                    return (
+                      <Pressable
+                        key={lp.id}
+                        style={[st.profTile, on && st.profTileOn]}
+                        onPress={() => {
+                          setIn('ui', { layoutProfile: lp.id });
+                          showToast(`Arayüz: ${lp.title}`);
+                        }}
+                      >
+                        <View style={[st.profIcon, on && { backgroundColor: ACCENT, borderColor: ACCENT }]}>
+                          <Ionicons name={on ? 'checkmark' : lp.icon} size={19} color={on ? onAccentColor : C.sub} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{lp.title}</Text>
+                          <Text style={st.profDesc} numberOfLines={3}>{lp.desc}</Text>
+                          {on ? <Text style={[st.profSel, { color: ACCENT }]}>SEÇİLİ</Text> : null}
+                        </View>
+                        <LayoutPreview pv={lp.pv} on={on} />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Row
+                  label="Ana Sayfada Panelleri Otomatik Gizle"
+                  sub="Ana sayfadayken 1 sn sonra üst/alt/yan menüleri gizler; ekranı kaydırınca geri gelir"
+                >
+                  <Toggle
+                    value={settings.autoHideHomeChrome !== false}
+                    onChange={(v) => set('autoHideHomeChrome', v)}
+                  />
+                </Row>
+                <Row
+                  label="Widget'ları Otomatik Düzenle"
+                  sub="Kapalıyken widget'ları ekranda istediğin konuma serbestçe yerleştirebilirsin"
+                >
+                  <Toggle
+                    value={settings.autoArrangeWidgets !== false}
+                    onChange={(v) => set('autoArrangeWidgets', v)}
+                  />
+                </Row>
+              </Card>
+
+              <Card icon="albums-outline" title="DÜZEN PROFİLLERİ">
+                <Row
+                  first
+                  label={settings.profile ? `Seçili: ${PROFILE_MAP[settings.profile].title}` : 'Seçili profil yok'}
+                  sub="Dokununca ana sayfa widget düzeni ve menü hemen o profile geçer. Özel sekmeleriniz korunur."
+                />
+                <View style={st.profWrap}>
+                  {PROFILES.map((pr) => {
+                    const on = settings.profile === pr.id;
+                    return (
+                      <Pressable
+                        key={pr.id}
+                        style={[st.profTile, on && st.profTileOn]}
+                        onPress={() => {
+                          update((p) => applyProfile(p, pr.id));
+                          showToast(`Profil: ${pr.title}`);
+                        }}
+                      >
+                        <View style={[st.profIcon, on && { backgroundColor: ACCENT, borderColor: ACCENT }]}>
+                          <Ionicons name={on ? 'checkmark' : pr.icon} size={19} color={on ? onAccentColor : C.sub} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={[st.profTitle, on && { color: ACCENT }]} numberOfLines={2}>{pr.title}</Text>
+                          <Text style={st.profDesc} numberOfLines={2}>{pr.desc}</Text>
+                          {on ? <Text style={[st.profSel, { color: ACCENT }]}>SEÇİLİ</Text> : null}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </Card>
+            </>
           )}
 
           {tab === 'menu' && (
@@ -753,7 +1412,55 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
 
-          {tab === 'theme' && (
+          {tab === 'theme' && classicUi && (
+            <>
+              <View style={st.groupWrap}>
+                <View style={st.groupHeader}>
+                  <Text style={st.groupHeaderText}>TEMA</Text>
+                </View>
+                <View style={st.visualGrid}>
+                  {THEME_IDS.map((id) => (
+                    <ThemeTile
+                      key={id}
+                      id={id}
+                      on={settings.theme === id}
+                      scheme={scheme}
+                      st={st}
+                      onSelect={onSelectTheme}
+                      customBase={id === 'custom' ? settings.customBase : null}
+                      liquidGlass={Boolean(settings.liquidGlass)}
+                      classicUi={classicUi}
+                      glassOn={glassOn}
+                      isLight={isLight}
+                      onAccentColor={onAccentColor}
+                      ACCENT={ACCENT}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <View style={st.groupWrap}>
+                <View style={st.card}>
+                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  <Row
+                    first
+                    dotColor="#38bdf8"
+                    label="Liquid Glass"
+                    sub="Mevcut temanın üzerine cam efekti uygula"
+                  >
+                    <Toggle
+                      value={Boolean(settings.liquidGlass)}
+                      onChange={(v) => set('liquidGlass', v)}
+                    />
+                  </Row>
+                  {settings.theme === 'custom' ? renderBaseColorSection(false) : null}
+                  {renderAccentSection(false)}
+                </View>
+              </View>
+            </>
+          )}
+
+          {tab === 'theme' && !classicUi && (
             <Card icon="color-palette-outline" title="TEMA">
               <FlatList
                 data={THEME_IDS}
@@ -765,151 +1472,23 @@ const SettingsPage = React.memo(function SettingsPage({
                 initialNumToRender={8}
                 windowSize={5}
               />
-
-              {settings.theme === 'custom' && (
-                <View style={st.rowCol}>
-                  <Text style={st.label}>Tema Rengi</Text>
-                  <Text style={st.sub}>Arka plan, kart, kenarlık ve metin paletinin tamamını seçilen ana renge göre üretir.</Text>
-                  <View style={[st.chipWrap, { marginTop: 6, paddingBottom: 4 }]}>
-                    <Pressable
-                      onPress={clearBase}
-                      style={[st.chip, !settings.customBase && st.chipOn]}
-                    >
-                      <Ionicons name="refresh-outline" size={15} color={!settings.customBase ? onAccentColor : C.sub} />
-                      <Text style={[st.chipText, !settings.customBase && { color: onAccentColor }]}>Varsayılan</Text>
-                    </Pressable>
-                    {BASE_COLOR_PRESETS.map((p) => {
-                      const on = settings.customBase === p.hex;
-                      return (
-                        <Pressable
-                          key={p.id}
-                          onPress={() => {
-                            setBaseHex(p.hex);
-                            set('customBase', p.hex);
-                          }}
-                          style={[st.chip, on && st.chipOn]}
-                        >
-                          <View
-                            style={{
-                              width: 16,
-                              height: 16,
-                              borderRadius: R(8),
-                              backgroundColor: p.hex,
-                              borderWidth: 1,
-                              borderColor: on ? onAccentColor : C.hairline,
-                            }}
-                          />
-                          <Text style={[st.chipText, on && { color: onAccentColor }]}>{p.label}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
-                    <Pressable
-                      style={[st.btn, { marginLeft: 0, flexDirection: 'row', alignItems: 'center' }]}
-                      onPress={() => setPickerTarget('base')}
-                    >
-                      <Ionicons name="color-palette" size={16} color={C.text} style={{ marginRight: 6 }} />
-                      <Text style={st.btnText}>Özel Renk</Text>
-                    </Pressable>
-                    {settings.customBase ? (
-                      <Pressable
-                        style={[st.btn, { flexDirection: 'row', alignItems: 'center' }]}
-                        onPress={clearBase}
-                      >
-                        <Ionicons name="refresh-outline" size={16} color={C.text} style={{ marginRight: 6 }} />
-                        <Text style={st.btnText}>Varsayılan</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <TextInput
-                      style={st.input}
-                      value={baseHex}
-                      onChangeText={applyBaseHex}
-                      placeholder="#rrggbb  (özel tema rengi)"
-                      placeholderTextColor={C.dim}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      maxLength={7}
-                    />
-                    <View
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: R(12),
-                        marginLeft: 8,
-                        backgroundColor: isHex(baseHex.startsWith('#') ? baseHex : '#' + baseHex)
-                          ? (baseHex.startsWith('#') ? baseHex : '#' + baseHex)
-                          : C.bg,
-                        borderWidth: 1,
-                        borderColor: classicUi ? C.hairline : C.line,
-                      }}
-                    />
-                  </View>
-                  <View style={{ height: 4 }} />
-                </View>
-              )}
-
-              <View style={st.rowCol}>
-                <Text style={st.label}>Vurgu Rengi</Text>
-                <Text style={st.sub}>Aktif sekmeleri, vurguları, kaydırıcıları ve ana düğmeleri değiştirir. İlk düğme temanın kendi vurgu rengine döndürür.</Text>
-                <View style={st.swatchRow}>
-                  <Pressable
-                    onPress={clearAccent}
-                    style={[st.swatch, { backgroundColor: C.key, borderColor: settings.customAccent ? C.hairline : C.title }]}
-                  >
-                    <Ionicons name="color-wand-outline" size={16} color={C.sub} />
-                  </Pressable>
-                  {ACCENT_PRESETS.map((c) => (
-                    <Pressable
-                      key={c}
-                      onPress={() => {
-                        setHex(c);
-                        set('customAccent', c);
-                      }}
-                      style={[st.swatch, { backgroundColor: c }, settings.customAccent === c && st.swatchOn]}
-                    />
-                  ))}
-                </View>
-                <Pressable
-                  style={[st.btn, { alignSelf: 'flex-start', marginLeft: 0, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }]}
-                  onPress={() => setPickerTarget('accent')}
-                >
-                  <Ionicons name="color-palette" size={16} color={C.text} style={{ marginRight: 6 }} />
-                  <Text style={st.btnText}>Özel Renk</Text>
-                </Pressable>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <TextInput
-                    style={st.input}
-                    value={hex}
-                    onChangeText={applyHex}
-                    placeholder="#rrggbb  (özel vurgu rengi)"
-                    placeholderTextColor={C.dim}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    maxLength={7}
-                  />
-                  <View
-                    style={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: R(12),
-                      marginLeft: 8,
-                      backgroundColor: isHex(hex.startsWith('#') ? hex : '#' + hex) ? (hex.startsWith('#') ? hex : '#' + hex) : C.key,
-                      borderWidth: 1,
-                      borderColor: classicUi ? C.hairline : C.line,
-                    }}
-                  />
-                </View>
-                <View style={{ height: 6 }} />
-              </View>
+              <Row
+                label="Liquid Glass"
+                sub="Mevcut temanın üzerine cam efekti uygula"
+              >
+                <Toggle
+                  value={Boolean(settings.liquidGlass)}
+                  onChange={(v) => set('liquidGlass', v)}
+                />
+              </Row>
+              {settings.theme === 'custom' ? renderBaseColorSection(false) : null}
+              {renderAccentSection(false)}
             </Card>
           )}
 
           {tab === 'home' && (
             <Card icon="home-outline" title="ANA EKRAN">
-              <Row first stack label="Saat stili">
+              <Row first stack dotColor={ACCENT} label="Saat stili">
                 <Seg
                   alignStart={narrow}
                   value={settings.clock.style}
@@ -921,16 +1500,16 @@ const SettingsPage = React.memo(function SettingsPage({
                   ]}
                 />
               </Row>
-              <Row label="24 saat biçimi">
+              <Row dotColor="#a855f7" label="24 saat biçimi">
                 <Toggle value={settings.clock.h24} onChange={(v) => setIn('clock', { h24: v })} />
               </Row>
-              <Row label="Saniyeyi göster">
+              <Row dotColor="#38bdf8" label="Saniyeyi göster">
                 <Toggle value={settings.clock.seconds} onChange={(v) => setIn('clock', { seconds: v })} />
               </Row>
-              <Row label="Düzeni kilitle" sub="Açıkken widget’lar sürüklenemez">
+              <Row dotColor="#f59e0b" label="Düzeni kilitle" sub="Açıkken widget’lar sürüklenemez">
                 <Toggle value={settings.widgets.locked} onChange={(v) => setIn('widgets', { locked: v })} />
               </Row>
-              <Row stack label="Otomatik karartma" sub="Ana ekranda dokunulmazsa ekran kararır, dokununca açılır">
+              <Row stack dotColor="#22c55e" label="Otomatik karartma" sub="Ana ekranda dokunulmazsa ekran kararır, dokununca açılır">
                 <Seg
                   alignStart={narrow}
                   value={settings.dim.after}
@@ -945,7 +1524,7 @@ const SettingsPage = React.memo(function SettingsPage({
                 />
               </Row>
               {settings.dim.after > 0 && (
-                <Row stack label="Karartma düzeyi">
+                <Row stack dotColor="#f97316" label="Karartma düzeyi">
                   <Seg
                     alignStart={narrow}
                     value={settings.dim.level}
@@ -992,7 +1571,7 @@ const SettingsPage = React.memo(function SettingsPage({
 
           {tab === 'home' && (
             <Card icon="partly-sunny-outline" title="HAVA DURUMU">
-              <Row first label="Konum" sub="Telefonun interneti kullanılır (Open-Meteo)">
+              <Row first dotColor="#38bdf8" label="Konum" sub="Telefonun interneti kullanılır (Open-Meteo)">
                 <Text style={[st.label, { color: ACCENT }]}>{settings.weather.city}</Text>
               </Row>
               <View style={st.rowCol}>
@@ -1020,7 +1599,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   </Pressable>
                 ))}
               </View>
-              <Row label="Sıcaklık birimi">
+              <Row dotColor="#f59e0b" label="Sıcaklık birimi">
                 <Seg
                   value={settings.weather.unit}
                   onChange={(v) => setIn('weather', { unit: v })}
@@ -1035,7 +1614,7 @@ const SettingsPage = React.memo(function SettingsPage({
 
           {tab === 'menu' && (
             <Card icon="options-outline" title="ARAYÜZ">
-              <Row first stack label="Açılış sayfası">
+              <Row first stack dotColor={ACCENT} label="Açılış sayfası">
                 <Seg
                   alignStart={narrow}
                   value={settings.startPage}
@@ -1048,7 +1627,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   ]}
                 />
               </Row>
-              <Row stack label="Ekran yönü" sub="Otomatik: telefonu hangi yöne çevirirseniz uygulama ona uyar">
+              <Row stack dotColor="#38bdf8" label="Ekran yönü" sub="Otomatik: telefonu hangi yöne çevirirseniz uygulama ona uyar">
                 <Seg
                   alignStart={narrow}
                   value={settings.ui.orientation || 'auto'}
@@ -1060,7 +1639,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   ]}
                 />
               </Row>
-              <Row stack label="Arayüz Ölçek Boyutu" sub="Yazı, simge ve boşlukları tüm uygulamada orantılı büyütür veya küçültür">
+              <Row stack dotColor="#a855f7" label="Arayüz Ölçek Boyutu" sub="Yazı, simge ve boşlukları tüm uygulamada orantılı büyütür veya küçültür">
                 <Seg
                   alignStart={narrow}
                   value={UI_SCALES.some((x) => x.v === settings.ui.scale) ? settings.ui.scale : 1}
@@ -1068,7 +1647,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   options={UI_SCALES}
                 />
               </Row>
-              <Row stack label="Buton boyutu">
+              <Row stack dotColor="#f59e0b" label="Buton boyutu">
                 <Seg
                   alignStart={narrow}
                   value={settings.ui.tileSize}
@@ -1080,7 +1659,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   ]}
                 />
               </Row>
-              <Row stack label="Menü görünümü" sub="Tüm arayüz profillerinde yalnızca simge ya da simge + isim">
+              <Row stack dotColor="#22c55e" label="Menü görünümü" sub="Tüm arayüz profillerinde yalnızca simge ya da simge + isim">
                 <Seg
                   alignStart={narrow}
                   value={!!settings.ui.railLabels}
@@ -1091,7 +1670,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   ]}
                 />
               </Row>
-              <Row label="Menüyü göster" sub="Sabit menülü arayüz profillerinde geçerlidir">
+              <Row dotColor="#ec4899" label="Menüyü göster" sub="Sabit menülü arayüz profillerinde geçerlidir">
                 <Toggle value={settings.ui.railOpen !== false} onChange={(v) => setIn('ui', { railOpen: v })} />
               </Row>
               <Row label="Menü ve tuş düzenleri" sub="Menüleri basılı tutup sürükleyin; tuşlar için “Düzenle”ye dokunun">
@@ -1110,16 +1689,16 @@ const SettingsPage = React.memo(function SettingsPage({
 
           {tab === 'system' && (
             <Card icon="hardware-chip-outline" title="SİSTEM">
-              <Row first label="Üstte CPU / RAM bilgisi">
+              <Row first dotColor="#38bdf8" label="Üstte CPU / RAM bilgisi">
                 <Toggle value={settings.ui.headerStats} onChange={(v) => setIn('ui', { headerStats: v })} />
               </Row>
-              <Row label="Tuş sesi" sub="Buton basış sesleri (tema sesleri dahil)">
+              <Row dotColor="#a855f7" label="Tuş sesi" sub="Buton basış sesleri (tema sesleri dahil)">
                 <Toggle value={settings.ui.sounds !== false} onChange={(v) => setIn('ui', { sounds: v })} />
               </Row>
-              <Row label="Titreşim" sub="Buton ve sürükleme geri bildirimi">
+              <Row dotColor="#22c55e" label="Titreşim" sub="Buton ve sürükleme geri bildirimi">
                 <Toggle value={settings.ui.haptics} onChange={(v) => setIn('ui', { haptics: v })} />
               </Row>
-              <Row stack label="Sistem verisi yenileme">
+              <Row stack dotColor="#f59e0b" label="Sistem verisi yenileme">
                 <Seg
                   alignStart={narrow}
                   value={settings.statsMs}
@@ -1187,6 +1766,7 @@ const SettingsPage = React.memo(function SettingsPage({
               <Row
                 first
                 stack
+                dotColor="#38bdf8"
                 label="İlk kurulum ve ipuçları"
                 sub="Bağlantı, widget özelleştirme ve medya kontrolleri rehberini istediğiniz zaman yeniden açabilirsiniz."
               >
@@ -1205,6 +1785,7 @@ const SettingsPage = React.memo(function SettingsPage({
               <Row
                 first
                 stack
+                dotColor="#a855f7"
                 label="Kayıtlı Makrolar"
                 sub={`${macrosCount} makro hazır. Çoklu tuş ve akış makrolarını buradan düzenleyin veya durdurun.`}
               >

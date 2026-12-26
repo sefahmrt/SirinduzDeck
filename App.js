@@ -22,9 +22,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 
 import { Pressable } from './src/components/Press';
+import { GlassCardSheen } from './src/components/LiquidGlass';
 import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
 import { VolumeSlider, MediaProgress, MarqueeText, LyricsBox, SpotifyListModal } from './src/components/MediaControls';
 
@@ -108,6 +110,7 @@ function buildDeviceProfilePayload(curSettings, curTabs, curMacros) {
   delete layoutRest.theme;
   delete layoutRest.customAccent;
   delete layoutRest.customBase;
+  delete layoutRest.liquidGlass;
   return {
     layout: {
       ...layoutRest,
@@ -118,6 +121,7 @@ function buildDeviceProfilePayload(curSettings, curTabs, curMacros) {
       id: s.theme || 'system',
       customAccent: s.customAccent || null,
       customBase: s.customBase || null,
+      liquidGlass: Boolean(s.liquidGlass),
     },
   };
 }
@@ -154,6 +158,7 @@ function extractDeviceProfileState(profile, fallbackSettings, fallbackTabs, fall
     }
     if ('customAccent' in rawTheme) nextSettingsInput.customAccent = rawTheme.customAccent;
     if ('customBase' in rawTheme) nextSettingsInput.customBase = rawTheme.customBase;
+    if ('liquidGlass' in rawTheme) nextSettingsInput.liquidGlass = Boolean(rawTheme.liquidGlass);
   }
 
   const nextSettings = mergeSettings(nextSettingsInput);
@@ -183,6 +188,49 @@ const LYRICS_H = 112;
 const LAZY_PROFILES = ['focus', 'launcher', 'corner_arc', 'bottom_sheet', 'header_bar', 'carousel_strip', 'control_center', 'corner_stack', 'free_bubble'];
 const POP_PROFILES = ['launcher', 'corner_arc', 'bottom_sheet', 'header_bar', 'carousel_strip', 'control_center', 'corner_stack', 'free_bubble'];
 const MC_PLAY = require('./img/mc_play.png');
+
+function withAlpha(color, alpha) {
+  const s = String(color || '').trim();
+  const hex = /^#?([0-9a-f]{6})/i.exec(s);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+  if (rgb) {
+    return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
+  }
+  return `rgba(56,189,248,${alpha})`;
+}
+
+const AmbientGlassBackdrop = React.memo(function AmbientGlassBackdrop({ bg, accent, isLight }) {
+  const topGlow = withAlpha(accent, isLight ? 0.14 : 0.2);
+  const midTint = withAlpha(accent, isLight ? 0.04 : 0.06);
+  const baseMid = withAlpha(bg, 0);
+  const cornerGlow = isLight ? 'rgba(148,163,184,0.16)' : 'rgba(56,122,196,0.14)';
+  const edgeGlow = withAlpha(accent, isLight ? 0.09 : 0.12);
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <LinearGradient
+        pointerEvents="none"
+        colors={[topGlow, midTint, baseMid, cornerGlow]}
+        locations={[0, 0.3, 0.62, 1]}
+        start={{ x: 0.05, y: 0 }}
+        end={{ x: 0.95, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={[baseMid, baseMid, edgeGlow]}
+        locations={[0, 0.56, 1]}
+        start={{ x: 0, y: 0.2 }}
+        end={{ x: 1, y: 0.85 }}
+        style={StyleSheet.absoluteFill}
+      />
+    </View>
+  );
+});
 
 function placeholderIcon(media, big) {
   const src = media.source || '';
@@ -552,7 +600,8 @@ function usePress(item, onAction, bounce = 0, downScale = 0.94) {
 }
 
 const Tile = React.memo(function Tile({ item, onAction, width }) {
-  const { C, RED, s, shape, classicUi } = useTheme();
+  const { C, RED, s, shape, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
   const { scale, handlers } = usePress(item, onAction, shape.skin === 'spider' ? 12 : 0, classicUi ? 0.96 : 0.94);
   const tint = tintOf(item, RED, classicUi ? C.title : C.text);
   const hasTint = Boolean(item.danger || item.color);
@@ -565,16 +614,35 @@ const Tile = React.memo(function Tile({ item, onAction, width }) {
         ? skinPress(shape.skin, scale)
         : { transform: [{ scale }] };
 
+  const glassTileBorder =
+    glassOn && !item.accent && !item.danger
+      ? {
+          borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+          borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+          borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+          borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+          shadowColor: isLight ? '#0F172A' : '#000000',
+          shadowOpacity: isLight ? 0.06 : 0.34,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 5 },
+          elevation: 4,
+        }
+      : null;
+
   return (
     <Animated.View
       style={[
         s.tile,
         { width },
+        glassTileBorder,
         pressAnim,
         item.accent && (kitStyle ? kitStyle.accent : s.tileAccent),
         item.danger && (kitStyle ? kitStyle.danger : s.tileDanger),
       ]}
     >
+      {glassOn && !shape.pixel && shape.skin !== 'spider' && !isKit(shape.skin) ? (
+        <GlassCardSheen radius={shape.tile} isDark={!isLight} />
+      ) : null}
       {shape.skin === 'spider' ? <SpiderTexture kind={item.danger ? 'danger' : item.accent ? 'accent' : 'tile'} seed={item.id} w={width} h={100} /> : null}
       {isKit(shape.skin) ? <SkinTexture kind={item.danger ? 'danger' : item.accent ? 'accent' : 'tile'} w={width} h={100} press={scale} /> : null}
       {shape.pixel ? <PixelTexture kind={item.danger ? 'redstone' : item.accent ? 'grass' : 'stone'} seed={item.id} w={width} h={100} /> : null}
@@ -582,18 +650,16 @@ const Tile = React.memo(function Tile({ item, onAction, width }) {
         <View
           style={[
             s.tileIcon,
-            shape.iconFill && {
+            shape.iconFill && !classicUi && {
               backgroundColor: item.accent
                 ? 'rgba(255,255,255,0.22)'
                 : hasTint
                   ? tint + '20'
-                  : classicUi
-                    ? C.accentSoft
-                    : C.subtle,
+                  : C.subtle,
             },
           ]}
         >
-          <Icon item={item} size={shape.tileLayout === 'row' ? 23 : classicUi ? 24 : 26} color={item.accent ? C.onAccent : tint} />
+          <Icon item={item} size={shape.tileLayout === 'row' ? 23 : 26} color={item.accent ? C.onAccent : tint} />
         </View>
         <Text style={[s.tileLabel, item.accent && { color: C.onAccent }]} numberOfLines={2}>
           {item.label}
@@ -604,22 +670,44 @@ const Tile = React.memo(function Tile({ item, onAction, width }) {
   );
 });
 
-const RoundBtn = React.memo(function RoundBtn({ item, onAction, size = 48, primary = false, style }) {
-  const { C, RED, s, shape, classicUi } = useTheme();
-  const { scale, handlers } = usePress(item, onAction, 0, classicUi ? 0.95 : 0.94);
+const RoundBtn = React.memo(function RoundBtn({ item, onAction, size = 48, primary = false, borderless = false, glassCircle = false, iconSize, style }) {
+  const { C, RED, s, shape, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
+  const useGlassCircle = glassOn && glassCircle;
+  const effectiveBorderless = useGlassCircle ? false : borderless;
+  const { scale, handlers } = usePress(item, onAction, 0, effectiveBorderless ? 0.9 : classicUi ? 0.95 : 0.94);
   const tint = tintOf(item, RED, classicUi ? C.title : C.text);
-  const img = primary && shape.pixel;
+  const img = primary && shape.pixel && !effectiveBorderless;
+  const glassCircleStyle = useGlassCircle
+    ? {
+        backgroundColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.12)',
+        borderWidth: 1,
+        borderTopColor: isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.5)',
+        borderLeftColor: isLight ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.32)',
+        borderRightColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.16)',
+        borderBottomColor: isLight ? 'rgba(15,23,42,0.18)' : 'rgba(255,255,255,0.22)',
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.14 : 0.44,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 6 },
+        elevation: 6,
+      }
+    : null;
+
   return (
     <Animated.View
       style={[
-        s.round,
-        { width: size, height: size, borderRadius: size * shape.btn, transform: [{ scale }] },
-        primary && s.roundPrimary,
+        !effectiveBorderless && s.round,
+        { width: size, height: size, borderRadius: useGlassCircle ? size / 2 : size * shape.btn, transform: [{ scale }] },
+        primary && !effectiveBorderless && !useGlassCircle && s.roundPrimary,
+        useGlassCircle && glassCircleStyle,
+        effectiveBorderless && { backgroundColor: 'transparent', borderWidth: 0, marginHorizontal: 5 },
         img && { backgroundColor: 'transparent', borderWidth: 0, overflow: 'hidden' },
         style,
       ]}
     >
-      {isKit(shape.skin) ? <SkinTexture kind="button" w={size} h={size} press={scale} /> : null}
+      {useGlassCircle ? <GlassCardSheen radius={size / 2} isDark={!isLight} /> : null}
+      {!effectiveBorderless && isKit(shape.skin) ? <SkinTexture kind="button" w={size} h={size} press={scale} /> : null}
       <Pressable style={s.fill} {...handlers} hitSlop={6}>
         {img ? (
           <>
@@ -627,7 +715,11 @@ const RoundBtn = React.memo(function RoundBtn({ item, onAction, size = 48, prima
             <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} pointerEvents="none" />
           </>
         ) : null}
-        <Icon item={item} size={Math.round(size * 0.45)} color={img ? '#ffffff' : primary ? C.onAccent : tint} />
+        <Icon
+          item={item}
+          size={iconSize || Math.round(size * (effectiveBorderless ? 0.62 : 0.45))}
+          color={img ? '#ffffff' : effectiveBorderless || useGlassCircle ? tint : primary ? C.onAccent : tint}
+        />
       </Pressable>
     </Animated.View>
   );
@@ -885,7 +977,7 @@ function AppInner({
   tabsLoaded,
   onSaveTabs,
 }) {
-  const { C, ACCENT, RED, s, shape, railActive, classicUi } = useTheme();
+  const { C, ACCENT, RED, s, shape, railActive, classicUi, isLight } = useTheme();
   const r = useResponsive();
   const [pageKey, setPageKey] = useState('home');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2463,10 +2555,158 @@ function AppInner({
     };
   }, [pageKey, portrait, isControlSubPage, allPages]);
 
+  const [pageFadeAnim] = useState(() => new Animated.Value(1));
+  const [pageSlideX] = useState(() => new Animated.Value(0));
+  const [pageSlideY] = useState(() => new Animated.Value(0));
+  const prevPageKeyRef = useRef(pageKey);
+  const pageAnimRef = useRef(null);
+
+  const classicTabOrder = useMemo(
+    () => ['home', 'media', 'controls_hub', ...controlCategories.map((c) => c.key), 'search', 'prefs'],
+    [controlCategories]
+  );
+
+  useEffect(() => {
+    const prevKey = prevPageKeyRef.current;
+    prevPageKeyRef.current = pageKey;
+    if (!classicUi || prevKey === pageKey) {
+      if (pageAnimRef.current) {
+        pageAnimRef.current.stop();
+        pageAnimRef.current = null;
+      }
+      pageFadeAnim.setValue(1);
+      pageSlideX.setValue(0);
+      pageSlideY.setValue(0);
+      return undefined;
+    }
+
+    const resolveRank = (k) => {
+      if (portrait) {
+        if (k === 'home') return 0;
+        if (k === 'media') return 1;
+        if (k === 'prefs') return 3;
+        return 2;
+      }
+      const idx = classicTabOrder.indexOf(k);
+      return idx >= 0 ? idx : 0;
+    };
+
+    const prevRank = resolveRank(prevKey);
+    const nextRank = resolveRank(pageKey);
+    const dir =
+      nextRank === prevRank
+        ? classicTabOrder.indexOf(pageKey) >= classicTabOrder.indexOf(prevKey)
+          ? 1
+          : -1
+        : nextRank > prevRank
+          ? 1
+          : -1;
+
+    if (pageAnimRef.current) {
+      pageAnimRef.current.stop();
+      pageAnimRef.current = null;
+    }
+    pageFadeAnim.stopAnimation();
+    pageSlideX.stopAnimation();
+    pageSlideY.stopAnimation();
+
+    pageFadeAnim.setValue(0.35);
+    if (portrait) {
+      pageSlideX.setValue(dir * 12);
+      pageSlideY.setValue(0);
+    } else {
+      pageSlideX.setValue(0);
+      pageSlideY.setValue(dir * 10);
+    }
+
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const anim = Animated.parallel([
+        Animated.timing(pageFadeAnim, {
+          toValue: 1,
+          duration: 150,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(portrait ? pageSlideX : pageSlideY, {
+          toValue: 0,
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
+      pageAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (pageAnimRef.current === anim) {
+          pageAnimRef.current = null;
+        }
+        if (finished && !cancelled) {
+          pageFadeAnim.setValue(1);
+          pageSlideX.setValue(0);
+          pageSlideY.setValue(0);
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (pageAnimRef.current) {
+        pageAnimRef.current.stop();
+        pageAnimRef.current = null;
+      }
+    };
+  }, [pageKey, classicUi, portrait, classicTabOrder, pageFadeAnim, pageSlideX, pageSlideY]);
+
   const renderClassicMedia = () => {
     const isYtActive = Boolean(ytVideoId);
+    const glassOn = Boolean(C.isLiquidGlass);
+    const glassRim = glassOn
+      ? {
+          borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.38)',
+          borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.24)',
+          borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.14)',
+          borderBottomColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
+        }
+      : null;
+
+    const spotifyListPill = isSpotifyPlaying ? (
+      <Pressable
+        onPress={openSpotifyList}
+        hitSlop={6}
+        style={[
+          {
+            flexDirection: 'row',
+            alignItems: 'center',
+            height: 34,
+            paddingHorizontal: 14,
+            borderRadius: 999,
+            backgroundColor: C.card,
+            borderWidth: 1,
+            borderColor: C.hairline,
+            overflow: glassOn ? 'hidden' : 'visible',
+          },
+          glassRim,
+          glassOn
+            ? {
+                shadowColor: isLight ? '#0F172A' : '#000000',
+                shadowOpacity: isLight ? 0.08 : 0.34,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 4,
+              }
+            : null,
+        ]}
+      >
+        {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+        <Ionicons name="list" size={16} color={C.title} />
+        <Text style={{ color: C.title, fontSize: 13, fontWeight: '600', marginLeft: 6 }}>Liste</Text>
+      </Pressable>
+    ) : null;
+
     if (isYtActive) {
-      const maxYtH = clamp(safeNpH - (hVol ? 225 : 150), 96, hVol ? 210 : 190);
+      const maxYtH = clamp(safeNpH - (hVol ? 235 : 150), 96, hVol ? 210 : 190);
       const maxYtWByH = Math.round(maxYtH * (16 / 9));
       const baseYtW = clamp(Math.min(contentW - 36, maxYtWByH), 170, 440);
       const baseYtH = Math.round(baseYtW * (9 / 16));
@@ -2475,7 +2715,14 @@ function AppInner({
 
       return (
         <View
-          style={{ flex: 1, padding: 14 }}
+          style={{
+            flex: 1,
+            paddingHorizontal: r.isShortLandscape ? 16 : 22,
+            paddingTop: 6,
+            paddingBottom: portrait ? 96 : 16,
+            alignItems: 'center',
+            justifyContent: ytFullscreen ? 'center' : 'space-between',
+          }}
           onLayout={(e) => {
             const nh = Math.round(e.nativeEvent.layout.height);
             if (nh > 0 && nh !== npH) setNpH(nh);
@@ -2483,17 +2730,18 @@ function AppInner({
         >
           <View
             style={{
-              flex: 1,
+              width: ytW,
+              height: ytH,
+              borderRadius: 20,
               backgroundColor: C.card,
-              borderRadius: 16,
-              borderWidth: 1,
-              borderColor: C.hairline,
-              padding: 16,
-              alignItems: 'center',
-              justifyContent: ytFullscreen ? 'center' : 'space-between',
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 14 },
+              shadowOpacity: isLight ? 0.16 : 0.48,
+              shadowRadius: 24,
+              elevation: 14,
             }}
           >
-            <View style={{ width: ytW, height: ytH, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
+            <View style={[{ width: ytW, height: ytH, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }, glassRim]}>
               <YoutubeLiveArtSlot
                 mediaInfo={media}
                 width={ytW}
@@ -2503,175 +2751,291 @@ function AppInner({
                 style={{ width: ytW, height: ytH }}
               />
             </View>
-            {!ytFullscreen && (
-              <View style={{ width: '100%', maxWidth: 520, alignItems: 'center' }}>
-                <Text style={[s.trackTitle, { fontSize: r.fs(19, 16, 22), fontWeight: '700', letterSpacing: -0.3, textAlign: 'center', marginBottom: 2 }]} numberOfLines={1}>
-                  {media.title}
-                </Text>
-                <Text style={[s.trackArtist, { fontSize: r.fs(13.5, 12, 15), textAlign: 'center' }]} numberOfLines={1}>
-                  {media.artist}
-                </Text>
-                <View style={{ width: '100%', marginTop: 6 }}>
-                  <MediaProgress
-                    position={media.position}
-                    duration={media.duration}
-                    isPlaying={media.isPlaying}
-                    trackKey={`${media.title}|${media.artist}`}
-                    fetchedAt={media.fetchedAt}
-                    onSeek={seekTo}
-                  />
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 6 }}>
-                  <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={48} style={s.npBtn} />
-                  <RoundBtn
-                    item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                    onAction={onAction}
-                    size={64}
-                    primary
-                    style={{ marginHorizontal: 18 }}
-                  />
-                  <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={48} style={s.npBtn} />
-                </View>
-                <View style={{ width: '100%', marginTop: 10 }}>
-                  <VolumeSlider horizontal serverUrl={serverUrl} />
-                </View>
-              </View>
-            )}
           </View>
+          {!ytFullscreen && (
+            <View style={{ width: '100%', maxWidth: 460, alignItems: 'center' }}>
+              <Text style={[s.trackTitle, { fontSize: r.fs(22, 19, 24), fontWeight: '700', letterSpacing: -0.4, textAlign: 'center', marginBottom: 3 }]} numberOfLines={1}>
+                {media.title}
+              </Text>
+              <Text style={[s.trackArtist, { fontSize: r.fs(14.5, 13.5, 15.5), textAlign: 'center' }]} numberOfLines={1}>
+                {media.artist}
+              </Text>
+              <View style={{ width: '100%', marginTop: 12 }}>
+                <MediaProgress
+                  position={media.position}
+                  duration={media.duration}
+                  isPlaying={media.isPlaying}
+                  trackKey={`${media.title}|${media.artist}`}
+                  fetchedAt={media.fetchedAt}
+                  onSeek={seekTo}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 10 }}>
+                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+                <RoundBtn
+                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                  onAction={onAction}
+                  size={66}
+                  iconSize={glassOn ? 32 : 42}
+                  borderless
+                  glassCircle
+                  style={{ marginHorizontal: 24 }}
+                />
+                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+              </View>
+              <View style={{ width: '100%', marginTop: 4 }}>
+                <VolumeSlider horizontal serverUrl={serverUrl} />
+              </View>
+            </View>
+          )}
         </View>
       );
     }
 
     const landSplit = !hVol;
+    const glowOuter = Math.round(artFull * 1.48);
+    const glowMid = Math.round(artFull * 1.18);
+    const glowAlt = Math.round(artFull * 1.12);
+
+    const artworkStage = (
+      <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: glowOuter,
+            height: glowOuter,
+            borderRadius: 999,
+            backgroundColor: ACCENT,
+            opacity: isLight ? 0.06 : 0.08,
+          }}
+        />
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: glowMid,
+            height: glowMid,
+            borderRadius: 999,
+            backgroundColor: ACCENT,
+            opacity: isLight ? 0.07 : 0.11,
+            transform: [{ translateX: -14 }, { translateY: -10 }],
+          }}
+        />
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: glowAlt,
+            height: glowAlt,
+            borderRadius: 999,
+            backgroundColor: isLight ? C.sub : '#60A5FA',
+            opacity: isLight ? 0.05 : 0.07,
+            transform: [{ translateX: 16 }, { translateY: 14 }],
+          }}
+        />
+        <Animated.View
+          style={{
+            width: artSize,
+            height: artSize,
+            borderRadius: 24,
+            backgroundColor: C.card,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 18 },
+            shadowOpacity: isLight ? 0.18 : 0.55,
+            shadowRadius: 28,
+            elevation: 16,
+          }}
+        >
+          <Animated.View
+            style={[
+              {
+                width: artSize,
+                height: artSize,
+                borderRadius: 24,
+                overflow: 'hidden',
+                backgroundColor: C.key,
+                borderWidth: 1,
+                borderColor: C.hairline,
+              },
+              glassRim,
+            ]}
+          >
+            {media.artwork ? (
+              <Animated.Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
+            ) : (
+              <Animated.View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+                <Ionicons name={placeholderIcon(media, true)} size={Math.round(artFull * 0.42)} color={ACCENT} />
+              </Animated.View>
+            )}
+          </Animated.View>
+        </Animated.View>
+      </View>
+    );
+
+    const inlineLyrics = (
+      <>
+        <Animated.View style={{ height: lyricsGap }} />
+        <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
+          {hasLyrics && !lyricsFullscreenVisible ? (
+            <LyricsBox
+              lyrics={lyrics}
+              position={media.position}
+              fetchedAt={media.fetchedAt}
+              isPlaying={media.isPlaying}
+              trackKey={lyricKey}
+              onPress={openLyricsFullscreen}
+            />
+          ) : null}
+        </Animated.View>
+      </>
+    );
+
     return (
       <View
-        style={{ flex: 1, padding: 14 }}
+        style={{
+          flex: 1,
+          paddingHorizontal: landSplit ? (r.isShortLandscape ? 18 : 26) : 22,
+          paddingTop: landSplit ? landPadV : 4,
+          paddingBottom: portrait ? 96 : Math.max(14, landPadV),
+          flexDirection: landSplit ? 'row' : 'column',
+          alignItems: 'center',
+          justifyContent: landSplit ? 'center' : 'space-between',
+        }}
         onLayout={(e) => {
           const nh = Math.round(e.nativeEvent.layout.height);
           if (nh > 0 && nh !== npH) setNpH(nh);
         }}
       >
-        <View
-          style={{
-            flex: 1,
-            backgroundColor: C.card,
-            borderRadius: 16,
-            borderWidth: 1,
-            borderColor: C.hairline,
-            paddingHorizontal: r.isShortLandscape ? 14 : 18,
-            paddingVertical: landSplit ? landPadV : r.isShortLandscape ? 14 : 18,
-            flexDirection: landSplit ? 'row' : 'column',
-            alignItems: 'center',
-            justifyContent: landSplit ? 'center' : 'space-between',
-          }}
-        >
-          <View
-            style={{
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: landSplit ? Math.max(180, artFull + 12) : '100%',
-              alignSelf: landSplit ? 'stretch' : undefined,
-            }}
-          >
-            <Animated.View style={{ width: artSize, height: artSize, borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: C.hairline }}>
-              {media.artwork ? (
-                <Animated.Image source={{ uri: media.artwork }} style={{ width: artSize, height: artSize, backgroundColor: C.key }} />
-              ) : (
-                <Animated.View style={{ width: artSize, height: artSize, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
-                  <Ionicons name={placeholderIcon(media, true)} size={Math.round(artFull * 0.42)} color={ACCENT} />
-                </Animated.View>
-              )}
-            </Animated.View>
-
-            <Animated.View style={{ height: lyricsGap }} />
-            <Animated.View style={{ height: lyricsH, overflow: 'hidden', width: '100%', justifyContent: 'center' }}>
-              {hasLyrics && !lyricsFullscreenVisible ? (
-                <LyricsBox
-                  lyrics={lyrics}
-                  position={media.position}
-                  fetchedAt={media.fetchedAt}
-                  isPlaying={media.isPlaying}
-                  trackKey={lyricKey}
-                  onPress={openLyricsFullscreen}
-                />
-              ) : null}
-            </Animated.View>
+        {!landSplit && spotifyListPill ? (
+          <View style={{ width: '100%', maxWidth: 460, flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 4, zIndex: 4 }}>
+            {spotifyListPill}
           </View>
+        ) : null}
 
-          <View
-            style={
-              landSplit
-                ? { flex: 1, marginLeft: 20, justifyContent: 'center', alignSelf: 'stretch' }
-                : { width: '100%', maxWidth: 460 }
-            }
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
+        {landSplit ? (
+          <>
+            <View
+              style={{
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: Math.max(180, artFull + 16),
+                alignSelf: 'stretch',
+              }}
+            >
+              {artworkStage}
+              {inlineLyrics}
+            </View>
+
+            <View style={{ flex: 1, marginLeft: 28, justifyContent: 'center', alignSelf: 'stretch', maxWidth: 520 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flex: 1, minWidth: 0, marginRight: spotifyListPill ? 12 : 0 }}>
+                  <MarqueeText
+                    text={media.title}
+                    style={[s.trackTitle, { fontSize: r.fs(23, 20, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 3 }]}
+                    speed={38}
+                    gap={40}
+                    align="left"
+                  />
+                  <MarqueeText
+                    text={media.artist}
+                    style={[s.trackArtist, { fontSize: r.fs(14.5, 13.5, 15.5) }]}
+                    speed={34}
+                    gap={36}
+                    align="left"
+                  />
+                </View>
+                {spotifyListPill}
+              </View>
+
+              <View style={{ marginTop: r.isShortLandscape ? 10 : 16, marginBottom: r.isShortLandscape ? 4 : 8 }}>
+                <MediaProgress
+                  position={media.position}
+                  duration={media.duration}
+                  isPlaying={media.isPlaying}
+                  trackKey={`${media.title}|${media.artist}`}
+                  fetchedAt={media.fetchedAt}
+                  onSeek={seekTo}
+                />
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 4 : 10 }}>
+                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+                <RoundBtn
+                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                  onAction={onAction}
+                  size={66}
+                  iconSize={glassOn ? 32 : 42}
+                  borderless
+                  glassCircle
+                  style={{ marginHorizontal: 26 }}
+                />
+                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={52} iconSize={glassOn ? 24 : 30} borderless glassCircle />
+              </View>
+
+              <View style={{ marginTop: r.isShortLandscape ? 6 : 10 }}>
+                <VolumeSlider horizontal serverUrl={serverUrl} />
+              </View>
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={{ flex: 1, width: '100%', maxWidth: 460, alignItems: 'center', justifyContent: 'center' }}>
+              {artworkStage}
+
+              <View style={{ width: '100%', alignItems: 'center', marginTop: 18 }}>
                 <MarqueeText
                   text={media.title}
-                  style={[s.trackTitle, { fontSize: r.fs(landSplit ? 22 : 21, 17, 25), fontWeight: '700', letterSpacing: -0.3, marginBottom: 2 }]}
+                  style={[s.trackTitle, { fontSize: r.fs(23, 21, 24), fontWeight: '700', letterSpacing: -0.4, marginBottom: 4 }]}
                   speed={38}
                   gap={40}
-                  align={landSplit || isSpotifyPlaying ? 'left' : 'center'}
+                  align="center"
                 />
                 <MarqueeText
                   text={media.artist}
-                  style={[s.trackArtist, { fontSize: r.fs(14, 13, 16) }]}
+                  style={[s.trackArtist, { fontSize: r.fs(14.5, 14, 15.5) }]}
                   speed={34}
                   gap={36}
-                  align={landSplit || isSpotifyPlaying ? 'left' : 'center'}
+                  align="center"
                 />
               </View>
-              {isSpotifyPlaying ? (
-                <Pressable
-                  onPress={openSpotifyList}
-                  hitSlop={6}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    height: 36,
-                    paddingHorizontal: 13,
-                    borderRadius: 999,
-                    backgroundColor: C.subtle,
-                    borderWidth: 1,
-                    borderColor: C.hairline,
-                    marginLeft: 10,
-                  }}
-                >
-                  <Ionicons name="list" size={16} color={ACCENT} />
-                  <Text style={{ color: C.title, fontSize: 12, fontWeight: '600', marginLeft: 6 }}>Liste</Text>
-                </Pressable>
-              ) : null}
+
+              {inlineLyrics}
             </View>
 
-            <View style={{ marginTop: r.isShortLandscape ? 8 : 12, marginBottom: r.isShortLandscape ? 4 : 8 }}>
-              <MediaProgress
-                position={media.position}
-                duration={media.duration}
-                isPlaying={media.isPlaying}
-                trackKey={`${media.title}|${media.artist}`}
-                fetchedAt={media.fetchedAt}
-                onSeek={seekTo}
-              />
-            </View>
+            <View style={{ width: '100%', maxWidth: 460 }}>
+              <View style={{ marginTop: 6, marginBottom: 4 }}>
+                <MediaProgress
+                  position={media.position}
+                  duration={media.duration}
+                  isPlaying={media.isPlaying}
+                  trackKey={`${media.title}|${media.artist}`}
+                  fetchedAt={media.fetchedAt}
+                  onSeek={seekTo}
+                />
+              </View>
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: r.isShortLandscape ? 4 : 8 }}>
-              <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={48} style={s.npBtn} />
-              <RoundBtn
-                item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
-                onAction={onAction}
-                size={64}
-                primary
-                style={{ marginHorizontal: 20 }}
-              />
-              <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={48} style={s.npBtn} />
-            </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginVertical: 10 }}>
+                <RoundBtn item={B('prev', 'Önceki', 'play-back')} onAction={onAction} size={54} iconSize={glassOn ? 24 : 32} borderless glassCircle />
+                <RoundBtn
+                  item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+                  onAction={onAction}
+                  size={68}
+                  iconSize={glassOn ? 32 : 44}
+                  borderless
+                  glassCircle
+                  style={{ marginHorizontal: 28 }}
+                />
+                <RoundBtn item={B('next', 'Sonraki', 'play-forward')} onAction={onAction} size={54} iconSize={glassOn ? 24 : 32} borderless glassCircle />
+              </View>
 
-            <View style={{ marginTop: r.isShortLandscape ? 6 : 10 }}>
-              <VolumeSlider horizontal serverUrl={serverUrl} />
+              <View style={{ marginTop: 6 }}>
+                <VolumeSlider horizontal serverUrl={serverUrl} />
+              </View>
             </View>
-          </View>
-        </View>
+          </>
+        )}
+
         <SpotifyListModal
           visible={listOpen}
           onClose={() => setListOpen(false)}
@@ -2694,9 +3058,9 @@ function AppInner({
       else if (!classicUi && scrubMenu) right = 42;
       else if (!classicUi && ((lp === 'corner_arc' && arcCorner === 'br') || lp === 'corner_stack')) right = 16 + TRIG + 10;
 
-      if (classicUi && portrait) bottom += 60;
+      if (classicUi && portrait) bottom += 84;
       else if (!classicUi && lp === 'touchbar') bottom += itemH + 14;
-      if (showMini) bottom += classicUi ? 66 : miniCompact ? 68 : 74;
+      if (showMini) bottom += classicUi ? 68 : miniCompact ? 68 : 74;
     } else {
       if (!classicUi && scrubMenu) right = 42;
       else if (!classicUi && ((lp === 'corner_arc' && arcCorner === 'br') || lp === 'corner_stack')) right = 16 + TRIG + 10;
@@ -2735,7 +3099,7 @@ function AppInner({
     if (pageKey === 'home') {
       return (
         <View
-          style={{ flex: 1 }}
+          style={{ flex: 1, paddingBottom: classicUi && portrait && !overlayHomeChrome ? 84 : 0 }}
           onTouchStart={onHomeTouchStart}
           onTouchMove={onHomeTouchMove}
           onTouchEnd={onHomeTouchEnd}
@@ -2773,22 +3137,24 @@ function AppInner({
 
     if (pageKey === 'prefs') {
       return (
-        <SettingsPage
-          settings={settings}
-          update={updateSettings}
-          connected={connected}
-          stats={stats}
-          serverUrl={serverUrl}
-          onResetAll={resetSettings}
-          showToast={showToast}
-          onOpenOnboarding={onOpenOnboarding}
-          macrosCount={macros.length}
-          onOpenMacroStudio={() => setMacroOpen(true)}
-          onStopMacro={async () => {
-            await stopMacro();
-            showToast('Makro durduruldu');
-          }}
-        />
+        <View style={{ flex: 1, paddingBottom: classicUi && portrait ? (showMini ? 156 : 84) : 0 }}>
+          <SettingsPage
+            settings={settings}
+            update={updateSettings}
+            connected={connected}
+            stats={stats}
+            serverUrl={serverUrl}
+            onResetAll={resetSettings}
+            showToast={showToast}
+            onOpenOnboarding={onOpenOnboarding}
+            macrosCount={macros.length}
+            onOpenMacroStudio={() => setMacroOpen(true)}
+            onStopMacro={async () => {
+              await stopMacro();
+              showToast('Makro durduruldu');
+            }}
+          />
+        </View>
       );
     }
 
@@ -3007,25 +3373,46 @@ function AppInner({
 
     if (pageKey === 'time') {
       return (
-        <TimerView
-          timer={timer}
-          setMode={setMode}
-          toggleTimer={toggleTimer}
-          resetTimer={resetTimer}
-          onAction={onAction}
-          RoundBtn={RoundBtn}
-        />
+        <View style={{ flex: 1, paddingBottom: classicUi && portrait ? (showMini ? 156 : 84) : 0 }}>
+          <TimerView
+            timer={timer}
+            setMode={setMode}
+            toggleTimer={toggleTimer}
+            resetTimer={resetTimer}
+            onAction={onAction}
+            RoundBtn={RoundBtn}
+          />
+        </View>
       );
     }
 
     if (pageKey === 'search') {
+      const glassOn = Boolean(C.isLiquidGlass);
       const q = query.trim().toLocaleLowerCase('tr');
       const results = q
         ? Object.values(ALL_ITEMS).filter((it) => it.label.toLocaleLowerCase('tr').includes(q))
         : recents.map((id) => ALL_ITEMS[id]).filter(Boolean);
       return (
         <View style={{ flex: 1 }}>
-          <View style={[s.searchBox, classicUi && { marginTop: 10 }]}>
+          <View
+            style={[
+              s.searchBox,
+              classicUi && { marginTop: 10 },
+              glassOn && {
+                overflow: 'hidden',
+                borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+                borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+                borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+                borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+                shadowColor: isLight ? '#0F172A' : '#000000',
+                shadowOpacity: isLight ? 0.06 : 0.28,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 4,
+              },
+            ]}
+          >
+            {glassOn ? <GlassCardSheen radius={classicUi ? 999 : Math.min(shape.tile, 16)} isDark={!isLight} /> : null}
             <Ionicons name="search" size={16} color={C.sub} />
             <TextInput
               style={s.searchInput}
@@ -3181,7 +3568,7 @@ function AppInner({
       )}
 
       {toast ? (
-        <View style={[s.toast, classicUi && { bottom: portrait ? 78 : 22 }]} pointerEvents="none">
+        <View style={[s.toast, classicUi && { bottom: portrait ? 92 : 22 }]} pointerEvents="none">
           <Text style={s.toastText}>{toast}</Text>
         </View>
       ) : null}
@@ -3384,22 +3771,22 @@ function AppInner({
       <View
         style={{
           height: 62,
-          marginHorizontal: 12,
+          marginHorizontal: 14,
           marginBottom: 8,
           paddingHorizontal: 10,
           flexDirection: 'row',
           alignItems: 'center',
           backgroundColor: C.card,
-          borderRadius: 16,
+          borderRadius: 20,
           borderWidth: 1,
           borderColor: C.hairline,
         }}
       >
         <Pressable style={s.miniInfo} onPress={() => goPage('media')}>
           {media.artwork ? (
-            <Image source={{ uri: media.artwork }} style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: C.key }} />
+            <Image source={{ uri: media.artwork }} style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: C.key }} />
           ) : (
-            <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: C.key, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}>
+            <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: C.key, borderWidth: 1, borderColor: C.hairline, justifyContent: 'center', alignItems: 'center' }}>
               <Ionicons name={placeholderIcon(media, false)} size={22} color={ACCENT} />
             </View>
           )}
@@ -3431,6 +3818,7 @@ function AppInner({
         onTouchStart={resetDimTimer}
       >
         <StatusBar hidden />
+        {C.isLiquidGlass ? <AmbientGlassBackdrop bg={C.bg} accent={ACCENT} isLight={isLight} /> : null}
 
         {!portrait && !overlayHomeChrome && (
           <ClassicSidebar
@@ -3440,6 +3828,7 @@ function AppInner({
             onToggleLabels={() => setUi({ railLabels: settings.ui.railLabels === false })}
             onSelect={goPage}
             onNewTab={openNewTab}
+            connected={connected}
           />
         )}
 
@@ -3476,7 +3865,15 @@ function AppInner({
               if (nh !== contentH) setContentH(nh);
             }}
           >
-            <View style={{ flex: 1 }}>{renderContent()}</View>
+            <Animated.View
+              style={{
+                flex: 1,
+                opacity: pageFadeAnim,
+                transform: [{ translateX: pageSlideX }, { translateY: pageSlideY }],
+              }}
+            >
+              {renderContent()}
+            </Animated.View>
             {undoBanner}
             {overlayHomeChrome ? (
               miniStrip ? (
@@ -3484,12 +3881,18 @@ function AppInner({
                   pointerEvents={chromePE}
                   onTouchStart={keepHomeChromeAlive}
                   style={[
-                    { position: 'absolute', left: 0, right: 0, bottom: portrait ? 62 : 0, zIndex: 42 },
+                    { position: 'absolute', left: 0, right: 0, bottom: portrait ? 82 : 0, zIndex: 42 },
                     chromeBottomStyle,
                   ]}
                 >
                   {miniStrip}
                 </Animated.View>
+              ) : null
+            ) : portrait ? (
+              miniStrip ? (
+                <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 82, zIndex: 42 }}>
+                  {miniStrip}
+                </View>
               ) : null
             ) : (
               miniStrip
@@ -3497,7 +3900,9 @@ function AppInner({
           </View>
 
           {portrait && !overlayHomeChrome && (
-            <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
+            <View pointerEvents="box-none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 45 }}>
+              <ClassicBottomBar activeKey={pageKey} onSelect={handleClassicBottomSelect} />
+            </View>
           )}
 
           {overlayHomeChrome && (
@@ -3539,7 +3944,7 @@ function AppInner({
                   pointerEvents={chromePE}
                   onTouchStart={keepHomeChromeAlive}
                   style={[
-                    { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48 },
+                    { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 48, flexDirection: 'row' },
                     chromeLeftStyle,
                   ]}
                 >
@@ -3550,6 +3955,7 @@ function AppInner({
                     onToggleLabels={() => setUi({ railLabels: settings.ui.railLabels === false })}
                     onSelect={goPage}
                     onNewTab={openNewTab}
+                    connected={connected}
                   />
                 </Animated.View>
               )}
@@ -3581,6 +3987,7 @@ function AppInner({
       onTouchStart={resetDimTimer}
     >
       <StatusBar hidden />
+      {C.isLiquidGlass ? <AmbientGlassBackdrop bg={C.bg} accent={ACCENT} isLight={isLight} /> : null}
       {shape.pixel ? <PixelBackground /> : null}
       {shape.skin === 'spider' ? <SpiderBackground /> : null}
       {shape.skin === 'spider' ? <SpiderOverlay /> : null}
@@ -4200,22 +4607,23 @@ function makeStyles(base, tileH) {
     content: { flex: 1 },
     contentPad: { paddingTop: 8 },
 
-    grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: 14 },
-    gridFlat: { paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: 14 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: classicUi ? 104 : 14 },
+    gridFlat: { paddingHorizontal: GRID_PAD - shape.gap / 2, paddingBottom: classicUi ? 104 : 14 },
     tile: {
-      height: rowTiles ? Math.round(tileH * 0.7) : classicUi ? Math.max(88, tileH - 6) : tileH,
+      height: rowTiles ? Math.round(tileH * 0.7) : classicUi ? Math.max(108, tileH + 4) : tileH,
       margin: shape.gap / 2,
       backgroundColor: classicUi ? C.card : C.key,
-      ...box(classicUi ? 14 : shape.tile),
+      ...box(shape.tile),
       overflow: 'hidden',
     },
     tileFill: {
       flex: 1,
       width: '100%',
       flexDirection: rowTiles ? 'row' : 'column',
-      justifyContent: rowTiles ? 'flex-start' : 'center',
-      alignItems: 'center',
-      paddingHorizontal: rowTiles ? 10 : 6,
+      justifyContent: rowTiles ? 'flex-start' : classicUi ? 'space-between' : 'center',
+      alignItems: rowTiles ? 'center' : classicUi ? 'flex-start' : 'center',
+      paddingHorizontal: rowTiles ? 10 : classicUi ? 14 : 6,
+      paddingVertical: classicUi && !rowTiles ? 14 : 0,
     },
     tileAccent: shape.pixel
       ? { backgroundColor: 'rgba(63,122,31,0.88)' }
@@ -4228,25 +4636,34 @@ function makeStyles(base, tileH) {
         ? { backgroundColor: 'rgba(10,3,8,0.94)' }
         : { backgroundColor: 'rgba(255,69,58,0.12)', borderColor: 'rgba(255,69,58,0.38)' },
     tileIcon: {
-      width: rowTiles ? 40 : classicUi ? 42 : tileH < 100 ? 42 : 48,
-      height: rowTiles ? 40 : classicUi ? 42 : tileH < 100 ? 42 : 48,
-      borderRadius: classicUi ? 12 : (rowTiles ? 40 : tileH < 100 ? 42 : 48) * shape.icon,
+      width: rowTiles ? 40 : classicUi ? 30 : tileH < 100 ? 42 : 48,
+      height: rowTiles ? 40 : classicUi ? 30 : tileH < 100 ? 42 : 48,
+      borderRadius: (rowTiles ? 40 : classicUi ? 30 : tileH < 100 ? 42 : 48) * shape.icon,
       justifyContent: 'center',
-      alignItems: 'center',
+      alignItems: classicUi && !rowTiles ? 'flex-start' : 'center',
     },
     tileLabel: {
       color: classicUi ? C.title : C.text,
-      fontSize: shape.font || shape.caps ? 11 : 12.5,
-      fontWeight: '600',
-      marginTop: rowTiles ? 0 : 7,
+      fontSize: shape.font || shape.caps ? 11 : classicUi ? 13 : 12.5,
+      fontWeight: classicUi ? '700' : '600',
+      letterSpacing: classicUi ? -0.2 : 0,
+      marginTop: rowTiles || classicUi ? 0 : 7,
       marginLeft: rowTiles ? 8 : 0,
-      paddingHorizontal: 4,
-      textAlign: rowTiles ? 'left' : 'center',
+      paddingHorizontal: classicUi ? 0 : 4,
+      textAlign: rowTiles || classicUi ? 'left' : 'center',
       flexShrink: 1,
       ...font,
       ...caps,
     },
-    repeatDot: { position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: 999, backgroundColor: C.dim },
+    repeatDot: {
+      position: 'absolute',
+      top: classicUi ? 14 : 8,
+      right: classicUi ? 14 : 8,
+      width: classicUi ? 6 : 5,
+      height: classicUi ? 6 : 5,
+      borderRadius: 999,
+      backgroundColor: C.dim,
+    },
     emptyText: { color: C.dim, fontSize: 13.5, padding: 18, textAlign: 'center', ...font },
 
     round: {
@@ -4275,12 +4692,15 @@ function makeStyles(base, tileH) {
       marginVertical: 10,
       backgroundColor: C.card,
       overflow: 'hidden',
-      ...box(classicUi ? 16 : Math.min(shape.card, 24)),
+      ...box(classicUi ? shape.card : Math.min(shape.card, 24)),
     },
     artCol: { width: 240, alignItems: 'center', justifyContent: 'center' },
     lyricsBox: { height: '100%', width: '100%', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
     lyricSide: { color: C.sub, fontSize: 11, opacity: 0.55, textAlign: 'center', width: '100%', ...font },
     lyricCur: { color: C.text, fontSize: 18, fontWeight: '800', textAlign: 'center', marginVertical: 4, width: '100%', ...font },
+    lyricCurClassic: { color: C.title, fontSize: 15, lineHeight: 21, fontWeight: '600', textAlign: 'center', marginBottom: 4, width: '100%', ...font },
+    lyricNextClassic: { color: C.sub, fontSize: 13.5, lineHeight: 19, opacity: 0.62, textAlign: 'center', marginTop: 2, width: '100%', ...font },
+    lyricNextDimClassic: { color: C.sub, fontSize: 13.5, lineHeight: 19, opacity: 0.42, textAlign: 'center', marginTop: 2, width: '100%', ...font },
     artworkContainer: classicUi
       ? {}
       : {
@@ -4320,6 +4740,21 @@ function makeStyles(base, tileH) {
       borderColor: ACCENT,
     },
     timeSmall: { color: C.sub, fontSize: 12, minWidth: 36, textAlign: 'center', fontVariant: ['tabular-nums'] },
+    progressColClassic: { width: '100%' },
+    progressTouchClassic: { width: '100%', height: 38, justifyContent: 'center' },
+    progressBgClassic: { height: 11, borderRadius: 999, backgroundColor: C.track, overflow: 'hidden' },
+    progressFillClassic: { height: '100%', backgroundColor: C.title, borderRadius: 999 },
+    thumbClassic: {
+      position: 'absolute',
+      left: 0,
+      top: 12,
+      width: 14,
+      height: 14,
+      borderRadius: 7,
+      backgroundColor: C.title,
+    },
+    progressTimeRowClassic: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: -4 },
+    timeClassic: { color: C.sub, fontSize: 12, fontWeight: '500', fontVariant: ['tabular-nums'] },
     npControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 8, marginBottom: 16 },
     npBtn: { backgroundColor: 'transparent', borderWidth: 0 },
     npBtnPrimary: classicUi
@@ -4340,8 +4775,8 @@ function makeStyles(base, tileH) {
       alignSelf: 'stretch',
       paddingVertical: 10,
       paddingHorizontal: 8,
-      backgroundColor: classicUi ? C.bg : C.card,
-      ...box(classicUi ? 14 : Math.min(shape.card, 20)),
+      backgroundColor: C.card,
+      ...box(classicUi ? 20 : Math.min(shape.card, 20)),
       marginRight: 16,
       justifyContent: 'space-between',
     },
@@ -4349,14 +4784,23 @@ function makeStyles(base, tileH) {
       flexDirection: 'row',
       alignItems: 'center',
       alignSelf: 'stretch',
-      paddingVertical: 5,
-      paddingHorizontal: 12,
-      backgroundColor: classicUi ? C.bg : C.card,
-      ...box(classicUi ? 14 : Math.min(shape.card, 20)),
+      paddingVertical: classicUi ? 10 : 5,
+      paddingHorizontal: classicUi ? 16 : 12,
+      backgroundColor: C.card,
+      ...box(classicUi ? 20 : Math.min(shape.card, 20)),
     },
     volTrackTouchHor: { flex: 1, height: 38, justifyContent: 'center' },
-    volTrackBgHor: { height: 5, borderRadius: shape.card === 0 ? 0 : 999, backgroundColor: C.track, overflow: 'hidden' },
-    volTrackFillHor: { height: '100%', backgroundColor: ACCENT, borderRadius: shape.card === 0 ? 0 : 999 },
+    volTrackBgHor: {
+      height: classicUi ? 13 : 5,
+      borderRadius: shape.card === 0 ? 0 : 999,
+      backgroundColor: C.track,
+      overflow: 'hidden',
+    },
+    volTrackFillHor: {
+      height: '100%',
+      backgroundColor: classicUi ? C.title : ACCENT,
+      borderRadius: shape.card === 0 ? 0 : 999,
+    },
     volThumbHor: {
       position: 'absolute',
       left: 0,
@@ -4377,20 +4821,20 @@ function makeStyles(base, tileH) {
       position: 'relative',
     },
     volTrackBgVert: {
-      width: 5,
+      width: classicUi ? 12 : 5,
       height: '100%',
       borderRadius: shape.card === 0 ? 0 : 999,
       backgroundColor: C.track,
       overflow: 'hidden',
       justifyContent: 'flex-end',
       position: 'absolute',
-      left: (36 - 5) / 2,
+      left: (36 - (classicUi ? 12 : 5)) / 2,
       top: 0,
       bottom: 0,
     },
     volTrackFillVert: {
       width: '100%',
-      backgroundColor: ACCENT,
+      backgroundColor: classicUi ? C.title : ACCENT,
       borderRadius: shape.card === 0 ? 0 : 999,
       position: 'absolute',
       bottom: 0,
@@ -4431,7 +4875,7 @@ function makeStyles(base, tileH) {
       marginBottom: 12,
       padding: 18,
       backgroundColor: C.card,
-      ...box(classicUi ? 18 : Math.min(shape.card, 22)),
+      ...box(classicUi ? shape.card : Math.min(shape.card, 22)),
     },
     timerLeft: { flex: 1 },
     timerText: { color: C.title, fontSize: 56, fontWeight: '300', fontVariant: ['tabular-nums'], ...font },
@@ -4454,12 +4898,12 @@ function makeStyles(base, tileH) {
     searchBox: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 44,
+      height: classicUi ? 46 : 44,
       marginHorizontal: GRID_PAD,
-      marginBottom: 8,
-      paddingHorizontal: 14,
+      marginBottom: classicUi ? 10 : 8,
+      paddingHorizontal: classicUi ? 16 : 14,
       backgroundColor: classicUi ? C.card : C.key,
-      ...box(classicUi ? 12 : Math.min(shape.tile, 16)),
+      ...box(classicUi ? 999 : Math.min(shape.tile, 16)),
     },
     searchInput: { flex: 1, color: C.text, fontSize: 15, marginLeft: 10, paddingVertical: 0, ...font },
     sectionLabel: {
@@ -4971,8 +5415,8 @@ export default function App() {
   const scheme = useColorScheme();
   const isClassicUi = Boolean(settings.ui && settings.ui.layoutProfile === 'klasik');
   const base = useMemo(
-    () => buildTheme(settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase),
-    [settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase]
+    () => buildTheme(settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase, Boolean(settings.liquidGlass)),
+    [settings.theme, settings.customAccent, scheme, isClassicUi, settings.customBase, settings.liquidGlass]
   );
   const tileH = { compact: 90, normal: 106, large: 124 }[settings.ui.tileSize] || 106;
   const uiScale = settings.ui.scale || 1;

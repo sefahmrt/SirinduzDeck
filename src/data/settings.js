@@ -107,6 +107,7 @@ export const DEFAULT_SETTINGS = {
   theme: 'system',
   customAccent: null,
   customBase: null,
+  liquidGlass: false,
   startPage: 'home',
   autoHideHomeChrome: true,
   autoArrangeWidgets: true,
@@ -192,6 +193,7 @@ export function mergeSettings(saved) {
     theme: legacyAccent ? 'dark' : THEMES[s.theme] ? s.theme : d.theme,
     customAccent: /^#[0-9a-f]{6}$/i.test(s.customAccent || '') ? s.customAccent.toLowerCase() : legacyAccent || null,
     customBase: /^#[0-9a-f]{6}$/i.test(s.customBase || '') ? s.customBase.toLowerCase() : null,
+    liquidGlass: Boolean(s.liquidGlass),
     shortcut: {
       type: sc.type === 'open_target' ? 'open_target' : sc.type === 'macro' ? 'macro' : 'cmd',
       target: typeof sc.target === 'string' ? sc.target.slice(0, 500) : '',

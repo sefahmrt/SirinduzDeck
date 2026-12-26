@@ -10,7 +10,9 @@ import {
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { MarqueeText } from './MarqueeText';
+import { GlassCardSheen } from './LiquidGlass';
 import { useTheme, surface } from '../themes/theme';
 import { getAudioMixer, setAppAudio } from '../utils/api';
 import { useResponsive, clamp } from '../utils/responsive';
@@ -130,11 +132,17 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
     return Math.round(t * 100);
   };
 
+  const glassOn = Boolean(C.isLiquidGlass);
+  const glassFillColors = isLight
+    ? ['rgba(255,255,255,0.5)', 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.84)', 'rgba(255,255,255,0.38)', 'rgba(255,255,255,0.16)'];
+
   return (
     <View
       style={[styles.vertCapsule, capsuleStyle, { width: capsuleW }]}
       onStartShouldSetResponder={() => true}
     >
+      {glassOn ? <GlassCardSheen radius={classicUi ? 20 : Math.min(shape.card, 20)} isDark={!isLight} /> : null}
       <Ionicons
         name="volume-high"
         size={18}
@@ -204,28 +212,48 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
           }
         }}
       >
-        <View pointerEvents="none" style={[styles.vertTrackBg, { backgroundColor: C.track }]}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.vertTrackBg,
+            classicUi ? styles.vertTrackBgClassic : null,
+            { backgroundColor: C.track },
+          ]}
+        >
           <View
             style={[
               styles.vertTrackFill,
               {
                 height: fillH,
-                backgroundColor: app.muted ? C.dim : ACCENT,
+                overflow: 'hidden',
+                backgroundColor: app.muted ? C.dim : classicUi ? C.title : ACCENT,
+              },
+            ]}
+          >
+            {glassOn && !app.muted ? (
+              <LinearGradient
+                pointerEvents="none"
+                colors={glassFillColors}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+          </View>
+        </View>
+        {!classicUi ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.vertThumb,
+              {
+                top: thumbTop,
+                borderRadius: THUMB * shape.btn,
+                borderColor: borderCol,
               },
             ]}
           />
-        </View>
-        <View
-          pointerEvents="none"
-          style={[
-            styles.vertThumb,
-            {
-              top: thumbTop,
-              borderRadius: THUMB * shape.btn,
-              borderColor: borderCol,
-            },
-          ]}
-        />
+        ) : null}
       </View>
 
       <Ionicons
@@ -297,11 +325,17 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
     return Math.round(t * 100);
   };
 
+  const glassOn = Boolean(C.isLiquidGlass);
+  const glassFillColors = isLight
+    ? ['rgba(255,255,255,0.5)', 'rgba(255,255,255,0.1)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.84)', 'rgba(255,255,255,0.38)', 'rgba(255,255,255,0.16)'];
+
   return (
     <View
-      style={[styles.horCapsule, capsuleStyle]}
+      style={[styles.horCapsule, classicUi ? styles.horCapsuleClassic : null, capsuleStyle]}
       onStartShouldSetResponder={() => true}
     >
+      {glassOn ? <GlassCardSheen radius={classicUi ? 20 : Math.min(shape.card, 20)} isDark={!isLight} /> : null}
       <Pressable
         onPress={() => onMuteToggle(app)}
         hitSlop={4}
@@ -400,28 +434,48 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
           }
         }}
       >
-        <View pointerEvents="none" style={[styles.horTrackBg, { backgroundColor: C.track }]}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.horTrackBg,
+            classicUi ? styles.horTrackBgClassic : null,
+            { backgroundColor: C.track },
+          ]}
+        >
           <View
             style={[
               styles.horTrackFill,
               {
                 width: fillW,
-                backgroundColor: app.muted ? C.dim : ACCENT,
+                overflow: 'hidden',
+                backgroundColor: app.muted ? C.dim : classicUi ? C.title : ACCENT,
+              },
+            ]}
+          >
+            {glassOn && !app.muted ? (
+              <LinearGradient
+                pointerEvents="none"
+                colors={glassFillColors}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+          </View>
+        </View>
+        {!classicUi ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.horThumb,
+              {
+                left: thumbLeft,
+                borderRadius: THUMB * shape.btn,
+                borderColor: borderCol,
               },
             ]}
           />
-        </View>
-        <View
-          pointerEvents="none"
-          style={[
-            styles.horThumb,
-            {
-              left: thumbLeft,
-              borderRadius: THUMB * shape.btn,
-              borderColor: borderCol,
-            },
-          ]}
-        />
+        ) : null}
       </View>
 
       <Ionicons
@@ -578,13 +632,29 @@ export default function AudioMixerBar({
     applyMixerResult(res);
   }, [applyMixerResult]);
 
+  const glassOn = Boolean(C.isLiquidGlass);
   const capsuleStyle = useMemo(
     () => ({
       backgroundColor: C.card,
-      ...surface(theme, Math.min(shape.card, classicUi ? 16 : 20)),
+      ...surface(theme, classicUi ? 20 : Math.min(shape.card, 20)),
       ...(classicUi ? { borderWidth: 1, borderColor: C.hairline } : null),
+      ...(glassOn
+        ? {
+            overflow: 'hidden',
+            borderWidth: 1,
+            borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+            borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+            borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+            borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+            shadowColor: isLight ? '#0F172A' : '#000000',
+            shadowOpacity: isLight ? 0.1 : 0.38,
+            shadowRadius: 14,
+            shadowOffset: { width: 0, height: 6 },
+            elevation: 6,
+          }
+        : null),
     }),
-    [theme, classicUi, C.card, C.hairline, shape.card]
+    [theme, classicUi, glassOn, isLight, C.card, C.hairline, shape.card]
   );
 
   const slideOffset = useMemo(
@@ -853,6 +923,10 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
   },
+  vertTrackBgClassic: {
+    width: 11,
+    left: (TRACK_TOUCH_W - 11) / 2,
+  },
   vertTrackFill: {
     width: '100%',
     borderRadius: 999,
@@ -893,6 +967,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     width: '100%',
   },
+  horCapsuleClassic: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
   horLeftGroup: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -925,6 +1003,9 @@ const styles = StyleSheet.create({
     height: 5,
     borderRadius: 999,
     overflow: 'hidden',
+  },
+  horTrackBgClassic: {
+    height: 11,
   },
   horTrackFill: {
     height: '100%',

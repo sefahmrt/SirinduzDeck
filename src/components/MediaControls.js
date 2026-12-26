@@ -13,7 +13,9 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
+import { GlassCardSheen } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { fetchJson } from '../utils/api';
 import { useResponsive } from '../utils/responsive';
@@ -56,7 +58,8 @@ function createVolumePanResponder() {
 }
 
 export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false, serverUrl }) {
-  const { C, s } = useTheme();
+  const { C, s, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
   const [span, setSpan] = useState(180);
   const [p] = useState(() => new Animated.Value(0.5));
   const [pan] = useState(createVolumePanResponder);
@@ -267,11 +270,54 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
     [p, span]
   );
 
+  const glassCapsuleStyle = glassOn
+    ? {
+        overflow: 'hidden',
+        borderWidth: 1,
+        borderTopColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.34)',
+        borderLeftColor: isLight ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)',
+        borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.12)',
+        borderBottomColor: isLight ? 'rgba(15,23,42,0.15)' : 'rgba(255,255,255,0.2)',
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.08 : 0.34,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 5 },
+        elevation: 5,
+      }
+    : null;
+
+  const glassTrackBorder = glassOn
+    ? {
+        borderWidth: 1,
+        borderColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.16)',
+      }
+    : null;
+
+  const glassFillColors = isLight
+    ? ['rgba(255,255,255,0.52)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.88)', 'rgba(255,255,255,0.42)', 'rgba(255,255,255,0.18)'];
+
+  const glassThumbStyle = glassOn
+    ? {
+        backgroundColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(225,232,244,0.92)',
+        borderWidth: 1,
+        borderTopColor: '#ffffff',
+        borderLeftColor: 'rgba(255,255,255,0.9)',
+        borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.35)',
+        borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(0,0,0,0.35)',
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.18 : 0.45,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 4,
+      }
+    : null;
+
   if (horizontal) {
     return (
       <>
         <View
-          style={s.volRow}
+          style={[s.volRow, glassCapsuleStyle]}
           ref={containerRef}
           collapsable={false}
           onStartShouldSetResponder={() => true}
@@ -280,7 +326,8 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
           onResponderMove={handleOuterMove}
           onResponderRelease={handleOuterRelease}
         >
-          <Ionicons name="volume-low" size={20} color={C.sub} style={{ marginRight: 10 }} />
+          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+          <Ionicons name="volume-low" size={20} color={C.sub} style={{ marginRight: classicUi ? 12 : 10 }} />
           <View
             style={s.volTrackTouchHor}
             onLayout={(e) => {
@@ -289,12 +336,39 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
             }}
             {...pan.panHandlers}
           >
-            <View style={s.volTrackBgHor} pointerEvents="none">
-              <Animated.View style={[s.volTrackFillHor, { width: fillSize }]} />
+            <View style={[s.volTrackBgHor, glassTrackBorder]} pointerEvents="none">
+              <Animated.View style={[s.volTrackFillHor, { width: fillSize, overflow: 'hidden' }]}>
+                {glassOn ? (
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={glassFillColors}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 0, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+              </Animated.View>
             </View>
-            <Animated.View style={[s.volThumbHor, { transform: [{ translateX: thumbX }] }]} pointerEvents="none" />
+            {!classicUi || glassOn ? (
+              <Animated.View
+                style={[
+                  s.volThumbHor,
+                  glassThumbStyle,
+                  { transform: [{ translateX: thumbX }] },
+                ]}
+                pointerEvents="none"
+              />
+            ) : null}
           </View>
-          <Ionicons name="volume-high" size={20} color={C.sub} style={{ marginLeft: 10 }} />
+          <Ionicons name="volume-high" size={classicUi ? 22 : 20} color={C.sub} style={{ marginLeft: classicUi ? 12 : 10 }} />
+          {classicUi ? (
+            <Ionicons
+              name={mixerVisible ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color={C.sub}
+              style={{ marginLeft: 10 }}
+            />
+          ) : null}
         </View>
         <AudioMixerBar
           visible={mixerVisible}
@@ -310,7 +384,7 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
   return (
     <>
       <View
-        style={s.volCol}
+        style={[s.volCol, glassCapsuleStyle]}
         ref={containerRef}
         collapsable={false}
         onStartShouldSetResponder={() => true}
@@ -319,6 +393,7 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
         onResponderMove={handleOuterMove}
         onResponderRelease={handleOuterRelease}
       >
+        {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
         <Ionicons name="volume-high" size={18} color={C.sub} style={{ marginBottom: 4 }} />
         <View
           style={s.volTrackTouchVert}
@@ -328,10 +403,29 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
           }}
           {...pan.panHandlers}
         >
-          <View style={s.volTrackBgVert} pointerEvents="none">
-            <Animated.View style={[s.volTrackFillVert, { height: fillSize }]} />
+          <View style={[s.volTrackBgVert, glassTrackBorder]} pointerEvents="none">
+            <Animated.View style={[s.volTrackFillVert, { height: fillSize, overflow: 'hidden' }]}>
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={glassFillColors}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </Animated.View>
           </View>
-          <Animated.View style={[s.volThumbVert, { transform: [{ translateY: thumbY }] }]} pointerEvents="none" />
+          {!classicUi || glassOn ? (
+            <Animated.View
+              style={[
+                s.volThumbVert,
+                glassThumbStyle,
+                { transform: [{ translateY: thumbY }] },
+              ]}
+              pointerEvents="none"
+            />
+          ) : null}
         </View>
         <Ionicons name="volume-low" size={18} color={C.sub} style={{ marginTop: 4 }} />
       </View>
@@ -347,7 +441,8 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
 });
 
 export const MediaProgress = React.memo(function MediaProgress({ position, duration, isPlaying, trackKey, fetchedAt, onSeek }) {
-  const { s } = useTheme();
+  const { C, s, classicUi, isLight } = useTheme();
+  const glassOn = Boolean(C.isLiquidGlass);
   const [width, setWidth] = useState(0);
   const [shown, setShown] = useState(0);
   const p = useRef(new Animated.Value(0)).current;
@@ -482,12 +577,88 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
   ).current;
 
   const safeW = Math.max(1, width);
+  const thumbSize = glassOn ? 20 : classicUi ? 14 : THUMB;
   const fillX = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [-safeW, 0] }), [p, safeW]);
   const thumbX = useMemo(
-    () => p.interpolate({ inputRange: [0, 1], outputRange: [-THUMB / 2, safeW - THUMB / 2] }),
-    [p, safeW]
+    () => p.interpolate({ inputRange: [0, 1], outputRange: [-thumbSize / 2, safeW - thumbSize / 2] }),
+    [p, safeW, thumbSize]
   );
-  const thumbScale = useMemo(() => thumb.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }), [thumb]);
+  const thumbScale = useMemo(
+    () => thumb.interpolate({ inputRange: [0, 1], outputRange: [glassOn ? 0.92 : 0.4, glassOn ? 1.12 : 1] }),
+    [thumb, glassOn]
+  );
+
+  const glassTrackBorder = glassOn
+    ? {
+        borderWidth: 1,
+        borderColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.18)',
+      }
+    : null;
+
+  const glassFillColors = isLight
+    ? ['rgba(255,255,255,0.52)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']
+    : ['rgba(255,255,255,0.9)', 'rgba(255,255,255,0.44)', 'rgba(255,255,255,0.2)'];
+
+  const glassThumbStyle = glassOn
+    ? {
+        width: thumbSize,
+        height: thumbSize,
+        borderRadius: thumbSize / 2,
+        top: classicUi ? 9 : 12,
+        backgroundColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(225,232,244,0.92)',
+        borderWidth: 1,
+        borderTopColor: '#ffffff',
+        borderLeftColor: 'rgba(255,255,255,0.9)',
+        borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.35)',
+        borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(0,0,0,0.35)',
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.18 : 0.45,
+        shadowRadius: 6,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 4,
+      }
+    : null;
+
+  if (classicUi) {
+    return (
+      <View style={s.progressColClassic}>
+        <View
+          style={s.progressTouchClassic}
+          onLayout={(e) => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0 && w !== widthRef.current) setWidth(w);
+          }}
+          {...pan.panHandlers}
+        >
+          <View style={[s.progressBgClassic, glassTrackBorder]} pointerEvents="none">
+            <Animated.View style={[s.progressFillClassic, { width: '100%', overflow: 'hidden', transform: [{ translateX: fillX }] }]}>
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={glassFillColors}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 0, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </Animated.View>
+          </View>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              s.thumbClassic,
+              glassThumbStyle,
+              { opacity: glassOn ? 1 : thumb, transform: [{ translateX: thumbX }, { scale: thumbScale }] },
+            ]}
+          />
+        </View>
+        <View style={s.progressTimeRowClassic}>
+          <Text style={s.timeClassic}>{fmtTime(shown)}</Text>
+          <Text style={s.timeClassic}>{fmtTime(duration || 0)}</Text>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={s.progressRow}>
@@ -500,12 +671,26 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
         }}
         {...pan.panHandlers}
       >
-        <View style={s.progressBg} pointerEvents="none">
-          <Animated.View style={[s.progressFill, { width: '100%', transform: [{ translateX: fillX }] }]} />
+        <View style={[s.progressBg, glassTrackBorder]} pointerEvents="none">
+          <Animated.View style={[s.progressFill, { width: '100%', overflow: 'hidden', transform: [{ translateX: fillX }] }]}>
+            {glassOn ? (
+              <LinearGradient
+                pointerEvents="none"
+                colors={glassFillColors}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+          </Animated.View>
         </View>
         <Animated.View
           pointerEvents="none"
-          style={[s.thumb, { opacity: thumb, transform: [{ translateX: thumbX }, { scale: thumbScale }] }]}
+          style={[
+            s.thumb,
+            glassThumbStyle,
+            { opacity: glassOn ? 1 : thumb, transform: [{ translateX: thumbX }, { scale: thumbScale }] },
+          ]}
         />
       </View>
       <Text style={s.timeSmall}>{fmtTime(duration || 0)}</Text>
@@ -518,7 +703,7 @@ export { MarqueeText } from './MarqueeText';
 export const LyricsBox = React.memo(function LyricsBox({
   lyrics, position = 0, fetchedAt = 0, isPlaying = false, trackKey, fullscreen = false, bottomPadding = 110, isLandscape = false, onClose, onPress,
 }) {
-  const { C, ACCENT, s } = useTheme();
+  const { C, ACCENT, s, classicUi } = useTheme();
   const r = useResponsive();
   const [, setLocalTick] = useState(0);
   const [showLyricsSync, setShowLyricsSync] = useState(false);
@@ -617,11 +802,19 @@ export const LyricsBox = React.memo(function LyricsBox({
       return (
         <Animated.Text
           key={`word-${i}`}
-          style={{
-            color: active ? ACCENT : passed ? C.text : C.sub,
-            opacity: active ? wordOpacity : passed ? 0.84 : 0.58,
-            fontWeight: active ? '900' : undefined,
-          }}
+          style={
+            classicUi && !fullscreen
+              ? {
+                  color: C.title,
+                  opacity: active ? wordOpacity : passed ? 0.94 : 0.78,
+                  fontWeight: active ? '700' : '600',
+                }
+              : {
+                  color: active ? ACCENT : passed ? C.text : C.sub,
+                  opacity: active ? wordOpacity : passed ? 0.84 : 0.58,
+                  fontWeight: active ? '900' : undefined,
+                }
+          }
         >
           {word}
         </Animated.Text>
@@ -785,6 +978,41 @@ export const LyricsBox = React.memo(function LyricsBox({
           </Pressable>
         )}
       </View>
+    );
+  }
+
+  if (classicUi) {
+    const next1 = show(idx >= 0 ? idx + 1 : 0);
+    const next2 = show(idx >= 0 ? idx + 2 : 1);
+    return (
+      <Pressable
+        onPress={onPress}
+        disabled={!onPress}
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={onPress ? 'Şarkı sözlerini tam ekran aç' : undefined}
+        style={s.lyricsBox}
+      >
+        <Animated.Text style={[s.lyricCurClassic, lineTransitionStyle]} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}>
+          {currentText === '♪' ? (
+            '♪'
+          ) : (
+            <>
+              <Text style={{ color: C.title, opacity: 0.9 }}>{'♪ '}</Text>
+              {renderCurrentWords()}
+            </>
+          )}
+        </Animated.Text>
+        {next1.trim() ? (
+          <Text style={s.lyricNextClassic} numberOfLines={1}>
+            {next1}
+          </Text>
+        ) : null}
+        {next2.trim() ? (
+          <Text style={s.lyricNextDimClassic} numberOfLines={1}>
+            {next2}
+          </Text>
+        ) : null}
+      </Pressable>
     );
   }
 

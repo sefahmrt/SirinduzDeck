@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Pressable } from '../components/Press';
+import { GlassCardSheen } from '../components/LiquidGlass';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from '../themes/theme';
 import { PixelTexture } from '../themes/PixelBackground';
@@ -28,8 +29,8 @@ import { WidgetOptions, AddWidget } from '../components/WidgetEditor';
 import * as Haptics from 'expo-haptics';
 
 const wxCache = {};
-const GRID_GAP = 10;
-const GRID_PAD = 12;
+const GRID_GAP = 12;
+const GRID_PAD = 14;
 
 const slotsOverlap = (ax, ay, aw, ah, bx, by, bw, bh) =>
   ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
@@ -124,7 +125,10 @@ const DashWidget = React.memo(function DashWidget({
   id, rect, dragging, locked, haptics, scrollGet, registerUpdate,
   onDragStart, onDragMove, onDragEnd, cardStyle, editing, overlay, children,
 }) {
-  const { shape: pxShape } = useTheme();
+  const { C, shape: pxShape, classicUi: isClassic, isLight } = useTheme();
+  const hasBitmapTexture = Boolean(pxShape.pixel || pxShape.skin === 'spider' || isKit(pxShape.skin));
+  const showGlassSheen = Boolean(C.isLiquidGlass && !hasBitmapTexture);
+  const glassRadius = pxShape.pixel ? 0 : isClassic ? 20 : pxShape.card;
   const pos = useRef(new Animated.ValueXY({ x: rect.x, y: rect.y })).current;
   const scale = useRef(new Animated.Value(1)).current;
   const st = useRef({ active: false, timer: null, startX: 0, startY: 0, scroll0: 0, g: { dx: 0, dy: 0, moveY: 0 } });
@@ -231,6 +235,7 @@ const DashWidget = React.memo(function DashWidget({
       {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
       {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
       {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
+      {showGlassSheen ? <GlassCardSheen radius={glassRadius} isDark={!isLight} /> : null}
       <View {...pan.panHandlers} pointerEvents={editing ? 'box-only' : 'auto'} style={{ flex: 1, padding: innerPad }}>
         {children}
       </View>
@@ -245,7 +250,8 @@ const Home = React.memo(function Home({
   chromeAnim, chromeHidden, editBarOffset, onEditModeChange, onWidgetDragChange, onScrollReveal,
 }) {
   const appTheme = useTheme();
-  const { C, ACCENT, RED, shape, classicUi } = appTheme;
+  const { C, ACCENT, RED, shape, classicUi, isLight } = appTheme;
+  const hasBitmapTexture = Boolean(shape.pixel || shape.skin === 'spider' || isKit(shape.skin));
   const PAD = GRID_PAD;
   const GAP = GRID_GAP;
   const [editing, setEditing] = useState(false);
@@ -275,26 +281,43 @@ const Home = React.memo(function Home({
     return StyleSheet.create(scaleFonts({
       card: {
         backgroundColor: C.card,
-        ...surface(appTheme, classicUi ? 16 : shape.card),
-        padding: classicUi ? 14 : 12,
+        ...surface(appTheme, classicUi ? 20 : shape.card),
+        ...(C.isLiquidGlass && !hasBitmapTexture
+          ? {
+              borderWidth: 1,
+              borderTopColor: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.28)',
+              borderLeftColor: isLight ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.18)',
+              borderRightColor: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.14)',
+              borderBottomColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.2)',
+            }
+          : classicUi
+            ? { borderWidth: 1, borderColor: C.hairline }
+            : null),
+        padding: classicUi ? 16 : 12,
         overflow: 'hidden',
       },
       center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
       rowC: { flexDirection: 'row', alignItems: 'center' },
-      bigNum: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.4, includeFontPadding: false }),
-      num: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: false }),
-      kicker: text({ color: C.artist, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.7 }),
+      bigNum: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: false }),
+      num: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.3, includeFontPadding: false }),
+      kicker: text({ color: C.artist, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.9 }),
       subText: text({ color: C.sub, fontSize: 12.5, fontWeight: '500', fontVariant: ['tabular-nums'] }),
       tinyText: text({ color: C.artist, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'] }),
       tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 4, textAlign: 'center' }),
-      tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600', letterSpacing: 0.2 }),
-      clockSub: text({ color: C.sub, fontSize: 14, fontWeight: '600', letterSpacing: 1.4, marginTop: 4 }),
-      trackTitle: text({ color: C.title, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 }),
-      barHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-      barLabel: text({ color: C.sub, fontSize: 11.5, fontWeight: '600', flexShrink: 1, marginRight: 6 }),
-      barText: text({ color: C.title, fontSize: 11.5, fontWeight: '600', fontVariant: ['tabular-nums'] }),
+      tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600', letterSpacing: 0.3 }),
+      clockSub: text({ color: C.sub, fontSize: 13, fontWeight: '600', letterSpacing: 1.5, marginTop: 6 }),
+      trackTitle: text({ color: C.title, fontSize: 18, fontWeight: '700', letterSpacing: -0.35 }),
+      barHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+      barLabel: text({ color: C.sub, fontSize: 12, fontWeight: '600', flexShrink: 1, marginRight: 6 }),
+      barText: text({ color: C.title, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }),
+      barBadge: {
+        backgroundColor: C.subtle || C.keyHi,
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+      },
       barTrack: {
-        height: classicUi ? 5 : Math.min(shape.track, 8),
+        height: classicUi ? 8 : Math.min(shape.track, 8),
         borderRadius: shape.card === 0 ? 0 : 999,
         backgroundColor: C.track,
         overflow: 'hidden',
@@ -303,7 +326,7 @@ const Home = React.memo(function Home({
       calNum: text({ color: C.text, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: false }),
       hint: text({ color: C.dim, fontSize: 11.5, fontWeight: '500', textAlign: 'center' }),
     }, uiScale));
-  }, [appTheme, C, shape, classicUi, uiScale]);
+  }, [appTheme, C, shape, classicUi, isLight, hasBitmapTexture, uiScale]);
 
   const { order, hidden, locked } = settings.widgets;
   const autoArrange = settings.autoArrangeWidgets !== false;
@@ -766,7 +789,7 @@ const Home = React.memo(function Home({
     const tiny = curSize.w <= 0.5 && curSize.h <= 0.5;
     const btnSz = tiny ? 24 : 29;
     const round = { borderRadius: classicUi ? btnSz / 2 : btnSz * Math.max(0.15, shape.btn) };
-    const cardRadius = shape.pixel ? 0 : classicUi ? 16 : shape.card;
+    const cardRadius = shape.pixel ? 0 : classicUi ? 20 : shape.card;
     return (
       <View
         style={[
@@ -1018,7 +1041,7 @@ const Home = React.memo(function Home({
                 top: ghostFrame.y,
                 width: ghostFrame.w,
                 height: ghostFrame.h,
-                borderRadius: shape.pixel ? 0 : classicUi ? 16 : shape.card,
+                borderRadius: shape.pixel ? 0 : classicUi ? 20 : shape.card,
                 borderWidth: 1.5,
                 borderStyle: 'dashed',
                 borderColor: ACCENT,

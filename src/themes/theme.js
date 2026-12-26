@@ -8,6 +8,22 @@ const hexToRgb = (hex) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
 
+const parseColorRgb = (color) => {
+  const hex = hexToRgb(color);
+  if (hex) return hex;
+  const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(String(color || '').trim());
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+};
+
+const mixRgb = (rgb, target, t) => [
+  Math.max(0, Math.min(255, Math.round(rgb[0] + (target[0] - rgb[0]) * t))),
+  Math.max(0, Math.min(255, Math.round(rgb[1] + (target[1] - rgb[1]) * t))),
+  Math.max(0, Math.min(255, Math.round(rgb[2] + (target[2] - rgb[2]) * t))),
+];
+
+const rgbaOf = (rgb, a) => `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
+
 const luminance = (hex) => {
   const rgb = hexToRgb(hex);
   if (!rgb) return 0;
@@ -123,14 +139,14 @@ const CLASSIC = {
 const shapeOf = (o = {}) => ({ ...CLASSIC, ...o });
 
 const CLASSIC_UI_SHAPE = {
-  card: 16,
-  tile: 14,
+  card: 20,
+  tile: 20,
   btn: 0.5,
-  icon: 0.3,
+  icon: 0.32,
   iconFill: true,
   bw: 1,
   dash: false,
-  gap: 10,
+  gap: 12,
   corners: 'even',
   fx: 'classic',
   hardColor: '#000000',
@@ -139,7 +155,7 @@ const CLASSIC_UI_SHAPE = {
   rail: 'bar',
   indicator: 'side',
   tileLayout: 'stack',
-  track: 5,
+  track: 10,
   skin: null,
   pixel: false,
 };
@@ -318,15 +334,15 @@ export const THEMES = {
     'dark',
     'Beyaz (Karanlık)',
     {
-      bg: '#090B0F',
-      rail: '#101319',
-      card: '#151922',
-      key: '#1D222E',
+      bg: '#090B10',
+      rail: '#121620',
+      card: '#141822',
+      key: '#1A1F2C',
       accent: '#3B82F6',
       alpha: 'ff',
       hi: '66',
       line: '255,255,255',
-      lineA: 0.08,
+      lineA: 0.1,
       hairline: 'rgba(255,255,255,0.08)',
       text: '#E4E8F0',
       sub: '#9BA3B4',
@@ -490,8 +506,9 @@ export const BASE_COLOR_PRESETS = [
 
 export const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
 
-function enrichSurface(theme, classicUi = false) {
+function enrichSurface(theme, classicUi = false, liquidGlass = false) {
   const isLight = relLuminance(theme.C.bg) > 0.22 || luminance(theme.C.bg) > 0.55;
+  const isGlass = Boolean(liquidGlass);
   const accentFg = readableOn(theme.ACCENT);
   const accentRgb = hexToRgb(theme.ACCENT) || [10, 132, 255];
   const fallbackLine = isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.12)';
@@ -502,17 +519,46 @@ function enrichSurface(theme, classicUi = false) {
   );
   const tintRgb = theme.baseLineRgb || (isLight ? [15, 23, 42] : [255, 255, 255]);
 
+  let surfaceOverrides = null;
+  if (isGlass) {
+    const bgRgb = parseColorRgb(theme.C.bg) || (isLight ? [243, 245, 248] : [12, 16, 24]);
+    const cardBase = parseColorRgb(theme.C.card) || bgRgb;
+    const railBase = parseColorRgb(theme.C.rail) || cardBase;
+    const keyBase = parseColorRgb(theme.C.key) || cardBase;
+
+    if (isLight) {
+      surfaceOverrides = {
+        card: rgbaOf(mixRgb(cardBase, [255, 255, 255], 0.35), 0.64),
+        rail: rgbaOf(mixRgb(railBase, [255, 255, 255], 0.38), 0.7),
+        key: rgbaOf(mixRgb(keyBase, [255, 255, 255], 0.22), 0.58),
+        hairline: rgbaOf(tintRgb, 0.13),
+        line: rgbaOf(tintRgb, 0.18),
+      };
+    } else {
+      surfaceOverrides = {
+        card: rgbaOf(mixRgb(cardBase, [255, 255, 255], 0.09), 0.56),
+        rail: rgbaOf(mixRgb(railBase, [255, 255, 255], 0.08), 0.62),
+        key: rgbaOf(mixRgb(keyBase, [255, 255, 255], 0.11), 0.52),
+        hairline: rgbaOf(tintRgb, 0.16),
+        line: rgbaOf(tintRgb, 0.22),
+      };
+    }
+  }
+
   const baseEnriched = {
     ...theme,
     isLight,
+    isLiquidGlass: isGlass,
     classicUi: false,
     soundShape: theme.shape,
     C: {
       ...theme.C,
+      ...(surfaceOverrides || null),
+      isLiquidGlass: isGlass,
       subtle: `rgba(${tintRgb[0]},${tintRgb[1]},${tintRgb[2]},${isLight ? 0.045 : 0.055})`,
       subtleStrong: `rgba(${tintRgb[0]},${tintRgb[1]},${tintRgb[2]},${isLight ? 0.095 : 0.11})`,
       track: `rgba(${tintRgb[0]},${tintRgb[1]},${tintRgb[2]},${isLight ? 0.11 : 0.12})`,
-      hairline,
+      hairline: surfaceOverrides ? surfaceOverrides.hairline : hairline,
       accentFg,
       accentSoft: `rgba(${accentRgb[0]},${accentRgb[1]},${accentRgb[2]},${isLight ? 0.12 : 0.16})`,
     },
@@ -528,13 +574,17 @@ function enrichSurface(theme, classicUi = false) {
     shape: CLASSIC_UI_SHAPE,
     C: {
       ...baseEnriched.C,
-      line: hairline,
+      line: surfaceOverrides
+        ? surfaceOverrides.line
+        : theme.C.hairline
+          ? baseEnriched.C.line
+          : hairline,
       onAccent: accentFg,
     },
   };
 }
 
-export function buildTheme(id, customAccent, scheme, classicUi = false, customBase = null) {
+export function buildTheme(id, customAccent, scheme, classicUi = false, customBase = null, liquidGlass = false) {
   const base = id === 'system' ? THEMES[scheme === 'dark' ? 'dark' : 'light'] : THEMES[id] || THEMES.light;
   let resolved = base;
 
@@ -569,8 +619,8 @@ export function buildTheme(id, customAccent, scheme, classicUi = false, customBa
       },
     };
   }
-  return enrichSurface(resolved, classicUi);
+  return enrichSurface(resolved, classicUi, liquidGlass);
 }
 
-export const ThemeContext = createContext(enrichSurface(THEMES.light, false));
+export const ThemeContext = createContext(enrichSurface(THEMES.light, false, false));
 export const useTheme = () => useContext(ThemeContext);

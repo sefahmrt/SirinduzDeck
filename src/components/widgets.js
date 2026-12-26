@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
 import { Ionicons } from '@expo/vector-icons';
 import { WORLD_CITIES } from '../data/settings';
@@ -105,8 +106,8 @@ function Compact({ L, icon, title, value, unit, sub, mini, miniIcon, right, pct,
           <Text style={[st.tinyText, { alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.6}>{sub || mini}</Text>
         ) : null}
         {pct != null ? (
-          <View style={{ width: 5, flex: 1, minHeight: 8, maxHeight: Math.max(10, L.h * 0.3), marginTop: 4, borderRadius: 999, backgroundColor: C.track, justifyContent: 'flex-end', overflow: 'hidden' }}>
-            <View style={{ height: `${clamp(pct, 3, 100)}%`, borderRadius: 999, backgroundColor: col }} />
+          <View style={{ width: 7, flex: 1, minHeight: 8, maxHeight: Math.max(12, L.h * 0.32), marginTop: 6, borderRadius: 999, backgroundColor: C.track, justifyContent: 'flex-end', overflow: 'hidden' }}>
+            <View style={{ height: `${clamp(pct, 4, 100)}%`, borderRadius: 999, backgroundColor: col }} />
           </View>
         ) : null}
         {children}
@@ -123,7 +124,7 @@ function Compact({ L, icon, title, value, unit, sub, mini, miniIcon, right, pct,
 
 function Title({ text, st, color, right }) {
   return (
-    <View style={[st.rowC, { marginBottom: 4 }]}>
+    <View style={[st.rowC, { marginBottom: 8 }]}>
       <Text style={[st.kicker, { color, flex: 1, minWidth: 0 }]} numberOfLines={1}>{text}</Text>
       {right ? <Text style={[st.tinyText, { marginLeft: 8, flexShrink: 0 }]} numberOfLines={1}>{right}</Text> : null}
     </View>
@@ -141,13 +142,15 @@ function Empty({ icon, text, st, C, onPress }) {
 
 function Bar({ label, text, pct, warn, st, ACCENT, RED }) {
   return (
-    <View style={{ marginTop: 6 }}>
+    <View style={{ marginTop: 8 }}>
       <View style={st.barHead}>
         <Text style={st.barLabel} numberOfLines={1}>{label}</Text>
-        <Text style={st.barText} numberOfLines={1}>{text}</Text>
+        <View style={[st.barBadge, warn && { backgroundColor: 'rgba(239,68,68,0.16)' }]}>
+          <Text style={[st.barText, { color: warn ? RED : ACCENT }]} numberOfLines={1}>{text}</Text>
+        </View>
       </View>
       <View style={st.barTrack}>
-        <View style={{ width: `${Math.max(2, Math.min(100, pct))}%`, height: '100%', borderRadius: 999, backgroundColor: warn ? RED : ACCENT }} />
+        <View style={{ width: `${Math.max(4, Math.min(100, pct))}%`, height: '100%', borderRadius: 999, backgroundColor: warn ? RED : ACCENT }} />
       </View>
     </View>
   );
@@ -174,7 +177,7 @@ function Spark({ data, max, height, ACCENT, RED, warnAt }) {
   );
 }
 
-function RoundIcon({ icon, node, size = 44, primary, onPress, color, st, C, ACCENT, shape, label }) {
+function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, C, ACCENT, shape, label }) {
   return (
     <View style={{ alignItems: 'center' }}>
       <Pressable
@@ -186,13 +189,13 @@ function RoundIcon({ icon, node, size = 44, primary, onPress, color, st, C, ACCE
           borderRadius: size * shape.btn,
           justifyContent: 'center',
           alignItems: 'center',
-          backgroundColor: primary ? ACCENT : C.keyHi,
-          borderWidth: primary ? 0 : Math.min(shape.bw, 1),
-          borderColor: primary ? ACCENT : C.hairline || C.line,
-          opacity: pressed ? 0.72 : 1,
+          backgroundColor: primary ? ACCENT : ghost ? 'transparent' : C.keyHi,
+          borderWidth: primary || ghost ? 0 : Math.min(shape.bw, 1),
+          borderColor: primary || ghost ? 'transparent' : C.hairline || C.line,
+          opacity: pressed ? 0.65 : 1,
         })}
       >
-        {node || <Ionicons name={icon} size={Math.round(size * 0.46)} color={primary ? C.onAccent : color || C.text} />}
+        {node || <Ionicons name={icon} size={Math.round(size * (ghost ? 0.56 : 0.46))} color={primary ? C.onAccent : color || C.text} />}
       </Pressable>
       {label ? <Text style={[st.tinyLabel, { maxWidth: size + 20 }]} numberOfLines={1}>{label}</Text> : null}
     </View>
@@ -702,12 +705,12 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
   return (
     <Pressable style={{ flex: 1, justifyContent: 'space-between' }} onPress={retry}>
       <View style={st.rowC}>
-        <Ionicons name="location-sharp" size={12} color={ACCENT} />
-        <Text style={[st.kicker, { color: C.sub, marginLeft: 3, flex: 1 }]} numberOfLines={1}>{cfg.city}</Text>
+        <Ionicons name="location-sharp" size={13} color={ACCENT} />
+        <Text style={[st.kicker, { color: C.sub, marginLeft: 4, flex: 1 }]} numberOfLines={1}>{cfg.city}</Text>
       </View>
       <View style={st.rowC}>
-        <Ionicons name={info.icon} size={Math.max(18, Math.min(68, h * 0.27, w * 0.23))} color={ACCENT} />
-        <Text style={[st.bigNum, { fontSize: Math.max(18, Math.min(72, h * 0.3, w * 0.23)), marginLeft: 8, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>{data.temp}°</Text>
+        <Ionicons name={info.icon} size={Math.max(20, Math.min(64, h * 0.27, w * 0.22))} color={ACCENT} />
+        <Text style={[st.bigNum, { fontSize: Math.max(20, Math.min(68, h * 0.3, w * 0.24)), marginLeft: 10, color: C.title }]} numberOfLines={1} adjustsFontSizeToFit>{data.temp}°</Text>
       </View>
       <View>
         <Text style={st.subText} numberOfLines={1}>{info.text}{w > 240 ? ` · Hissedilen ${data.feels}°` : ''}</Text>
@@ -970,15 +973,18 @@ export const PerfWidget = React.memo(function PerfWidget({ w, h, stats, perf, pe
       ) : (
         <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start', overflow: 'hidden' }}>
           {shown.map((m) => (
-            <View key={m.id} style={{ width: `${100 / useCols}%`, height: rowH, paddingRight: 8, justifyContent: 'center' }}>
-              <Text style={st.tinyLabel2} numberOfLines={1}>{m.label}</Text>
-              <Text style={[st.bigNum, { fontSize: big, color: m.warn ? RED : C.title }]} numberOfLines={1} adjustsFontSizeToFit>
-                {m.value}
-                <Text style={{ fontSize: Math.max(9, big * 0.5), color: C.sub }}> {m.unit}</Text>
-              </Text>
-              {m.bar !== null && rowH >= 46 && (
-                <View style={[st.barTrack, { marginTop: 2 }]}>
-                  <View style={{ width: `${Math.max(2, Math.min(100, m.bar))}%`, height: '100%', backgroundColor: m.warn ? RED : ACCENT }} />
+            <View key={m.id} style={{ width: `${100 / useCols}%`, height: rowH, paddingRight: useCols > 1 ? 10 : 0, justifyContent: 'center' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: m.bar !== null && rowH >= 46 ? 5 : 2 }}>
+                <Text style={[st.barLabel, { flex: 1, marginRight: 6 }]} numberOfLines={1}>{m.label}</Text>
+                <View style={[st.barBadge, m.warn && { backgroundColor: 'rgba(239,68,68,0.16)' }]}>
+                  <Text style={[st.barText, { color: m.warn ? RED : ACCENT, fontSize: Math.max(10.5, Math.min(12.5, big * 0.52)) }]} numberOfLines={1}>
+                    {m.value}{m.unit ? `${m.unit}` : ''}
+                  </Text>
+                </View>
+              </View>
+              {m.bar !== null && rowH >= 42 && (
+                <View style={st.barTrack}>
+                  <View style={{ width: `${Math.max(4, Math.min(100, m.bar))}%`, height: '100%', borderRadius: 999, backgroundColor: m.warn ? RED : ACCENT }} />
                 </View>
               )}
             </View>
@@ -1173,8 +1179,8 @@ export const BatteryWidget = React.memo(function BatteryWidget({ w, h, stats, st
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="PİL" st={st} color={C.sub} />
       <View style={st.rowC}>
-        <View style={{ width: bw, height: 32, borderWidth: 2, borderColor: C.sub, borderRadius: 8, padding: 3 }}>
-          <View style={{ width: `${Math.max(3, Math.min(100, percent))}%`, height: '100%', borderRadius: 4, backgroundColor: low ? RED : ACCENT }} />
+        <View style={{ width: bw, height: 32, borderWidth: 2, borderColor: C.sub, borderRadius: 10, padding: 3 }}>
+          <View style={{ width: `${Math.max(4, Math.min(100, percent))}%`, height: '100%', borderRadius: 6, backgroundColor: low ? RED : ACCENT }} />
         </View>
         <View style={{ width: 4, height: 12, backgroundColor: C.sub, borderRadius: 2, marginLeft: 2 }} />
       </View>
@@ -1264,19 +1270,25 @@ export const SystemWidget = React.memo(function SystemWidget({ w, h, stats, perf
 export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape }) {
   const { iw, ih, narrow, tall } = dims(w, h);
   const column = narrow || (tall && w < 420);
-  const art = column ? Math.max(0, Math.min(iw, ih - (tall ? 112 : 70))) : Math.min(ih, iw * 0.38);
-  const radius = Math.min(shape.card, 14);
-  const btn = w < 120 ? 22 : narrow ? 30 : 38;
+  const art = column ? Math.max(0, Math.min(iw, ih - (tall ? 124 : 80))) : Math.min(ih, iw * 0.34, 88);
+  const radius = Math.min(shape.card === 0 ? 0 : 12, Math.max(8, shape.card));
+  const btn = w < 120 ? 24 : narrow ? 32 : 38;
+  const pct = media && media.duration > 0 && media.position != null ? clamp((media.position / media.duration) * 100, 0, 100) : 0;
   const L = lay(w, h);
+  const artBox = (size) =>
+    media.artwork ? (
+      <Image source={{ uri: media.artwork }} style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key }} />
+    ) : (
+      <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center' }}>
+        <Ionicons name="musical-notes" size={Math.round(size * 0.42)} color={C.dim} />
+      </View>
+    );
+  const progressBar = (marginTop = 10) => (
+    <View style={{ height: 6, borderRadius: 999, backgroundColor: C.track, overflow: 'hidden', width: '100%', marginTop }}>
+      {pct > 0 ? <View style={{ width: `${Math.max(3, pct)}%`, height: '100%', borderRadius: 999, backgroundColor: ACCENT }} /> : null}
+    </View>
+  );
   if (L.compact) {
-    const artBox = (size) =>
-      media.artwork ? (
-        <Image source={{ uri: media.artwork }} style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key }} />
-      ) : (
-        <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.hairline || C.line }}>
-          <Ionicons name="musical-notes" size={Math.round(size * 0.42)} color={C.dim} />
-        </View>
-      );
     const root = { width: '100%', height: '100%', overflow: 'hidden' };
     if (L.tier === 'micro') {
       const size = Math.max(24, L.u - 10);
@@ -1295,11 +1307,11 @@ export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTra
       const size = Math.max(28, h - 16);
       const pb = Math.max(26, Math.min(38, h - 20));
       return (
-        <View style={[root, { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 }]}>
+        <View style={[root, { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4 }]}>
           {artBox(size)}
-          <View style={{ flex: 1, minWidth: 0, marginLeft: 10, marginRight: 8 }}>
-            <Text style={[st.trackTitle, { color: C.title, fontSize: 13.5 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : 'Çalan bir şey yok'}</Text>
-            {h >= 56 ? <Text style={st.tinyText} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.artist : 'PC’de medya başlatın'}</Text> : null}
+          <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
+            <Text style={[st.trackTitle, { color: C.title, fontSize: 14 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : 'Çalan bir şey yok'}</Text>
+            {h >= 56 ? <Text style={[st.tinyText, { marginTop: 1 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.artist : 'PC’de medya başlatın'}</Text> : null}
           </View>
           <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={pb} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
         </View>
@@ -1315,32 +1327,45 @@ export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTra
     );
   }
   const controls = (
-    <View style={[st.rowC, { marginTop: column ? 6 : 10, justifyContent: column ? 'center' : 'flex-start' }]}>
-      <RoundIcon icon="play-skip-back" size={btn} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape }} />
-      <View style={{ width: 8 }} />
-      <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={btn + 6} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
-      <View style={{ width: 8 }} />
-      <RoundIcon icon="play-skip-forward" size={btn} onPress={() => onCmd('next', 'Sonraki')} {...{ st, C, ACCENT, shape }} />
+    <View style={[st.rowC, { justifyContent: 'center', gap: column ? 6 : 12 }]}>
+      <RoundIcon icon="play-skip-back" size={btn} ghost color={C.title} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape }} />
+      <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={btn + 8} primary onPress={togglePlay} {...{ st, C, ACCENT, shape }} />
+      <RoundIcon icon="play-skip-forward" size={btn} ghost color={C.title} onPress={() => onCmd('next', 'Sonraki')} {...{ st, C, ACCENT, shape }} />
     </View>
   );
+  if (column) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'space-between' }}>
+        {art >= 28 && artBox(art)}
+        <View style={{ width: '100%', minWidth: 0, marginTop: 6 }}>
+          <Text style={[st.trackTitle, { color: C.title, fontSize: 14, textAlign: 'center' }]} numberOfLines={1}>
+            {hasTrack ? media.title : 'Çalan bir şey yok'}
+          </Text>
+          {tall && (
+            <Text style={[st.subText, { marginTop: 2, textAlign: 'center' }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
+          )}
+          {tall && progressBar(8)}
+        </View>
+        <View style={{ marginTop: 6 }}>{controls}</View>
+      </View>
+    );
+  }
   return (
-    <View style={{ flex: 1, flexDirection: column ? 'column' : 'row', alignItems: 'center', justifyContent: 'center' }}>
-      {art >= 28 &&
-        (media.artwork ? (
-          <Image source={{ uri: media.artwork }} style={{ width: art, height: art, borderRadius: radius, backgroundColor: C.key }} />
-        ) : (
-          <View style={{ width: art, height: art, borderRadius: radius, backgroundColor: C.key, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: C.hairline || C.line }}>
-            <Ionicons name="musical-notes" size={art * 0.42} color={C.dim} />
-          </View>
-        ))}
-      <View style={column ? { width: '100%', minWidth: 0, marginTop: 6 } : { flex: 1, minWidth: 0, marginLeft: 14 }}>
-        <Text style={[st.trackTitle, { color: C.title, fontSize: column ? 13.5 : 18, textAlign: column ? 'center' : 'left' }]} numberOfLines={1}>
-          {hasTrack ? media.title : 'Çalan bir şey yok'}
-        </Text>
-        {(!narrow || tall) && (
-          <Text style={[st.subText, { marginTop: 2 }, column && { textAlign: 'center' }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
-        )}
+    <View style={{ flex: 1, justifyContent: 'space-between' }}>
+      <View style={st.rowC}>
+        {art >= 28 && artBox(art)}
+        <View style={{ flex: 1, minWidth: 0, marginLeft: art >= 28 ? 14 : 0 }}>
+          <Text style={[st.trackTitle, { color: C.title, fontSize: 18 }]} numberOfLines={1}>
+            {hasTrack ? media.title : 'Çalan bir şey yok'}
+          </Text>
+          <Text style={[st.subText, { marginTop: 3 }]} numberOfLines={1}>{hasTrack ? media.artist : 'PC’de bir medya başlatın'}</Text>
+        </View>
+      </View>
+      {progressBar(12)}
+      <View style={[st.rowC, { marginTop: 10, justifyContent: 'space-between' }]}>
+        <Text style={[st.tinyText, { color: C.artist }]} numberOfLines={1}>{hasTrack ? (media.isPlaying ? 'Şimdi Çalıyor' : 'Duraklatıldı') : 'Hazır'}</Text>
         {controls}
+        <View style={{ width: 64 }} />
       </View>
     </View>
   );
@@ -1548,15 +1573,15 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
       <Title text="SES" st={st} color={C.artist} />
       <View style={[st.rowC, { justifyContent: 'space-between' }]}>
         <RoundIcon icon="remove" size={btn} onPress={() => step(-5)} {...{ st, C, ACCENT, shape }} />
-        <Text style={[st.bigNum, { fontSize: Math.max(14, Math.min(tall ? 58 : 32, w * 0.18)), color: C.title, marginHorizontal: 6 }]} numberOfLines={1} adjustsFontSizeToFit>{vol === null ? '—' : vol}</Text>
+        <Text style={[st.bigNum, { fontSize: Math.max(16, Math.min(tall ? 56 : 34, w * 0.2)), color: C.title, marginHorizontal: 6 }]} numberOfLines={1} adjustsFontSizeToFit>{vol === null ? '—' : vol}</Text>
         <RoundIcon icon="add" size={btn} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape }} />
       </View>
-      <View style={{ flexDirection: 'row', height: tall ? 50 : 24, alignItems: 'flex-end' }}>
+      <View style={{ flexDirection: 'row', height: tall ? 46 : 12, alignItems: 'center' }}>
         {Array.from({ length: barCount }).map((_, i) => {
           const v = ((i + 1) * 100) / barCount;
           return (
-            <Pressable key={i} style={{ flex: 1, height: '100%', justifyContent: 'flex-end', paddingHorizontal: 1.5 }} onPress={() => set(v)}>
-              <View style={{ height: `${35 + (65 * (i + 1)) / barCount}%`, borderRadius: 3, backgroundColor: vol !== null && v <= vol ? ACCENT : C.track }} />
+            <Pressable key={i} style={{ flex: 1, height: '100%', justifyContent: 'center', paddingHorizontal: 1.5 }} onPress={() => set(v)}>
+              <View style={{ height: tall ? `${35 + (65 * (i + 1)) / barCount}%` : 8, borderRadius: 999, backgroundColor: vol !== null && v <= vol ? ACCENT : C.track }} />
             </Pressable>
           );
         })}
@@ -1617,41 +1642,47 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
   const rowTier = t === 'stripH' || t === 'wide';
   const effectiveCustomIcon = (cfg && cfg.customIcon) || (isMacro && macroObj && macroObj.customIcon) || '';
   let box;
-  if (micro) box = L.u - 12;
-  else if (t === 'stripH') box = h - 16;
-  else if (t === 'stripV') box = Math.min(w - 16, h - 46);
-  else if (t === 'wide') box = Math.min(h - 28, w * 0.34);
-  else if (t === 'tall') box = Math.min(w - 36, h * 0.46);
-  else if (t === 'large') box = Math.min(L.u * 0.5, 170);
-  else box = Math.min(64, L.u - 58);
-  box = Math.max(22, Math.round(box));
-  const boxRadius = Math.min(box * shape.btn, box / 2);
+  if (micro) box = Math.min(L.u - 16, 40);
+  else if (t === 'stripH') box = Math.min(h - 20, 40);
+  else if (t === 'stripV') box = Math.min(w - 16, 40);
+  else if (t === 'wide') box = Math.min(h - 32, 44);
+  else if (t === 'tall') box = 44;
+  else if (t === 'large') box = 52;
+  else box = 40;
+  box = Math.max(24, Math.round(box));
+  const boxRadius = shape.card === 0 ? 0 : Math.min(12, Math.round(box * 0.3));
   const iconSize = Math.round(box * 0.5);
-  const dot = micro ? 8 : 6;
+  const dot = micro ? 8 : 7;
   const showText = !micro;
-  const labelSize = t === 'large' ? 20 : t === 'wide' ? 17 : t === 'tall' ? 15 : t === 'stripV' ? 11 : t === 'stripH' ? 14 : 13;
-  const statusText = isRunningActive ? (w >= 160 && t !== 'stripV' ? 'AÇIK • DURDUR' : 'AÇIK') : toggleMode ? 'KAPALI' : '';
-  const pill = statusText && (t === 'wide' || t === 'large' || t === 'tall' || (t === 'stripH' && w >= 190) || t === 'standard') ? (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        alignSelf: rowTier ? 'center' : 'center',
-        marginTop: rowTier ? 0 : 6,
-        backgroundColor: isRunningActive ? 'rgba(34,197,94,0.22)' : C.keyHi,
-        borderColor: isRunningActive ? activeColor : C.hairline || C.line,
-        borderWidth: 1,
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        maxWidth: '100%',
-      }}
-    >
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: isRunningActive ? activeColor : C.dim }} />
-      <Text style={{ color: isRunningActive ? activeColor : C.sub, fontSize: 9.5, fontWeight: '800', marginLeft: 5 }} numberOfLines={1}>{statusText}</Text>
+  const labelSize = t === 'large' ? 19 : t === 'wide' ? 16 : t === 'tall' ? 15 : t === 'stripV' ? 11 : t === 'stripH' ? 14 : 14.5;
+  const tintBg = isRunningActive ? 'rgba(239,68,68,0.20)' : `${color}24`;
+  const statusText = isRunningActive ? (w >= 160 && t !== 'stripV' ? 'Açık • Durdur' : 'Açık') : toggleMode ? 'Kapalı' : '';
+  const subLabel = statusText || (isMacro ? 'Makro' : '');
+  const showSub = Boolean(subLabel) && !micro && t !== 'stripV' && (t !== 'stripH' || h >= 58);
+  const statusNode = showSub ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, maxWidth: '100%' }}>
+      <Ionicons
+        name={isRunningActive ? 'radio-button-on' : isMacro ? 'flash' : 'ellipse-outline'}
+        size={11}
+        color={isRunningActive ? activeColor : C.dim}
+      />
+      <Text
+        style={[
+          st.tinyText,
+          {
+            color: isRunningActive ? activeColor : C.artist,
+            fontSize: 11.5,
+            fontWeight: isRunningActive ? '700' : '500',
+            marginLeft: 5,
+          },
+        ]}
+        numberOfLines={1}
+      >
+        {subLabel}
+      </Text>
     </View>
   ) : null;
-  const cornerDot = isRunningActive && !pill ? (
+  const cornerDot = isRunningActive && !showSub ? (
     <View
       style={{
         position: 'absolute',
@@ -1669,20 +1700,43 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
       }}
     />
   ) : null;
+  const glassWell = Boolean(C.isLiquidGlass);
   const iconBox = (
     <View
-      style={{
-        width: box,
-        height: box,
-        borderRadius: boxRadius,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: isRunningActive ? 'rgba(239,68,68,0.18)' : C.keyHi,
-        borderWidth: isRunningActive ? 1.5 : Math.min(shape.bw, 1),
-        borderColor: isRunningActive ? '#ef4444' : C.hairline || C.line,
-        overflow: 'hidden',
-      }}
+      style={[
+        {
+          width: box,
+          height: box,
+          borderRadius: boxRadius,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: tintBg,
+          overflow: 'hidden',
+        },
+        glassWell && {
+          borderWidth: 1,
+          borderTopColor: 'rgba(255,255,255,0.45)',
+          borderLeftColor: 'rgba(255,255,255,0.28)',
+          borderRightColor: 'rgba(255,255,255,0.12)',
+          borderBottomColor: 'rgba(255,255,255,0.18)',
+          shadowColor: color,
+          shadowOpacity: 0.35,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: 2 },
+          elevation: 3,
+        },
+      ]}
     >
+      {glassWell ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(255,255,255,0.34)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
+          locations={[0, 0.42, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0.9, y: 0.9 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: boxRadius }]}
+        />
+      ) : null}
       {isRunningActive ? (
         <Ionicons name="stop" size={iconSize} color="#ef4444" />
       ) : effectiveCustomIcon ? (
@@ -1705,16 +1759,17 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
         {
           fontSize: labelSize,
           color: isRunningActive ? activeColor : C.title,
-          textAlign: rowTier ? 'left' : 'center',
-          fontWeight: isRunningActive ? '800' : '600',
-          marginTop: rowTier ? 0 : t === 'stripV' ? 4 : 6,
+          textAlign: t === 'stripV' ? 'center' : 'left',
+          fontWeight: '700',
+          letterSpacing: -0.2,
+          marginTop: rowTier ? 0 : t === 'stripV' ? 6 : 0,
           alignSelf: 'stretch',
         },
       ]}
       numberOfLines={t === 'wide' || t === 'large' || t === 'tall' ? 2 : 1}
       ellipsizeMode="tail"
       adjustsFontSizeToFit
-      minimumFontScale={0.7}
+      minimumFontScale={0.75}
     >
       {label}
     </Text>
@@ -1727,17 +1782,18 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
           height: '100%',
           overflow: 'hidden',
           flexDirection: rowTier ? 'row' : 'column',
-          alignItems: 'center',
-          justifyContent: rowTier ? 'flex-start' : 'center',
-          padding: micro ? 6 : t === 'stripV' ? 4 : 2,
-          opacity: pressed ? 0.65 : 1,
-          transform: [{ scale: pressed ? 0.94 : 1 }],
+          alignItems: rowTier || t === 'stripV' || micro ? 'center' : 'flex-start',
+          justifyContent: micro ? 'center' : rowTier ? 'flex-start' : t === 'stripV' ? 'center' : 'space-between',
+          padding: micro ? 4 : t === 'stripV' ? 4 : 0,
+          opacity: pressed ? 0.7 : 1,
+          transform: [{ scale: pressed ? 0.96 : 1 }],
         },
         isRunningActive && {
-          backgroundColor: 'rgba(239,68,68,0.12)',
+          backgroundColor: 'rgba(239,68,68,0.08)',
           borderRadius: Math.min(shape.card || 14, 16),
-          borderWidth: 1.5,
-          borderColor: '#ef4444',
+          borderWidth: 1,
+          borderColor: 'rgba(239,68,68,0.45)',
+          padding: micro ? 4 : 8,
         },
       ]}
       onPress={() => {
@@ -1754,15 +1810,19 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
     >
       {iconBox}
       {rowTier ? (
-        <View style={{ flex: 1, minWidth: 0, marginLeft: t === 'wide' ? 14 : 10, justifyContent: 'center', alignItems: 'flex-start' }}>
+        <View style={{ flex: 1, minWidth: 0, marginLeft: 12, justifyContent: 'center', alignItems: 'flex-start' }}>
           {labelNode}
-          {t === 'wide' || t === 'stripH' ? (pill ? <View style={{ marginTop: t === 'wide' ? 6 : 2, alignSelf: 'flex-start' }}>{pill}</View> : null) : null}
+          {statusNode}
         </View>
-      ) : (
+      ) : t === 'stripV' || micro ? (
         <>
           {labelNode}
-          {pill}
         </>
+      ) : (
+        <View style={{ width: '100%', minWidth: 0 }}>
+          {labelNode}
+          {statusNode}
+        </View>
       )}
       {cornerDot}
     </Pressable>
