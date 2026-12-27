@@ -154,6 +154,7 @@ namespace SirinduzDeckStudio.Views
                     PushStateToWeb();
                     PushBulkLogs("server", _serverLogs);
                     PushBulkLogs("expo", _expoLogs);
+                    PushServerQr();
                 }
                 else if (type == "action")
                 {
@@ -183,6 +184,7 @@ namespace SirinduzDeckStudio.Views
                         string tab = root.TryGetProperty("tab", out JsonElement t) ? t.GetString() ?? "server" : "server";
                         ClearLog(tab, notifyWeb: false);
                     }
+                    else if (action == "serverQrRefresh") PushServerQr();
                     else if (action == "copyQr")
                     {
                         string url = root.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
@@ -201,12 +203,21 @@ namespace SirinduzDeckStudio.Views
             _serverPort = port;
             _localIp = ip;
             PushStateToWeb();
+            PushServerQr();
         }
 
         public void SetServerRunning(bool running)
         {
             _serverRunning = running;
             PushStateToWeb();
+            PushServerQr();
+            if (running)
+            {
+                _ = Task.Delay(2000).ContinueWith(_ =>
+                {
+                    if (!IsDisposed && IsHandleCreated) BeginInvoke(new Action(PushServerQr));
+                });
+            }
         }
 
         public void SetExpoRunning(bool running)
@@ -297,6 +308,34 @@ namespace SirinduzDeckStudio.Views
                 developerMode = _developerMode,
                 qrUrl = _currentQrUrl,
                 qrBase64 = _qrBase64
+            });
+        }
+
+        private void PushServerQr()
+        {
+            if (!_webReady) return;
+            (bool ok, string payload, string message) = Services.StudioApiClient.BuildPairingPayload(_localIp, _serverPort);
+            string qr = string.Empty;
+            if (ok)
+            {
+                try
+                {
+                    qr = GenerateQrBase64(payload);
+                }
+                catch
+                {
+                    ok = false;
+                    payload = string.Empty;
+                    message = "QR kodu oluşturulamadı.";
+                }
+            }
+            PostToWeb(new
+            {
+                type = "serverQr",
+                ok,
+                payload,
+                qrBase64 = qr,
+                message
             });
         }
 

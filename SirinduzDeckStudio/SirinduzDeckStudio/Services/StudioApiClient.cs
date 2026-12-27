@@ -112,6 +112,19 @@ namespace SirinduzDeckStudio.Services
             }
         }
 
+        public static (bool Ok, string Payload, string Message) BuildPairingPayload(string lanIp, int port)
+        {
+            string token = (Environment.GetEnvironmentVariable("SIRINDUZ_TOKEN") ?? string.Empty).Trim();
+            if (token.Length == 0) token = (Environment.GetEnvironmentVariable("TOKEN") ?? string.Empty).Trim();
+            if (token.Length == 0) token = ReadTokenFile();
+            if (token.Length == 0 || string.IsNullOrWhiteSpace(lanIp))
+            {
+                return (false, string.Empty, "QR kodu için önce sunucuyu başlatın.");
+            }
+            string payload = $"sirinduzdeck://pair?url=http://{lanIp}:{port}&token={Uri.EscapeDataString(token)}";
+            return (true, payload, string.Empty);
+        }
+
         private string ResolveToken()
         {
             if (_tokenResolved) return _token;

@@ -17,6 +17,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { THEMES, THEME_IDS, buildTheme, getThemeDefaultAccent, isHex, useTheme } from '../themes/theme';
 import ColorPickerModal from '../components/ColorPickerModal';
+import QrScannerModal from '../components/QrScannerModal';
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
 import { SkinTexture, isKit } from '../themes/SkinKit';
@@ -403,6 +404,7 @@ const SettingsPage = React.memo(function SettingsPage({
 
   const [ipInput, setIpInput] = useState(serverUrl || '');
   const [tokenInput, setTokenInput] = useState(() => getServerToken() || '');
+  const [qrOpen, setQrOpen] = useState(false);
   const [cityQ, setCityQ] = useState('');
   const [cityRes, setCityRes] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -1040,6 +1042,18 @@ const SettingsPage = React.memo(function SettingsPage({
     await setServerUrl(normalized);
     showToast(`Sunucu adresi: ${normalized}`);
   }, [ipInput, showToast]);
+
+  const handleQrScanned = useCallback(
+    async ({ url, token }) => {
+      const savedUrl = await setServerUrl(url);
+      await setServerToken(token);
+      setIpInput(savedUrl);
+      setTokenInput(getServerToken() || '');
+      setQrOpen(false);
+      showToast('Sunucu ve token QR ile kaydedildi.');
+    },
+    [showToast]
+  );
 
   const saveServerTokenValue = useCallback(async () => {
     const saved = await setServerToken(tokenInput);
@@ -2098,7 +2112,13 @@ const SettingsPage = React.memo(function SettingsPage({
                 </View>
               </Row>
               <View style={st.rowCol}>
-                <Text style={st.label}>Sunucu IP / Adresi</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={[st.label, { flex: 1 }]}>Sunucu IP / Adresi</Text>
+                  <Pressable style={[st.btn, { flexDirection: 'row', alignItems: 'center' }]} onPress={() => setQrOpen(true)}>
+                    <Ionicons name="qr-code-outline" size={16} color={ACCENT} style={{ marginRight: 6 }} />
+                    <Text style={st.btnText}>QR ile Bağlan</Text>
+                  </Pressable>
+                </View>
                 <Text style={st.sub}>Aktif: {serverUrl}</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
                   <TextInput
@@ -2214,6 +2234,7 @@ const SettingsPage = React.memo(function SettingsPage({
             </Card>
           )}
         </ScrollView>
+        <QrScannerModal visible={qrOpen} onClose={() => setQrOpen(false)} onScanned={handleQrScanned} />
         <ColorPickerModal
           visible={pickerTarget !== null}
           initial={

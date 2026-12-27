@@ -146,3 +146,36 @@ export function subscribeServerUrl(fn) {
 
 loadSavedServerUrl();
 loadSavedServerToken();
+
+
+function readQueryParam(query, name) {
+  const parts = String(query || '').split('&');
+  for (let i = 0; i < parts.length; i += 1) {
+    const eq = parts[i].indexOf('=');
+    const key = eq >= 0 ? parts[i].slice(0, eq) : parts[i];
+    if (key === name) {
+      const val = eq >= 0 ? parts[i].slice(eq + 1) : '';
+      try {
+        return decodeURIComponent(val.replace(/\+/g, ' '));
+      } catch (e) {
+        return '';
+      }
+    }
+  }
+  return '';
+}
+
+export function parseServerPairingQr(rawData) {
+  const raw = String(rawData || '').trim();
+  if (/^exps?:\/\//i.test(raw)) {
+    return { ok: false, error: "Bu bir Expo QR kodu. Lütfen Studio'daki Sunucu QR kodunu okutun." };
+  }
+  const invalid = { ok: false, error: 'Geçersiz SirinduzDeck sunucu QR kodu.' };
+  const match = raw.match(/^sirinduzdeck:\/\/pair\?(.*)$/i);
+  if (!match) return invalid;
+  const query = match[1].split('#')[0];
+  const url = readQueryParam(query, 'url').trim();
+  const token = readQueryParam(query, 'token').trim();
+  if (!/^https?:\/\/[^\s/?#]+/i.test(url) || !token) return invalid;
+  return { ok: true, url, token };
+}

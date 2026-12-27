@@ -906,6 +906,8 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Diagnostics;
 
 public static class DeckMouse {
   [StructLayout(LayoutKind.Sequential)]
@@ -927,6 +929,12 @@ public static class DeckMouse {
   [DllImport("user32.dll", SetLastError = true)]
   static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+  [DllImport("winmm.dll")]
+  static extern uint timeBeginPeriod(uint ms);
+
+  [DllImport("winmm.dll")]
+  static extern uint timeEndPeriod(uint ms);
+
   const uint INPUT_MOUSE = 0;
   const uint MOUSEEVENTF_MOVE = 0x0001;
   const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
@@ -940,6 +948,66 @@ public static class DeckMouse {
   static readonly int INPUT_SIZE = Marshal.SizeOf(typeof(INPUT));
   static readonly INPUT[] singleInput = new INPUT[1];
   static readonly INPUT[] clickInputs = new INPUT[2];
+  static readonly object gate = new object();
+  static readonly AutoResetEvent wake = new AutoResetEvent(false);
+  static double pendX = 0;
+  static double pendY = 0;
+  static Thread pump = null;
+  const double STEP_MS = 4.0;
+  const double WINDOW_MS = 14.0;
+
+  static int Whole(double v) {
+    return (int)Math.Truncate(v);
+  }
+
+  static void FlushPending() {
+    int ix = Whole(pendX);
+    int iy = Whole(pendY);
+    if (ix != 0 || iy != 0) {
+      pendX -= ix;
+      pendY -= iy;
+      SendOne(ix, iy, 0, MOUSEEVENTF_MOVE);
+    }
+  }
+
+  static void PumpLoop() {
+    Stopwatch sw = Stopwatch.StartNew();
+    double next = 0;
+    while (true) {
+      bool idle;
+      lock (gate) {
+        idle = Math.Abs(pendX) < 1.0 && Math.Abs(pendY) < 1.0;
+      }
+      if (idle) {
+        wake.WaitOne();
+        next = sw.Elapsed.TotalMilliseconds;
+        continue;
+      }
+      double wait = next - sw.Elapsed.TotalMilliseconds;
+      if (wait > 0.5) Thread.Sleep((int)wait);
+      next = sw.Elapsed.TotalMilliseconds + STEP_MS;
+      lock (gate) {
+        double share = STEP_MS / WINDOW_MS;
+        int ix = Whole(pendX * share);
+        int iy = Whole(pendY * share);
+        if (ix == 0 && Math.Abs(pendX) >= 1.0) ix = pendX > 0 ? 1 : -1;
+        if (iy == 0 && Math.Abs(pendY) >= 1.0) iy = pendY > 0 ? 1 : -1;
+        if (ix != 0 || iy != 0) {
+          pendX -= ix;
+          pendY -= iy;
+          SendOne(ix, iy, 0, MOUSEEVENTF_MOVE);
+        }
+      }
+    }
+  }
+
+  static void StartPump() {
+    if (pump != null) return;
+    pump = new Thread(PumpLoop);
+    pump.IsBackground = true;
+    pump.Priority = ThreadPriority.AboveNormal;
+    pump.Start();
+  }
 
   static void SendOne(int dx, int dy, uint data, uint flags) {
     singleInput[0].type = INPUT_MOUSE;
@@ -953,17 +1021,27 @@ public static class DeckMouse {
   }
 
   public static void Move(int dx, int dy) {
-    SendOne(dx, dy, 0, MOUSEEVENTF_MOVE);
+    lock (gate) {
+      pendX += dx;
+      pendY += dy;
+    }
+    wake.Set();
   }
 
   public static void Down(int btn) {
     uint f = btn == 1 ? MOUSEEVENTF_RIGHTDOWN : (btn == 2 ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN);
-    SendOne(0, 0, 0, f);
+    lock (gate) {
+      FlushPending();
+      SendOne(0, 0, 0, f);
+    }
   }
 
   public static void Up(int btn) {
     uint f = btn == 1 ? MOUSEEVENTF_RIGHTUP : (btn == 2 ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP);
-    SendOne(0, 0, 0, f);
+    lock (gate) {
+      FlushPending();
+      SendOne(0, 0, 0, f);
+    }
   }
 
   public static void Click(int btn) {
@@ -983,14 +1061,30 @@ public static class DeckMouse {
     clickInputs[1].mi.dwFlags = upF;
     clickInputs[1].mi.time = 0;
     clickInputs[1].mi.dwExtraInfo = IntPtr.Zero;
-    SendInput(2, clickInputs, INPUT_SIZE);
+    lock (gate) {
+      FlushPending();
+      SendInput(2, clickInputs, INPUT_SIZE);
+    }
   }
 
   public static void Wheel(int delta) {
-    SendOne(0, 0, unchecked((uint)delta), MOUSEEVENTF_WHEEL);
+    lock (gate) {
+      FlushPending();
+      SendOne(0, 0, unchecked((uint)delta), MOUSEEVENTF_WHEEL);
+    }
   }
 
   public static void RunLoop() {
+    timeBeginPeriod(1);
+    try {
+      RunLoopInner();
+    } finally {
+      timeEndPeriod(1);
+    }
+  }
+
+  static void RunLoopInner() {
+    StartPump();
     Console.Out.WriteLine("READY");
     Console.Out.Flush();
     string line;
@@ -1301,7 +1395,7 @@ function handleWsMessage(socket, text) {
   if (trimmed.charCodeAt(0) !== 123) {
     if (trimmed.indexOf('\n') === -1) {
       if (handleCompactMouseLine(trimmed)) return;
-      if (trimmed === 'PING' || trimmed === 'ping') {
+      if (trimmed === 'PING' || trimmed === 'ping' || trimmed === 'P') {
         if (socket && !socket.destroyed && socket.writable) {
           try {
             socket.write(buildWsFrame(0x1, 'PONG'));

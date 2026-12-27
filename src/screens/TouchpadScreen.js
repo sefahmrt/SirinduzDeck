@@ -21,8 +21,10 @@ const SCROLL_STRIP_GAIN = 0.38;
 const TWO_FINGER_SCROLL_GAIN = 0.34;
 const PAD_TAP_DIST = 10;
 const PAD_TAP_MS = 280;
-const PAD_MOVE_DEADZONE = 3.5;
-const WS_FLUSH_INTERVAL_MS = 10;
+const PAD_MOVE_DEADZONE = 1.8;
+const RAF_IDLE_STOP_MS = 120;
+const VELOCITY_EMA_ALPHA = 0.35;
+const PONG_TIMEOUT_MS = 3500;
 const HTTP_STREAM_TIMEOUT_MS = 1200;
 const HTTP_DISCRETE_TIMEOUT_MS = 1400;
 const PING_INTERVAL_MS = 15000;
@@ -66,7 +68,12 @@ function buildMouseWsUrl(serverUrl) {
 
 function computeAccelGain(speedPxPerMs) {
   const s = Math.max(0, speedPxPerMs);
-  return clamp(1.65 + Math.pow(s, 0.9) * 1.15, 1.65, 4.5);
+  return 1.5 + 2.1 * (1 - Math.exp(-s * 0.85));
+}
+
+function evtTimestamp(evt, fallback) {
+  const ts = evt && evt.nativeEvent ? Number(evt.nativeEvent.timestamp) : NaN;
+  return Number.isFinite(ts) && ts > 0 ? ts : fallback;
 }
 
 function formatWsCommand(payload) {
@@ -106,9 +113,11 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   const wsRef = useRef(null);
   const pingTimerRef = useRef(null);
   const reconnectTimerRef = useRef(null);
+  const pongTimerRef = useRef(null);
   const reconnectAttemptRef = useRef(0);
-  const flushTimerRef = useRef(null);
-  const lastWsSendRef = useRef(0);
+  const connectSocketRef = useRef(null);
+  const rafRef = useRef(null);
+  const lastQueueRef = useRef(0);
   const pendingMoveRef = useRef({ dx: 0, dy: 0 });
   const pendingScrollRef = useRef(0);
   const httpMoveInFlightRef = useRef(false);
@@ -161,9 +170,9 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   }, []);
 
   const clearFlushTimer = useCallback(() => {
-    if (flushTimerRef.current !== null) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
   }, []);
 
@@ -222,7 +231,6 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   }, []);
 
   const flushPendingNow = useCallback(() => {
-    clearFlushTimer();
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       let sent = false;
@@ -245,33 +253,29 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           sent = true;
         } catch (_e) {}
       }
-      if (sent) {
-        lastWsSendRef.current = Date.now();
-      }
       return;
     }
     flushHttpMove();
     flushHttpScroll();
-  }, [clearFlushTimer, flushHttpMove, flushHttpScroll]);
+  }, [flushHttpMove, flushHttpScroll]);
 
   const scheduleStreamFlush = useCallback(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      const now = Date.now();
-      const elapsed = now - lastWsSendRef.current;
-      if (elapsed >= WS_FLUSH_INTERVAL_MS) {
-        flushPendingNow();
-      } else if (flushTimerRef.current === null) {
-        flushTimerRef.current = setTimeout(() => {
-          flushTimerRef.current = null;
-          flushPendingNow();
-        }, Math.max(1, WS_FLUSH_INTERVAL_MS - elapsed));
+    lastQueueRef.current = Date.now();
+    if (rafRef.current !== null) return;
+    const tick = () => {
+      rafRef.current = null;
+      flushPendingNow();
+      const pm = pendingMoveRef.current;
+      const hasPending =
+        Math.trunc(pm.dx) !== 0 ||
+        Math.trunc(pm.dy) !== 0 ||
+        Math.trunc(pendingScrollRef.current) !== 0;
+      if (hasPending || Date.now() - lastQueueRef.current < RAF_IDLE_STOP_MS) {
+        rafRef.current = requestAnimationFrame(tick);
       }
-      return;
-    }
-    flushHttpMove();
-    flushHttpScroll();
-  }, [flushPendingNow, flushHttpMove, flushHttpScroll]);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }, [flushPendingNow]);
 
   const queueMove = useCallback(
     (dx, dy) => {
@@ -332,6 +336,10 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       clearInterval(pingTimerRef.current);
       pingTimerRef.current = null;
     }
+    if (pongTimerRef.current) {
+      clearTimeout(pongTimerRef.current);
+      pongTimerRef.current = null;
+    }
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -355,6 +363,42 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
     }
   }, [clearSocketTimers]);
 
+  const scheduleReconnect = useCallback(() => {
+    if (!isActiveRef.current || reconnectTimerRef.current) return;
+    const idx = Math.min(reconnectAttemptRef.current, RECONNECT_STEPS.length - 1);
+    const delay = RECONNECT_STEPS[idx];
+    reconnectAttemptRef.current += 1;
+    reconnectTimerRef.current = setTimeout(() => {
+      reconnectTimerRef.current = null;
+      if (isActiveRef.current && connectSocketRef.current) connectSocketRef.current();
+    }, delay);
+  }, []);
+
+  const handleSocketLost = useCallback(
+    (ws) => {
+      if (wsRef.current !== ws) return;
+      wsRef.current = null;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      if (pingTimerRef.current) {
+        clearInterval(pingTimerRef.current);
+        pingTimerRef.current = null;
+      }
+      if (pongTimerRef.current) {
+        clearTimeout(pongTimerRef.current);
+        pongTimerRef.current = null;
+      }
+      try {
+        ws.close();
+      } catch (_e) {}
+      setWsState('closed');
+      scheduleReconnect();
+    },
+    [scheduleReconnect]
+  );
+
   const connectSocket = useCallback(() => {
     if (!isActiveRef.current) return;
     closeSocketClean();
@@ -369,6 +413,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       ws = new WebSocket(url);
     } catch (_e) {
       setWsState('closed');
+      scheduleReconnect();
       return;
     }
     wsRef.current = ws;
@@ -388,29 +433,45 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           try {
             ws.send(JSON.stringify({ type: 'ping' }));
           } catch (_e) {}
+          if (!pongTimerRef.current) {
+            pongTimerRef.current = setTimeout(() => {
+              pongTimerRef.current = null;
+              handleSocketLost(ws);
+            }, PONG_TIMEOUT_MS);
+          }
         }
       }, PING_INTERVAL_MS);
     };
 
-    ws.onmessage = () => {};
+    ws.onmessage = (e) => {
+      if (wsRef.current !== ws) return;
+      const data = e && e.data;
+      let isPong = false;
+      if (typeof data === 'string') {
+        const trimmed = data.trim();
+        if (trimmed.toUpperCase() === 'PONG') {
+          isPong = true;
+        } else if (trimmed.charAt(0) === '{') {
+          try {
+            const msg = JSON.parse(trimmed);
+            isPong = Boolean(msg) && msg.type === 'pong';
+          } catch (_err) {}
+        }
+      }
+      if (isPong && pongTimerRef.current) {
+        clearTimeout(pongTimerRef.current);
+        pongTimerRef.current = null;
+      }
+    };
 
     ws.onerror = () => {};
 
     ws.onclose = () => {
-      if (wsRef.current !== ws) return;
-      wsRef.current = null;
-      clearSocketTimers();
-      setWsState('closed');
-      if (!isActiveRef.current) return;
-      const idx = Math.min(reconnectAttemptRef.current, RECONNECT_STEPS.length - 1);
-      const delay = RECONNECT_STEPS[idx];
-      reconnectAttemptRef.current += 1;
-      reconnectTimerRef.current = setTimeout(() => {
-        reconnectTimerRef.current = null;
-        if (isActiveRef.current) connectSocket();
-      }, delay);
+      handleSocketLost(ws);
     };
-  }, [serverUrl, closeSocketClean, clearSocketTimers]);
+  }, [serverUrl, closeSocketClean, scheduleReconnect, handleSocketLost]);
+
+  connectSocketRef.current = connectSocket;
 
   useEffect(() => {
     if (!isActive) {
@@ -432,13 +493,6 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       closeSocketClean();
     };
   }, [isActive, serverUrl, connectSocket, closeSocketClean, clearFlushTimer, releaseAllButtons]);
-
-  useEffect(() => {
-    if (isActive && connected && wsState === 'closed' && !wsRef.current) {
-      reconnectAttemptRef.current = 0;
-      connectSocket();
-    }
-  }, [isActive, connected, wsState, connectSocket]);
 
   const handleLeftIn = useCallback(() => {
     heldButtonsRef.current.left = true;
@@ -552,6 +606,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
     lastGsDy: 0,
     lastTwoY: 0,
     lastMoveTime: 0,
+    velEma: 0,
     twoFingerActive: false,
     scrollHapticAcc: 0,
   });
@@ -608,7 +663,8 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           lastGsDx: 0,
           lastGsDy: 0,
           lastTwoY: twoY,
-          lastMoveTime: now,
+          lastMoveTime: evtTimestamp(evt, now),
+          velEma: 0,
           twoFingerActive: count >= 2,
           scrollHapticAcc: 0,
         };
@@ -619,6 +675,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
         const touches = (evt.nativeEvent && evt.nativeEvent.touches) || [];
         const count = Math.max(touches.length, gs.numberActiveTouches || 1);
         const now = Date.now();
+        const ts = evtTimestamp(evt, now);
         if (count > st.maxTouches) st.maxTouches = count;
 
         if (count >= 2) {
@@ -630,7 +687,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
             st.twoFingerActive = true;
             st.prevTouchCount = count;
             st.lastTwoY = avgY;
-            st.lastMoveTime = now;
+            st.lastMoveTime = ts;
             if (!st.moved) {
               pendingMoveRef.current.dx = 0;
               pendingMoveRef.current.dy = 0;
@@ -639,7 +696,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           }
           const stepY = avgY - st.lastTwoY;
           st.lastTwoY = avgY;
-          st.lastMoveTime = now;
+          st.lastMoveTime = ts;
           st.travel += Math.abs(stepY);
           if (st.travel >= SCROLL_TAP_THRESHOLD) {
             st.moved = true;
@@ -665,7 +722,8 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           st.prevTouchCount = 1;
           st.lastGsDx = gs.dx;
           st.lastGsDy = gs.dy;
-          st.lastMoveTime = now;
+          st.lastMoveTime = ts;
+          st.velEma = 0;
           return;
         }
 
@@ -673,8 +731,9 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
         const rawDy = gs.dy - st.lastGsDy;
         st.lastGsDx = gs.dx;
         st.lastGsDy = gs.dy;
-        const dt = Math.max(6, Math.min(48, now - st.lastMoveTime));
-        st.lastMoveTime = now;
+        const rawDt = ts - st.lastMoveTime;
+        const dt = Math.max(4, Math.min(50, Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 16));
+        st.lastMoveTime = ts;
 
         const stepDist = Math.hypot(rawDx, rawDy);
         if (stepDist < 0.05) return;
@@ -685,7 +744,9 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           st.moved = true;
         }
 
-        const gain = computeAccelGain(stepDist / dt);
+        const vel = stepDist / dt;
+        st.velEma = st.velEma > 0 ? st.velEma + VELOCITY_EMA_ALPHA * (vel - st.velEma) : vel;
+        const gain = computeAccelGain(st.velEma);
         padCallbacksRef.current.queueMove(rawDx * gain, rawDy * gain);
       },
       onPanResponderRelease: () => {
@@ -738,7 +799,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       return {
         color: '#F59E0B',
         glow: 'rgba(245,158,11,0.26)',
-        a11y: 'Fare bağlantısı: HTTP yedek modu',
+        a11y: 'Yavaş Mod (HTTP)',
       };
     }
     return {

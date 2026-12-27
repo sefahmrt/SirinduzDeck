@@ -2,6 +2,7 @@
   const webview = window.chrome && window.chrome.webview ? window.chrome.webview : null;
   const maxLines = 500;
   let qrUrl = '';
+  let serverQr = { ok: false, payload: '', qrBase64: '', message: 'QR kodu için önce sunucuyu başlatın.' };
 
   const els = {
     topGrid: document.getElementById('topGrid'),
@@ -29,8 +30,30 @@
     qrImage: document.getElementById('qrImage'),
     qrUrl: document.getElementById('qrUrl'),
     btnCopyQr: document.getElementById('btnCopyQr'),
-    btnCloseQr: document.getElementById('btnCloseQr')
+    btnCloseQr: document.getElementById('btnCloseQr'),
+    btnServerQr: document.getElementById('btnServerQr'),
+    serverQrModal: document.getElementById('serverQrModal'),
+    serverQrFrame: document.getElementById('serverQrFrame'),
+    serverQrImage: document.getElementById('serverQrImage'),
+    serverQrMessage: document.getElementById('serverQrMessage'),
+    serverQrCaption: document.getElementById('serverQrCaption'),
+    btnServerQrRefresh: document.getElementById('btnServerQrRefresh'),
+    btnServerQrClose: document.getElementById('btnServerQrClose')
   };
+
+  function renderServerQr() {
+    const ok = Boolean(serverQr.ok && serverQr.qrBase64);
+    els.serverQrFrame.classList.toggle('hidden', !ok);
+    els.serverQrCaption.classList.toggle('hidden', !ok);
+    els.serverQrMessage.classList.toggle('hidden', ok);
+    if (ok) {
+      els.serverQrImage.src = 'data:image/png;base64,' + serverQr.qrBase64;
+      els.serverQrMessage.textContent = '';
+    } else {
+      els.serverQrImage.removeAttribute('src');
+      els.serverQrMessage.textContent = serverQr.message || 'QR kodu için önce sunucuyu başlatın.';
+    }
+  }
 
   function post(payload) {
     if (webview) webview.postMessage(payload);
@@ -118,6 +141,13 @@
     els.qrModal.classList.add('open');
   });
   els.btnCloseQr.addEventListener('click', () => els.qrModal.classList.remove('open'));
+  els.btnServerQr.addEventListener('click', () => {
+    renderServerQr();
+    els.serverQrModal.classList.add('open');
+    post({ type: 'action', action: 'serverQrRefresh' });
+  });
+  els.btnServerQrRefresh.addEventListener('click', () => post({ type: 'action', action: 'serverQrRefresh' }));
+  els.btnServerQrClose.addEventListener('click', () => els.serverQrModal.classList.remove('open'));
   els.btnCopyQr.addEventListener('click', () => {
     if (!qrUrl) return;
     post({ type: 'action', action: 'copyQr', url: qrUrl });
@@ -130,6 +160,9 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'state') {
         applyState(msg);
+      } else if (msg.type === 'serverQr') {
+        serverQr = { ok: Boolean(msg.ok), payload: msg.payload || '', qrBase64: msg.qrBase64 || '', message: msg.message || '' };
+        renderServerQr();
       } else if (msg.type === 'log') {
         appendLog(msg.tab, msg.time, msg.message, msg.color);
       } else if (msg.type === 'clearLog') {
@@ -143,5 +176,6 @@
     });
   }
 
+  renderServerQr();
   post({ type: 'ready' });
 })();

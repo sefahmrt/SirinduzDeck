@@ -15,6 +15,8 @@ import { Pressable } from './Press';
 import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
+import { setServerUrl, setServerToken } from '../utils/serverUrl';
+import QrScannerModal from './QrScannerModal';
 
 export const ONBOARDING_STORAGE_KEY = 'sirinduzdeck:onboarding_completed_v1';
 
@@ -46,7 +48,8 @@ const SLIDES = [
     icon: 'wifi-outline',
     badge: 'Hızlı Eşleştirme',
     title: 'Bilgisayara Bağlanma',
-    body: 'Bilgisayardaki sunucuyu başlatın, aynı ağa bağlanın ve ayarlar üzerinden PC IP adresini girerek saniyeler içinde eşleştirin.',
+    body: 'Bilgisayardaki sunucuyu başlatın ve aynı ağa bağlanın. Studio > Sunucu QR ekranını açıp aşağıdan okutun. Bu kod Expo QR kodundan farklıdır. İsterseniz Ayarlar üzerinden IP ve tokenı elle de girebilirsiniz.',
+    action: 'qr',
   },
   {
     key: 'widgets',
@@ -71,7 +74,7 @@ const SLIDES = [
   },
 ];
 
-const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, palette, r, glassOn, isDark, blurTint }) {
+const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, palette, r, glassOn, isDark, blurTint, paired, onScan }) {
   const isLand = r.isLandscape;
   const cardMaxW = isLand ? Math.min(pageW - 48, 720) : Math.min(pageW - 36, 440);
   const iconBoxSize = isLand ? (r.isShortLandscape ? 78 : 96) : r.isCompact ? 88 : 104;
@@ -169,6 +172,44 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
         >
           {item.body}
         </Text>
+
+        {item.action === 'qr' ? (
+          <View style={{ marginTop: 14, alignItems: isLand ? 'flex-start' : 'center' }}>
+            {paired ? (
+              <View
+                style={[
+                  styles.qrBtn,
+                  {
+                    backgroundColor: glassOn ? (isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.72)') : palette.accentSoft,
+                    borderColor: glassOn ? undefined : palette.accentLine,
+                    borderWidth: glassOn ? 0 : 1,
+                  },
+                  glassOn && getLiquidGlassBorder(isDark),
+                ]}
+              >
+                <Ionicons name="checkmark-circle" size={18} color={palette.accent} style={{ marginRight: 7 }} />
+                <Text style={[styles.qrBtnText, { color: palette.title, fontSize: r.fs(14, 13, 15.5) }]}>
+                  Bağlantı bilgileri kaydedildi
+                </Text>
+              </View>
+            ) : (
+              <Pressable
+                onPress={onScan}
+                style={({ pressed }) => [
+                  styles.qrBtn,
+                  { backgroundColor: palette.accent, opacity: pressed ? 0.86 : 1 },
+                  glassOn && getLiquidGlassBorder(isDark, palette.accent),
+                ]}
+              >
+                {glassOn ? <GlassCardSheen radius={999} isDark={isDark} /> : null}
+                <Ionicons name="qr-code-outline" size={18} color={palette.onAccent} style={{ marginRight: 7 }} />
+                <Text style={[styles.qrBtnText, { color: palette.onAccent, fontSize: r.fs(14, 13, 15.5) }]}>
+                  Sunucu QR Okut
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
       </View>
     </>
   );
@@ -239,6 +280,8 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
   const r = useResponsive();
   const listRef = useRef(null);
   const [index, setIndex] = useState(0);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [paired, setPaired] = useState(false);
   const indexRef = useRef(0);
   indexRef.current = index;
 
@@ -326,6 +369,16 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
     [pageW]
   );
 
+  const openQr = useCallback(() => setQrOpen(true), []);
+  const closeQr = useCallback(() => setQrOpen(false), []);
+
+  const handleQrScanned = useCallback(async ({ url, token }) => {
+    await setServerUrl(url);
+    await setServerToken(token);
+    setPaired(true);
+    setQrOpen(false);
+  }, []);
+
   const keyExtractor = useCallback((item) => item.key, []);
 
   const getItemLayout = useCallback(
@@ -349,9 +402,11 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
         glassOn={glassOn}
         isDark={isDark}
         blurTint={blurTint}
+        paired={paired}
+        onScan={openQr}
       />
     ),
-    [pageW, palette, r, glassOn, isDark, blurTint]
+    [pageW, palette, r, glassOn, isDark, blurTint, paired, openQr]
   );
 
   if (!visible) return null;
@@ -567,6 +622,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
           </Pressable>
         </View>
       </View>
+      <QrScannerModal visible={qrOpen} onClose={closeQr} onScanned={handleQrScanned} />
     </Modal>
   );
 });
@@ -679,6 +735,18 @@ const styles = StyleSheet.create({
     height: 1.5,
   },
   nextText: {
+    fontWeight: '700',
+  },
+  qrBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  qrBtnText: {
     fontWeight: '700',
   },
 });
