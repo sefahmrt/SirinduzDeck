@@ -2,11 +2,16 @@
   "manifest_version": 3,
   "name": "TouchBar YouTube Sync",
   "version": "1.0",
-  "permissions": [],
+  "permissions": [
+    "storage"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
   "host_permissions": [
     "*://www.youtube.com/*",
-    "http://127.0.0.1:3000/*",
-    "http://localhost:3000/*"
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "background": {
     "service_worker": "background.js"

@@ -1,5 +1,3 @@
-const SERVER_URL = "http://127.0.0.1:3000/youtube-sync";
-const TOKEN = "";
 let lastSentKey = "";
 let lastSentAt = 0;
 
@@ -60,14 +58,13 @@ async function pushState(force = false) {
   lastSentKey = sig;
   lastSentAt = now;
 
-  const url = TOKEN ? `${SERVER_URL}?t=${encodeURIComponent(TOKEN)}` : SERVER_URL;
-try {
-  chrome.runtime.sendMessage({
-    type: "YT_SYNC",
-    url,
-    payload: state
-  });
-} catch {}
+  try {
+    chrome.runtime.sendMessage({
+      type: "YT_SYNC",
+      endpoint: "/youtube-sync",
+      payload: state
+    });
+  } catch {}
 }
 
 document.addEventListener("play", () => pushState(true), true);

@@ -1,9 +1,35 @@
 const express = require('express');
+const http = require('http');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
+
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    const envContent = fs.readFileSync(envPath, 'utf8');
+    for (const rawLine of envContent.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      let val = line.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (key && !Object.prototype.hasOwnProperty.call(process.env, key)) {
+        process.env[key] = val;
+      }
+    }
+  }
+} catch (e) {}
 const {
   createActions,
   openTarget,
@@ -19,8 +45,63 @@ const audioMixer = require('./audioMixer');
 const { createDeviceStore } = require('./deviceStore');
 
 const app = express();
-const PORT = 3000;
-const TOKEN = '';
+const PORT = Number(process.env.PORT) || 3000;
+const TOKEN_FILE = path.join(__dirname, 'sirinduzdeck-token.txt');
+
+function resolveServerToken() {
+  const fromSirinduz = String(process.env.SIRINDUZ_TOKEN || '').trim();
+  if (fromSirinduz) return fromSirinduz;
+  const fromEnv = String(process.env.TOKEN || '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const fromFile = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    if (fromFile) return fromFile;
+  } catch (e) {}
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(TOKEN_FILE, generated, 'utf8');
+  } catch (e) {
+    console.error('[token] Token dosyaya kaydedilemedi:', e.message);
+  }
+  return generated;
+}
+
+const TOKEN = resolveServerToken();
+const TOKEN_BUFFER = Buffer.from(TOKEN, 'utf8');
+
+function tokenMatches(candidate) {
+  if (typeof candidate !== 'string' || !candidate) return false;
+  const candidateBuffer = Buffer.from(candidate, 'utf8');
+  if (candidateBuffer.length !== TOKEN_BUFFER.length) {
+    crypto.timingSafeEqual(TOKEN_BUFFER, TOKEN_BUFFER);
+    return false;
+  }
+  return crypto.timingSafeEqual(candidateBuffer, TOKEN_BUFFER);
+}
+
+function firstHeader(value) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function isRequestAuthorized(req, searchParams) {
+  const headerToken = firstHeader(req.headers['x-sirinduz-token']);
+  if (typeof headerToken === 'string' && tokenMatches(headerToken.trim())) return true;
+  const authHeader = firstHeader(req.headers.authorization);
+  if (typeof authHeader === 'string') {
+    const m = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (m && tokenMatches(m[1].trim())) return true;
+  }
+  const queryToken = searchParams ? searchParams.get('token') : null;
+  return tokenMatches(queryToken);
+}
+
+function isAllowedCorsOrigin(origin) {
+  if (typeof origin !== 'string' || !origin) return false;
+  if (origin.startsWith('chrome-extension://')) return true;
+  return origin === `http://127.0.0.1:${PORT}` || origin === `http://localhost:${PORT}`;
+}
+
+const AUTH_EXEMPT_PATHS = new Set(['/ping', '/spotify/callback']);
 const SCROLL_UP = 1;
 
 let sysVolState = { level: null, muted: false, at: 0 };
@@ -42,19 +123,30 @@ function getRequestDeviceId(req) {
 }
 
 app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Device-Id, x-device-id');
-  res.setHeader('Access-Control-Expose-Headers', 'X-Profile-Updated-At');
-  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  const origin = req.headers.origin;
+  const originAllowed = isAllowedCorsOrigin(origin);
+  if (originAllowed) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Sirinduz-Token, X-Device-Id, x-device-id');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Profile-Updated-At');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(originAllowed ? 204 : 403);
   next();
+});
+
+app.get('/ping', (req, res) => {
+  res.json({ ok: true });
 });
 
 app.use(express.json({ limit: '16mb' }));
 app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
 app.use((req, res, next) => {
-  if (TOKEN && req.query.t !== TOKEN) return res.status(401).send({ status: 'unauthorized' });
+  if (!AUTH_EXEMPT_PATHS.has(req.path) && !isRequestAuthorized(req, new URLSearchParams(req.query && typeof req.query.token === 'string' ? { token: req.query.token } : {}))) {
+    return res.status(401).json({ error: 'Yetkisiz erişim. Geçerli sunucu tokenı gerekli.' });
+  }
   const deviceId = getRequestDeviceId(req);
   if (deviceId) {
     const touched = deviceStore.touchDevice(deviceId);
@@ -809,6 +901,670 @@ app.post('/settings', (req, res) => {
   }
 });
 
+const MOUSE_PS = String.raw`
+Add-Type -TypeDefinition @'
+using System;
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+public static class DeckMouse {
+  [StructLayout(LayoutKind.Sequential)]
+  struct INPUT {
+    public uint type;
+    public MOUSEINPUT mi;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct MOUSEINPUT {
+    public int dx;
+    public int dy;
+    public uint mouseData;
+    public uint dwFlags;
+    public uint time;
+    public IntPtr dwExtraInfo;
+  }
+
+  [DllImport("user32.dll", SetLastError = true)]
+  static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+  const uint INPUT_MOUSE = 0;
+  const uint MOUSEEVENTF_MOVE = 0x0001;
+  const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+  const uint MOUSEEVENTF_LEFTUP = 0x0004;
+  const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+  const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+  const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+  const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+  const uint MOUSEEVENTF_WHEEL = 0x0800;
+
+  static readonly int INPUT_SIZE = Marshal.SizeOf(typeof(INPUT));
+  static readonly INPUT[] singleInput = new INPUT[1];
+  static readonly INPUT[] clickInputs = new INPUT[2];
+
+  static void SendOne(int dx, int dy, uint data, uint flags) {
+    singleInput[0].type = INPUT_MOUSE;
+    singleInput[0].mi.dx = dx;
+    singleInput[0].mi.dy = dy;
+    singleInput[0].mi.mouseData = data;
+    singleInput[0].mi.dwFlags = flags;
+    singleInput[0].mi.time = 0;
+    singleInput[0].mi.dwExtraInfo = IntPtr.Zero;
+    SendInput(1, singleInput, INPUT_SIZE);
+  }
+
+  public static void Move(int dx, int dy) {
+    SendOne(dx, dy, 0, MOUSEEVENTF_MOVE);
+  }
+
+  public static void Down(int btn) {
+    uint f = btn == 1 ? MOUSEEVENTF_RIGHTDOWN : (btn == 2 ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN);
+    SendOne(0, 0, 0, f);
+  }
+
+  public static void Up(int btn) {
+    uint f = btn == 1 ? MOUSEEVENTF_RIGHTUP : (btn == 2 ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP);
+    SendOne(0, 0, 0, f);
+  }
+
+  public static void Click(int btn) {
+    uint downF = btn == 1 ? MOUSEEVENTF_RIGHTDOWN : (btn == 2 ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN);
+    uint upF = btn == 1 ? MOUSEEVENTF_RIGHTUP : (btn == 2 ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP);
+    clickInputs[0].type = INPUT_MOUSE;
+    clickInputs[0].mi.dx = 0;
+    clickInputs[0].mi.dy = 0;
+    clickInputs[0].mi.mouseData = 0;
+    clickInputs[0].mi.dwFlags = downF;
+    clickInputs[0].mi.time = 0;
+    clickInputs[0].mi.dwExtraInfo = IntPtr.Zero;
+    clickInputs[1].type = INPUT_MOUSE;
+    clickInputs[1].mi.dx = 0;
+    clickInputs[1].mi.dy = 0;
+    clickInputs[1].mi.mouseData = 0;
+    clickInputs[1].mi.dwFlags = upF;
+    clickInputs[1].mi.time = 0;
+    clickInputs[1].mi.dwExtraInfo = IntPtr.Zero;
+    SendInput(2, clickInputs, INPUT_SIZE);
+  }
+
+  public static void Wheel(int delta) {
+    SendOne(0, 0, unchecked((uint)delta), MOUSEEVENTF_WHEEL);
+  }
+
+  public static void RunLoop() {
+    Console.Out.WriteLine("READY");
+    Console.Out.Flush();
+    string line;
+    while ((line = Console.In.ReadLine()) != null) {
+      if (line.Length < 3) continue;
+      char cmd = line[0];
+      if (cmd == 'M') {
+        int sp = line.IndexOf(' ', 2);
+        if (sp > 2) {
+          int dx, dy;
+          if (int.TryParse(line.Substring(2, sp - 2), NumberStyles.Integer, CultureInfo.InvariantCulture, out dx) &&
+              int.TryParse(line.Substring(sp + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out dy)) {
+            Move(dx, dy);
+          }
+        }
+      } else if (cmd == 'W') {
+        int delta;
+        if (int.TryParse(line.Substring(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out delta)) {
+          Wheel(delta);
+        }
+      } else if (cmd == 'C' || cmd == 'D' || cmd == 'U') {
+        char b = line[2];
+        int btn = b == 'R' ? 1 : (b == 'M' ? 2 : 0);
+        if (cmd == 'C') Click(btn);
+        else if (cmd == 'D') Down(btn);
+        else Up(btn);
+      }
+    }
+  }
+}
+'@
+[DeckMouse]::RunLoop()
+`;
+
+const MOUSE_MAX_MOVE = 4000;
+const MOUSE_MAX_WHEEL = 2400;
+const MOUSE_MAX_QUEUE = 128;
+
+let mousePs = null;
+let mouseReady = false;
+let mouseEverStarted = false;
+let mouseWritePaused = false;
+let mouseBatching = false;
+let mouseStdoutBuf = '';
+const mouseQueue = [];
+
+function clampMouseInt(value, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  const rounded = Math.round(num);
+  if (rounded < min) return min;
+  if (rounded > max) return max;
+  return rounded;
+}
+
+function normalizeMouseButton(value) {
+  if (value === undefined || value === null || value === '') return 'L';
+  const raw = String(value).trim().toLowerCase();
+  if (raw === 'left' || raw === 'l') return 'L';
+  if (raw === 'right' || raw === 'r') return 'R';
+  if (raw === 'middle' || raw === 'm') return 'M';
+  return null;
+}
+
+function flushMouseQueue() {
+  if (!mouseReady || mouseWritePaused || !mousePs || !mousePs.stdin || !mousePs.stdin.writable) return;
+  if (!mouseQueue.length) return;
+  const batch = mouseQueue.splice(0, mouseQueue.length).join('\n') + '\n';
+  try {
+    const ok = mousePs.stdin.write(batch);
+    if (!ok) mouseWritePaused = true;
+  } catch (e) {}
+}
+
+function startMouseWorker() {
+  if (shuttingDown || mousePs) return;
+  mouseReady = false;
+  mouseWritePaused = false;
+  mouseStdoutBuf = '';
+  const file = path.join(os.tmpdir(), 'sirinduzdeck-mouse.ps1');
+  fs.writeFileSync(file, MOUSE_PS, 'utf8');
+  const ps = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File', file],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+  );
+  mousePs = ps;
+  ps.stdout.setEncoding('utf8');
+  ps.stdout.on('data', (chunk) => {
+    mouseStdoutBuf += chunk;
+    let i;
+    while ((i = mouseStdoutBuf.indexOf('\n')) >= 0) {
+      const line = mouseStdoutBuf.slice(0, i).replace(/^\uFEFF/, '').trim();
+      mouseStdoutBuf = mouseStdoutBuf.slice(i + 1);
+      if (line === 'READY' && mousePs === ps) {
+        mouseReady = true;
+        flushMouseQueue();
+      }
+    }
+  });
+  ps.stderr.setEncoding('utf8');
+  ps.stderr.on('data', (e) => {
+    const msg = String(e || '').trim();
+    if (msg) console.log('[fare]', msg.slice(0, 300));
+  });
+  ps.stdin.on('drain', () => {
+    if (mousePs === ps) {
+      mouseWritePaused = false;
+      flushMouseQueue();
+    }
+  });
+  ps.stdin.on('error', () => {});
+  ps.on('error', () => {});
+  ps.on('exit', () => {
+    if (mousePs === ps) {
+      mousePs = null;
+      mouseReady = false;
+      mouseWritePaused = false;
+    }
+    if (!shuttingDown && mouseEverStarted) {
+      scheduleRestart(startMouseWorker, 1000);
+    }
+  });
+}
+
+function ensureMouseWorker() {
+  if (shuttingDown) return;
+  mouseEverStarted = true;
+  if (!mousePs) startMouseWorker();
+}
+
+function pushMouseQueueLine(line) {
+  const len = mouseQueue.length;
+  if (len > 0) {
+    const prev = mouseQueue[len - 1];
+    if (line.charCodeAt(0) === 77 && prev.charCodeAt(0) === 77) {
+      const prevSp = prev.indexOf(' ', 2);
+      const nextSp = line.indexOf(' ', 2);
+      const sumDx = Number(prev.slice(2, prevSp)) + Number(line.slice(2, nextSp));
+      const sumDy = Number(prev.slice(prevSp + 1)) + Number(line.slice(nextSp + 1));
+      if (
+        Number.isFinite(sumDx) &&
+        Number.isFinite(sumDy) &&
+        Math.abs(sumDx) <= MOUSE_MAX_MOVE &&
+        Math.abs(sumDy) <= MOUSE_MAX_MOVE
+      ) {
+        if (sumDx === 0 && sumDy === 0) {
+          mouseQueue.pop();
+        } else {
+          mouseQueue[len - 1] = `M ${sumDx} ${sumDy}`;
+        }
+        return;
+      }
+    } else if (line.charCodeAt(0) === 87 && prev.charCodeAt(0) === 87) {
+      const sumDelta = Number(prev.slice(2)) + Number(line.slice(2));
+      if (Number.isFinite(sumDelta) && Math.abs(sumDelta) <= MOUSE_MAX_WHEEL) {
+        if (sumDelta === 0) {
+          mouseQueue.pop();
+        } else {
+          mouseQueue[len - 1] = `W ${sumDelta}`;
+        }
+        return;
+      }
+    }
+  }
+  if (mouseQueue.length >= MOUSE_MAX_QUEUE) {
+    if (mouseQueue[0].charCodeAt(0) === 77 && mouseQueue.length > 1) {
+      const idx = mouseQueue.findIndex((item, i) => i > 0 && item.charCodeAt(0) === 77);
+      if (idx > 0) {
+        const a = mouseQueue.shift();
+        const b = mouseQueue[idx - 1];
+        const aSp = a.indexOf(' ', 2);
+        const bSp = b.indexOf(' ', 2);
+        const mergedDx = clampMouseInt(Number(a.slice(2, aSp)) + Number(b.slice(2, bSp)), -MOUSE_MAX_MOVE, MOUSE_MAX_MOVE);
+        const mergedDy = clampMouseInt(Number(a.slice(aSp + 1)) + Number(b.slice(bSp + 1)), -MOUSE_MAX_MOVE, MOUSE_MAX_MOVE);
+        if (mergedDx !== null && mergedDy !== null) {
+          mouseQueue[idx - 1] = `M ${mergedDx} ${mergedDy}`;
+        }
+      } else {
+        mouseQueue.splice(1, 1);
+      }
+    } else {
+      mouseQueue.shift();
+    }
+  }
+  mouseQueue.push(line);
+}
+
+function enqueueMouseLine(line) {
+  ensureMouseWorker();
+  if (!mouseBatching && mouseReady && !mouseWritePaused && mouseQueue.length === 0 && mousePs && mousePs.stdin && mousePs.stdin.writable) {
+    try {
+      const ok = mousePs.stdin.write(line + '\n');
+      if (!ok) mouseWritePaused = true;
+      return;
+    } catch (e) {}
+  }
+  pushMouseQueueLine(line);
+  if (!mouseBatching) flushMouseQueue();
+}
+
+function handleCompactMouseLine(rawLine) {
+  const line = rawLine.trim();
+  if (line.length < 3) return false;
+  if (line.charCodeAt(1) !== 32) return false;
+  const cmd = line.charCodeAt(0);
+  if (cmd === 77 || cmd === 109) {
+    const sp = line.indexOf(' ', 2);
+    if (sp <= 2) return false;
+    const dx = clampMouseInt(line.slice(2, sp), -MOUSE_MAX_MOVE, MOUSE_MAX_MOVE);
+    const dy = clampMouseInt(line.slice(sp + 1), -MOUSE_MAX_MOVE, MOUSE_MAX_MOVE);
+    if (dx === null || dy === null) return false;
+    if (dx !== 0 || dy !== 0) enqueueMouseLine(`M ${dx} ${dy}`);
+    return true;
+  }
+  if (cmd === 87 || cmd === 119) {
+    const delta = clampMouseInt(line.slice(2), -MOUSE_MAX_WHEEL, MOUSE_MAX_WHEEL);
+    if (delta === null) return false;
+    if (delta !== 0) enqueueMouseLine(`W ${delta}`);
+    return true;
+  }
+  if (cmd === 67 || cmd === 99 || cmd === 68 || cmd === 100 || cmd === 85 || cmd === 117) {
+    const btn = normalizeMouseButton(line.slice(2));
+    if (!btn) return false;
+    const prefix = cmd === 67 || cmd === 99 ? 'C' : cmd === 68 || cmd === 100 ? 'D' : 'U';
+    enqueueMouseLine(`${prefix} ${btn}`);
+    return true;
+  }
+  return false;
+}
+
+function handleMousePayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, error: 'Geçersiz fare verisi' };
+  }
+  const action = String(payload.action || '').trim().toLowerCase();
+  if (action === 'move') {
+    const hasDx = payload.dx !== undefined && payload.dx !== null && payload.dx !== '';
+    const hasDy = payload.dy !== undefined && payload.dy !== null && payload.dy !== '';
+    if (!hasDx && !hasDy) return { ok: false, error: 'Geçersiz hareket değeri' };
+    const dx = hasDx ? clampMouseInt(payload.dx, -MOUSE_MAX_MOVE, MOUSE_MAX_MOVE) : 0;
+    const dy = hasDy ? clampMouseInt(payload.dy, -MOUSE_MAX_MOVE, MOUSE_MAX_MOVE) : 0;
+    if (dx === null || dy === null) return { ok: false, error: 'Geçersiz hareket değeri' };
+    if (dx !== 0 || dy !== 0) enqueueMouseLine(`M ${dx} ${dy}`);
+    return { ok: true };
+  }
+  if (action === 'click' || action === 'down' || action === 'up') {
+    const btn = normalizeMouseButton(payload.button);
+    if (!btn) return { ok: false, error: 'Geçersiz fare tuşu' };
+    const prefix = action === 'click' ? 'C' : action === 'down' ? 'D' : 'U';
+    enqueueMouseLine(`${prefix} ${btn}`);
+    return { ok: true };
+  }
+  if (action === 'scroll') {
+    const delta = clampMouseInt(payload.delta, -MOUSE_MAX_WHEEL, MOUSE_MAX_WHEEL);
+    if (delta === null) return { ok: false, error: 'Geçersiz kaydırma değeri' };
+    if (delta !== 0) enqueueMouseLine(`W ${delta}`);
+    return { ok: true };
+  }
+  return { ok: false, error: 'Geçersiz fare komutu' };
+}
+
+app.post('/api/mouse', (req, res) => {
+  const result = handleMousePayload(req.body);
+  if (!result.ok) {
+    return res.status(400).json({ ok: false, error: result.error });
+  }
+  res.json({ ok: true });
+});
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const WS_MAX_PAYLOAD = 65536;
+const wsClients = new Set();
+
+function buildWsFrame(opcode, payloadBuf) {
+  const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(String(payloadBuf || ''), 'utf8');
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.allocUnsafe(2);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.allocUnsafe(4);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.allocUnsafe(10);
+    header[0] = 0x80 | (opcode & 0x0f);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+function sendWsJson(socket, obj) {
+  if (!socket || socket.destroyed || !socket.writable) return;
+  try {
+    socket.write(buildWsFrame(0x1, JSON.stringify(obj)));
+  } catch (e) {}
+}
+
+function handleWsMessage(socket, text) {
+  if (!text) return;
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  if (trimmed.charCodeAt(0) !== 123) {
+    if (trimmed.indexOf('\n') === -1) {
+      if (handleCompactMouseLine(trimmed)) return;
+      if (trimmed === 'PING' || trimmed === 'ping') {
+        if (socket && !socket.destroyed && socket.writable) {
+          try {
+            socket.write(buildWsFrame(0x1, 'PONG'));
+          } catch (e) {}
+        }
+        return;
+      }
+      sendWsJson(socket, { type: 'mouse', ok: false, error: 'Geçersiz fare komutu' });
+      return;
+    }
+    const lines = trimmed.split(/\r?\n/);
+    let anyValid = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      if (handleCompactMouseLine(lines[i])) anyValid = true;
+    }
+    if (!anyValid) {
+      sendWsJson(socket, { type: 'mouse', ok: false, error: 'Geçersiz fare komutu' });
+    }
+    return;
+  }
+  let msg;
+  try {
+    msg = JSON.parse(trimmed);
+  } catch (e) {
+    sendWsJson(socket, { type: 'mouse', ok: false, error: 'Geçersiz JSON verisi' });
+    return;
+  }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+  if (msg.type === 'ping') {
+    sendWsJson(socket, { type: 'pong' });
+    return;
+  }
+  if (msg.type === 'mouse' || (msg.type === undefined && typeof msg.action === 'string')) {
+    const result = handleMousePayload(msg);
+    if (!result.ok) {
+      const errOut = { type: 'mouse', ok: false, error: result.error };
+      if (msg.id !== undefined) errOut.id = msg.id;
+      sendWsJson(socket, errOut);
+    } else if (msg.id !== undefined) {
+      sendWsJson(socket, { type: 'mouse', ok: true, id: msg.id });
+    }
+  }
+}
+
+function attachMouseWebSocket(httpServer) {
+  httpServer.on('upgrade', (req, socket, head) => {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url || '/', 'http://localhost');
+    } catch (e) {
+      socket.destroy();
+      return;
+    }
+    if (parsedUrl.pathname !== '/ws/mouse' && parsedUrl.pathname !== '/ws/mouse/' && parsedUrl.pathname !== '/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    if (!isRequestAuthorized(req, parsedUrl.searchParams)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const upgradeHdr = String(req.headers.upgrade || '').trim().toLowerCase();
+    const connectionHdr = String(req.headers.connection || '').toLowerCase();
+    const rawKey = req.headers['sec-websocket-key'];
+    const wsKey = Array.isArray(rawKey) ? rawKey[0] : rawKey;
+    if (upgradeHdr !== 'websocket' || !connectionHdr.includes('upgrade') || typeof wsKey !== 'string' || !wsKey.trim()) {
+      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const acceptKey = crypto.createHash('sha1').update(wsKey.trim() + WS_GUID).digest('base64');
+    const rawProto = req.headers['sec-websocket-protocol'];
+    const protoStr = Array.isArray(rawProto) ? rawProto.join(',') : String(rawProto || '');
+    const selectedProtocol = protoStr
+      .split(',')
+      .map((p) => p.trim())
+      .find((p) => p.length > 0 && !/[\r\n]/.test(p));
+
+    const responseLines = [
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${acceptKey}`,
+    ];
+    if (selectedProtocol) {
+      responseLines.push(`Sec-WebSocket-Protocol: ${selectedProtocol}`);
+    }
+
+    socket.setNoDelay(true);
+    socket.setKeepAlive(true, 15000);
+    socket.setTimeout(0);
+    socket.write(responseLines.join('\r\n') + '\r\n\r\n');
+
+    ensureMouseWorker();
+    wsClients.add(socket);
+    const remoteAddr = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : '';
+    console.log(remoteAddr ? `[mouse-ws] connected (${remoteAddr})` : '[mouse-ws] connected');
+
+    let buffer = Buffer.alloc(0);
+    let fragChunks = [];
+    let fragBytes = 0;
+    let closed = false;
+
+    const cleanupSocket = () => {
+      if (closed) return;
+      closed = true;
+      wsClients.delete(socket);
+      buffer = Buffer.alloc(0);
+      fragChunks = [];
+      fragBytes = 0;
+      console.log(remoteAddr ? `[mouse-ws] closed (${remoteAddr})` : '[mouse-ws] closed');
+    };
+
+    socket.on('close', cleanupSocket);
+    socket.on('end', () => {
+      if (!socket.destroyed) socket.end();
+    });
+    socket.on('error', () => {
+      cleanupSocket();
+      try {
+        socket.destroy();
+      } catch (e) {}
+    });
+
+    const processBuffer = () => {
+      let pos = 0;
+      const bufLen = buffer.length;
+      mouseBatching = true;
+      try {
+        while (bufLen - pos >= 2) {
+          const b0 = buffer[pos];
+          const b1 = buffer[pos + 1];
+          const fin = (b0 & 0x80) !== 0;
+          const opcode = b0 & 0x0f;
+          const masked = (b1 & 0x80) !== 0;
+          let payloadLen = b1 & 0x7f;
+          let offset = pos + 2;
+
+          if (payloadLen === 126) {
+            if (bufLen - pos < 4) break;
+            payloadLen = buffer.readUInt16BE(pos + 2);
+            offset = pos + 4;
+          } else if (payloadLen === 127) {
+            if (bufLen - pos < 10) break;
+            const bigLen = buffer.readBigUInt64BE(pos + 2);
+            if (bigLen > BigInt(WS_MAX_PAYLOAD)) {
+              try {
+                socket.write(buildWsFrame(0x8, Buffer.alloc(0)));
+              } catch (e) {}
+              socket.destroy();
+              pos = bufLen;
+              return;
+            }
+            payloadLen = Number(bigLen);
+            offset = pos + 10;
+          }
+
+          if (payloadLen > WS_MAX_PAYLOAD) {
+            try {
+              socket.write(buildWsFrame(0x8, Buffer.alloc(0)));
+            } catch (e) {}
+            socket.destroy();
+            pos = bufLen;
+            return;
+          }
+
+          let maskOffset = -1;
+          if (masked) {
+            if (bufLen < offset + 4) break;
+            maskOffset = offset;
+            offset += 4;
+          }
+
+          if (bufLen < offset + payloadLen) break;
+
+          let payload;
+          if (masked) {
+            payload = Buffer.allocUnsafe(payloadLen);
+            for (let i = 0; i < payloadLen; i++) {
+              payload[i] = buffer[offset + i] ^ buffer[maskOffset + (i & 3)];
+            }
+          } else {
+            payload = Buffer.from(buffer.subarray(offset, offset + payloadLen));
+          }
+          pos = offset + payloadLen;
+
+          if (opcode === 0x8) {
+            const closePayload = payload.length >= 2 ? payload.subarray(0, 2) : Buffer.alloc(0);
+            try {
+              socket.end(buildWsFrame(0x8, closePayload));
+            } catch (e) {}
+            cleanupSocket();
+            pos = bufLen;
+            return;
+          }
+          if (opcode === 0x9) {
+            try {
+              socket.write(buildWsFrame(0xa, payload));
+            } catch (e) {}
+            continue;
+          }
+          if (opcode === 0xa) {
+            continue;
+          }
+          if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+            if (opcode !== 0x0) {
+              if (fin && fragChunks.length === 0) {
+                handleWsMessage(socket, payload.toString('utf8'));
+                continue;
+              }
+              fragChunks = [];
+              fragBytes = 0;
+            } else if (fragChunks.length === 0) {
+              continue;
+            }
+            fragBytes += payload.length;
+            if (fragBytes > WS_MAX_PAYLOAD) {
+              try {
+                socket.write(buildWsFrame(0x8, Buffer.alloc(0)));
+              } catch (e) {}
+              socket.destroy();
+              pos = bufLen;
+              return;
+            }
+            fragChunks.push(payload);
+            if (fin) {
+              const full = fragChunks.length === 1 ? fragChunks[0] : Buffer.concat(fragChunks);
+              fragChunks = [];
+              fragBytes = 0;
+              handleWsMessage(socket, full.toString('utf8'));
+            }
+          }
+        }
+      } finally {
+        mouseBatching = false;
+        flushMouseQueue();
+        if (closed || pos >= bufLen) {
+          buffer = Buffer.alloc(0);
+        } else if (pos > 0) {
+          buffer = Buffer.from(buffer.subarray(pos));
+        }
+      }
+    };
+
+    socket.on('data', (chunk) => {
+      if (buffer.length + chunk.length > WS_MAX_PAYLOAD * 2) {
+        socket.destroy();
+        return;
+      }
+      buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+      processBuffer();
+    });
+
+    if (head && head.length > 0) {
+      buffer = Buffer.from(head);
+      processBuffer();
+    }
+  });
+}
+
 app.post('/api/devices/register', (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const deviceId =
@@ -1123,7 +1879,7 @@ app.get('/media-info', (req, res) => {
     kind: yt || (!media.artist && !artBuf) ? 'video' : 'music',
     source: prettySource(media.app),
     artwork: artBuf
-      ? `http://${req.headers.host}/artwork?v=${artVer}${TOKEN ? '&t=' + encodeURIComponent(TOKEN) : ''}`
+      ? `http://${req.headers.host}/artwork?v=${artVer}&token=${encodeURIComponent(TOKEN)}`
       : null,
     position: yt ? yt.time : currentPos(),
     duration: yt && yt.duration > 0 ? yt.duration : (media.dur || 0),
@@ -1629,7 +2385,7 @@ app.get('/volume', (req, res) => {
 });
 
 const SPOTIFY_CLIENT_ID = 'df3c931cedc24fb58330781473a4e48a';
-const SPOTIFY_CLIENT_SECRET = '10b4b7c403a64514935db6edc9e595cc';
+const SPOTIFY_CLIENT_SECRET = process.env.SPOTIFY_CLIENT_SECRET || '';
 const SPOTIFY_REDIRECT_URI = `http://127.0.0.1:${PORT}/spotify/callback`;
 const SPOTIFY_TOKEN_FILE = path.join(__dirname, 'sirinduzdeck-spotify.json');
 const SPOTIFY_SCOPES = [
@@ -2081,7 +2837,12 @@ function cleanupWorkers() {
   shuttingDown = true;
   restartTimers.forEach((id) => clearTimeout(id));
   restartTimers.clear();
-  [mediaPs, volPs, brightPs, seekPs].forEach((ps) => {
+  if (mousePs) {
+    try {
+      if (mousePs.stdin && !mousePs.stdin.destroyed) mousePs.stdin.end();
+    } catch (e) {}
+  }
+  [mediaPs, volPs, brightPs, seekPs, mousePs].forEach((ps) => {
     try {
       if (ps) ps.kill();
     } catch (e) {}
@@ -2090,6 +2851,17 @@ function cleanupWorkers() {
   volPs = null;
   brightPs = null;
   seekPs = null;
+  mousePs = null;
+  mouseReady = false;
+  mouseWritePaused = false;
+  mouseBatching = false;
+  mouseQueue.length = 0;
+  wsClients.forEach((socket) => {
+    try {
+      socket.destroy();
+    } catch (e) {}
+  });
+  wsClients.clear();
   macroEngine.cleanup();
   stopBackground();
   audioMixer.shutdown();
@@ -2107,11 +2879,17 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = http.createServer(app);
+attachMouseWebSocket(server);
+
+server.listen(PORT, '0.0.0.0', () => {
   startMediaWorker();
   startVolumeReader();
   startBrightnessWorker();
   startSeekWorker();
+  ensureMouseWorker();
   startBackground();
   console.log(`Sirinduz Deck sunucusu çalışıyor: ${PORT}`);
+  console.log(`Sunucu tokenı (kopyalayıp istemciye girin): ${TOKEN}`);
+  console.log(`Token dosyası: ${TOKEN_FILE}`);
 });

@@ -31,7 +31,9 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+SirinduzDeckServer/.env
 
 # typescript
 *.tsbuildinfo
@@ -50,6 +52,7 @@ yarn-error.*
 
 # SirinduzDeck yerel oturum ve cihaz verileri
 SirinduzDeckServer/sirinduzdeck-spotify.json
+SirinduzDeckServer/sirinduzdeck-token.txt
 SirinduzDeckServer/data/devices.json
 SirinduzDeckServer/macros.json
 SirinduzDeckServer/sirinduzdeck-settings.json
@@ -58,3 +61,8 @@ SirinduzDeckServer/sirinduzdeck-tabs.json
 # Paketleme ve kurulum çıktıları
 release-stage/
 installer-output/
+
+PROJECT_TREE.md
+DESIGN_SYSTEM.md
+AGENTS.md
+design-refs/

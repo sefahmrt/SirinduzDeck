@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getServerUrl } from './serverUrl';
+import { getServerUrl, getServerToken, setServerToken, withTokenQuery } from './serverUrl';
 
-const TOKEN = '';
+export { getServerToken, setServerToken, withTokenQuery };
+export const TOKEN_ERROR_MESSAGE = 'Sunucu tokenı geçersiz veya eksik.';
 export const DEVICE_ID_STORAGE_KEY = 'sirinduz_device_id';
 
 let cachedDeviceId = '';
@@ -59,9 +60,7 @@ function emitRemoteProfileVersion(version) {
 ensureDeviceId();
 
 export function buildApiUrl(path) {
-  const base = getServerUrl();
-  if (!TOKEN) return `${base}${path}`;
-  return `${base}${path}${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(TOKEN)}`;
+  return `${getServerUrl()}${path}`;
 }
 
 export async function fetchJson(path, options = {}) {
@@ -90,6 +89,10 @@ export async function fetchJson(path, options = {}) {
     if (deviceId) {
       headers['x-device-id'] = deviceId;
     }
+    const serverToken = getServerToken();
+    if (serverToken) {
+      headers['X-Sirinduz-Token'] = serverToken;
+    }
     const fetchOpts = { method, signal: ctrl.signal };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -107,6 +110,19 @@ export async function fetchJson(path, options = {}) {
       }
     }
     const data = await res.json().catch(() => null);
+    if (res.status === 401) {
+      return {
+        ok: false,
+        status: 401,
+        data: {
+          ...(data && typeof data === 'object' ? data : {}),
+          ok: false,
+          status: 'error',
+          message: TOKEN_ERROR_MESSAGE,
+          error: TOKEN_ERROR_MESSAGE,
+        },
+      };
+    }
     return { ok: res.ok, status: res.status, data };
   } catch (e) {
     if (timedOut) {
@@ -339,16 +355,14 @@ export const FALLBACK_MACRO_ACTIONS = [
   { id: 'media_stop', label: 'Medyayı Durdur', group: 'Medya' },
   { id: 'vol_up', label: 'Sesi Artır', group: 'Ses' },
   { id: 'vol_down', label: 'Sesi Azalt', group: 'Ses' },
-  { id: 'mute', label: 'Sessize Al / Aç', group: 'Ses' },
+  { id: 'tool_mute', label: 'Sessize Al / Aç', group: 'Ses' },
   { id: 'mic_mute', label: 'Mikrofonu Kapat / Aç', group: 'Ses' },
-  { id: 'bright_up', label: 'Parlaklığı Artır', group: 'Ekran' },
-  { id: 'bright_down', label: 'Parlaklığı Azalt', group: 'Ekran' },
   { id: 'monitor_off', label: 'Ekranı Kapat', group: 'Ekran' },
   { id: 'show_desktop', label: 'Masaüstünü Göster', group: 'Pencere' },
   { id: 'alt_tab', label: 'Pencere Değiştir (Alt+Tab)', group: 'Pencere' },
-  { id: 'win_close', label: 'Aktif Pencereyi Kapat', group: 'Pencere' },
-  { id: 'win_min', label: 'Aktif Pencereyi Küçült', group: 'Pencere' },
-  { id: 'win_max', label: 'Aktif Pencereyi Büyüt', group: 'Pencere' },
+  { id: 'close_window', label: 'Aktif Pencereyi Kapat', group: 'Pencere' },
+  { id: 'win_down', label: 'Aktif Pencereyi Küçült', group: 'Pencere' },
+  { id: 'win_up', label: 'Aktif Pencereyi Büyüt', group: 'Pencere' },
   { id: 'tool_shot', label: 'Ekran Alıntısı (Win+Shift+S)', group: 'Araçlar' },
   { id: 'shot_save', label: 'Tam Ekran Kaydet', group: 'Araçlar' },
   { id: 'copy', label: 'Kopyala (Ctrl+C)', group: 'Araçlar' },
@@ -358,7 +372,7 @@ export const FALLBACK_MACRO_ACTIONS = [
   { id: 'app_taskmgr', label: 'Görev Yöneticisi', group: 'Uygulamalar' },
   { id: 'app_explorer', label: 'Dosya Gezgini', group: 'Uygulamalar' },
   { id: 'app_terminal', label: 'Terminal', group: 'Uygulamalar' },
-  { id: 'app_settings', label: 'Windows Ayarları', group: 'Uygulamalar' },
+  { id: 'win_settings', label: 'Windows Ayarları', group: 'Uygulamalar' },
   { id: 'lock', label: 'Bilgisayarı Kilitle', group: 'Güç & Sistem' },
   { id: 'sleep', label: 'Uyku Modu', group: 'Güç & Sistem' },
   { id: 'keep_awake', label: 'Uyanık Tut Aç/Kapat', group: 'Güç & Sistem' },
@@ -421,7 +435,7 @@ export async function sendCommand(action, timeoutOrOpts = 3500) {
 }
 
 export function getClipboardFileUrl(id) {
-  return buildApiUrl(`/clipboard/file/${encodeURIComponent(String(id || ''))}`);
+  return withTokenQuery(buildApiUrl(`/clipboard/file/${encodeURIComponent(String(id || ''))}`));
 }
 
 export async function getClipboard(timeout = 12000) {

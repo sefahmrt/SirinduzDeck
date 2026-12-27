@@ -56,12 +56,72 @@ namespace SirinduzDeckStudio.Services
             Timeout = TimeSpan.FromSeconds(4)
         };
 
+        private const string TokenHeader = "X-Sirinduz-Token";
+        private const string TokenFileName = "sirinduzdeck-token.txt";
+        private string _token = string.Empty;
+        private bool _tokenResolved;
+
+        private static string ReadTokenFile()
+        {
+            try
+            {
+                string serverDir = AppConfig.Load().ServerProjectPath;
+                if (string.IsNullOrWhiteSpace(serverDir)) return string.Empty;
+                string path = Path.Combine(serverDir, TokenFileName);
+                return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private string ResolveToken()
+        {
+            if (_tokenResolved) return _token;
+            string token = (Environment.GetEnvironmentVariable("SIRINDUZ_TOKEN") ?? string.Empty).Trim();
+            if (token.Length == 0) token = (Environment.GetEnvironmentVariable("TOKEN") ?? string.Empty).Trim();
+            if (token.Length == 0) token = ReadTokenFile();
+            _token = token;
+            _tokenResolved = true;
+            return _token;
+        }
+
+        private async Task<HttpResponseMessage> SendWithTokenAsync(Func<HttpRequestMessage> factory)
+        {
+            HttpResponseMessage res = await SendOnceAsync(factory, ResolveToken());
+            if (res.StatusCode != System.Net.HttpStatusCode.Unauthorized) return res;
+
+            string fresh = ReadTokenFile();
+            if (fresh.Length == 0 || fresh == _token) return res;
+
+            _token = fresh;
+            res.Dispose();
+            return await SendOnceAsync(factory, _token);
+        }
+
+        private async Task<HttpResponseMessage> SendOnceAsync(Func<HttpRequestMessage> factory, string token)
+        {
+            HttpRequestMessage req = factory();
+            try
+            {
+                if (token.Length > 0) req.Headers.TryAddWithoutValidation(TokenHeader, token);
+                return await _http.SendAsync(req);
+            }
+            finally
+            {
+                req.Dispose();
+            }
+        }
+
         public async Task<List<DeviceInfo>> GetDevicesAsync(int port)
         {
             try
             {
                 string url = $"http://127.0.0.1:{port}/api/devices";
-                DeviceListResponse? response = await _http.GetFromJsonAsync<DeviceListResponse>(url);
+                using HttpResponseMessage res = await SendWithTokenAsync(() => new HttpRequestMessage(HttpMethod.Get, url));
+                res.EnsureSuccessStatusCode();
+                DeviceListResponse? response = await res.Content.ReadFromJsonAsync<DeviceListResponse>();
                 return response?.Devices ?? new List<DeviceInfo>();
             }
             catch
@@ -75,7 +135,7 @@ namespace SirinduzDeckStudio.Services
             try
             {
                 string url = $"http://127.0.0.1:{port}/api/devices/{Uri.EscapeDataString(deviceId)}/profile";
-                using HttpResponseMessage res = await _http.GetAsync(url);
+                using HttpResponseMessage res = await SendWithTokenAsync(() => new HttpRequestMessage(HttpMethod.Get, url));
                 if (!res.IsSuccessStatusCode) return null;
                 return await res.Content.ReadAsStringAsync();
             }
@@ -90,8 +150,10 @@ namespace SirinduzDeckStudio.Services
             try
             {
                 string url = $"http://127.0.0.1:{port}/api/devices/{Uri.EscapeDataString(deviceId)}/profile";
-                using StringContent content = new(profileJson, Encoding.UTF8, "application/json");
-                using HttpResponseMessage res = await _http.PutAsync(url, content);
+                using HttpResponseMessage res = await SendWithTokenAsync(() => new HttpRequestMessage(HttpMethod.Put, url)
+                {
+                    Content = new StringContent(profileJson, Encoding.UTF8, "application/json")
+                });
                 return res.IsSuccessStatusCode;
             }
             catch
@@ -111,13 +173,15 @@ namespace SirinduzDeckStudio.Services
             {
                 string normalizedPath = path.StartsWith('/') ? path : "/" + path;
                 string url = $"http://127.0.0.1:{port}{normalizedPath}";
-                using HttpRequestMessage req = new(new HttpMethod(method.ToUpperInvariant()), url);
-                if (!string.IsNullOrEmpty(jsonBody))
+                using HttpResponseMessage res = await SendWithTokenAsync(() =>
                 {
-                    req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-                }
-
-                using HttpResponseMessage res = await _http.SendAsync(req);
+                    HttpRequestMessage req = new(new HttpMethod(method.ToUpperInvariant()), url);
+                    if (!string.IsNullOrEmpty(jsonBody))
+                    {
+                        req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+                    }
+                    return req;
+                });
                 string body = await res.Content.ReadAsStringAsync();
                 return (res.IsSuccessStatusCode, (int)res.StatusCode, body);
             }

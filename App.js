@@ -68,6 +68,7 @@ import { DEFAULT_SETTINGS, mergeSettings, PERF_WIDGETS, getThemeAccentOverride }
 import { pushHistory } from './src/data/metrics';
 import Home, { DeckWidgetSlot } from './src/screens/Home';
 import DeckScreen from './src/screens/DeckScreen';
+import TouchpadScreen from './src/screens/TouchpadScreen';
 import SettingsPage from './src/screens/SettingsPage';
 
 if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
@@ -2225,6 +2226,52 @@ const ClassicDeckPane = React.memo(
   }
 );
 
+const ClassicMousePane = React.memo(
+  function ClassicMousePane({
+    paneWidth,
+    isActive,
+    masked,
+    paddingLeft,
+    paddingBottom,
+    serverUrl,
+    connected,
+    haptics,
+    portrait,
+    chromeVisible,
+    onToggleChrome,
+  }) {
+    return (
+      <View
+        pointerEvents={isActive && !masked ? 'auto' : 'none'}
+        style={{ width: paneWidth, height: '100%', overflow: 'hidden', opacity: masked ? 0 : 1, paddingLeft, paddingBottom }}
+      >
+        <TouchpadScreen
+          isActive={isActive}
+          serverUrl={serverUrl}
+          connected={connected}
+          haptics={haptics}
+          portrait={portrait}
+          chromeVisible={chromeVisible}
+          onToggleChrome={onToggleChrome}
+        />
+      </View>
+    );
+  },
+  (prev, next) =>
+    prev.paneWidth === next.paneWidth &&
+    prev.isActive === next.isActive &&
+    prev.masked === next.masked &&
+    prev.paddingLeft === next.paddingLeft &&
+    prev.paddingBottom === next.paddingBottom &&
+    prev.theme === next.theme &&
+    prev.serverUrl === next.serverUrl &&
+    prev.connected === next.connected &&
+    prev.haptics === next.haptics &&
+    prev.portrait === next.portrait &&
+    prev.chromeVisible === next.chromeVisible &&
+    prev.onToggleChrome === next.onToggleChrome
+);
+
 const ClassicPrefsPane = React.memo(
   function ClassicPrefsPane({
     paneWidth,
@@ -2292,6 +2339,17 @@ const ClassicPrefsPane = React.memo(
     return prev.stats === next.stats;
   }
 );
+
+function ClassicTrack({ slotStyles, activeIndex, children }) {
+  return React.Children.map(children, (child, index) => (
+    <Animated.View
+      pointerEvents={index === activeIndex ? 'box-none' : 'none'}
+      style={[StyleSheet.absoluteFill, slotStyles[index]]}
+    >
+      {child}
+    </Animated.View>
+  ));
+}
 
 function AppInner({
   settings,
@@ -2810,7 +2868,17 @@ function AppInner({
   const isSpotifyPlaying = hasTrack && String(media.source || '').toLowerCase() === 'spotify';
 
   const [lyrics, setLyrics] = useState(null);
-  const [npH, setNpH] = useState(0);
+  const [npSizes, setNpSizes] = useState({ p: 0, l: 0 });
+  const npKeyRef = useRef('p');
+  npKeyRef.current = portrait ? 'p' : 'l';
+  const npH = npSizes[npKeyRef.current];
+  const setNpH = useCallback((value) => {
+    const key = npKeyRef.current;
+    setNpSizes((prev) => {
+      const next = typeof value === 'function' ? value(prev[key]) : value;
+      return next === prev[key] ? prev : { ...prev, [key]: next };
+    });
+  }, []);
   const [ytFullscreen, setYtFullscreen] = useState(false);
 
   spotifyPlaybackContext.current =
@@ -3060,7 +3128,8 @@ function AppInner({
 
   const isHome = pageKey === 'home';
   const isDeck = pageKey === 'deck' || pageKey === 'controls_hub';
-  const isStandByPage = isHome || isDeck;
+  const isMouse = pageKey === 'mouse';
+  const isStandByPage = isHome || isDeck || isMouse;
   const autoHideEnabled = settings.autoHideHomeChrome !== false;
   const [homeEditing, setHomeEditing] = useState(false);
   const [homeDragging, setHomeDragging] = useState(false);
@@ -3174,7 +3243,7 @@ function AppInner({
   }, [isStandByPage, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
 
   const toggleDeckChrome = useCallback(() => {
-    if (!isDeck || !autoHideEnabled) return;
+    if ((!isDeck && !isMouse) || !autoHideEnabled) return;
     if (homeChromeHiddenRef.current) {
       animateHomeChrome(true);
       if (homeChromePaused) {
@@ -3186,7 +3255,7 @@ function AppInner({
       clearChromeTimer();
       animateHomeChrome(false);
     }
-  }, [isDeck, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
+  }, [isDeck, isMouse, autoHideEnabled, homeChromePaused, animateHomeChrome, clearChromeTimer, scheduleHideHomeChrome]);
 
   const keepHomeChromeAlive = useCallback(() => {
     if (!isStandByPage || !autoHideEnabled || homeChromeHiddenRef.current) return;
@@ -3226,7 +3295,7 @@ function AppInner({
     homeTouchRef.current.active = false;
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const portraitChanged = prevPortraitRef.current !== portrait;
     prevPortraitRef.current = portrait;
     clearChromeTimer();
@@ -3286,7 +3355,9 @@ function AppInner({
         setHomeDragging(false);
       }
     }
-    if (nextKey !== 'home' && nextKey !== 'deck' && nextKey !== 'controls_hub') {
+    if (nextKey !== 'home' && nextKey !== 'deck' && nextKey !== 'controls_hub' && nextKey !== 'mouse') {
+      forceChromeVisibleNow();
+    } else if (nextKey !== pageKeyRef.current) {
       forceChromeVisibleNow();
     }
     if (dimmed) {
@@ -3426,7 +3497,7 @@ function AppInner({
       setPageKey(classicUi ? 'deck' : 'home');
       return;
     }
-    if (pageKey === 'deck') return;
+    if (pageKey === 'deck' || pageKey === 'mouse') return;
     if (pageKey !== 'home' && !railPages.some((p) => p.key === pageKey)) setPageKey('home');
   }, [railPages, pageKey, classicUi]);
 
@@ -4146,7 +4217,9 @@ function AppInner({
   const classicRailFlowW = classicUi && !portrait ? (settings.ui.railLabels !== false ? 202 : 76) + 16 : 0;
   const classicHeaderSpacerH = r.isShortLandscape ? 44 : 50;
   const classicMediaHeaderSpacerH = r.isShortLandscape ? 42 : 46;
-  const effectiveContentW = Math.max(0, contentW - classicRailFlowW);
+  const contentFits = !classicUi || (portrait ? contentW <= r.width + 1 : contentW > r.height + 1);
+  const stageBaseW = contentFits ? contentW : Math.max(0, r.width - r.insets.left - r.insets.right);
+  const effectiveContentW = Math.max(0, stageBaseW - classicRailFlowW);
   const mediaStageW = effectiveContentW > 0 ? effectiveContentW : Math.max(240, (Number.isFinite(r.width) ? r.width : 360) - classicRailFlowW);
 
   const avail = Math.max(effectiveContentW > 0 ? effectiveContentW : contentW, 240) - GRID_PAD * 2;
@@ -4157,7 +4230,8 @@ function AppInner({
 
   const compactMedia = mediaStageW > 0 && mediaStageW < 580;
   const hVol = portrait || compactMedia;
-  const safeNpH = npH > 0 ? npH : Math.max(240, r.height - (classicUi ? 120 : 60));
+  const npFits = npH > 0 && (!classicUi || portrait || npH <= r.height);
+  const safeNpH = npFits ? npH : Math.max(240, r.height - (classicUi ? 120 : 60));
   const uiScale = settings.ui.scale || 1;
   const landPadV = r.isShortLandscape ? 6 : 10;
   const landLyricsH = Math.round(clamp((r.isShortLandscape ? 88 : 96) * uiScale, 76, Math.max(88, Math.round(safeNpH * 0.34))));
@@ -4175,9 +4249,10 @@ function AppInner({
   const mediaSideBtn = hVol ? 52 : r.isShortLandscape ? 48 : 58;
   const miniCompact = MW < 370;
 
-  const isControlSubPage = classicUi && !['home', 'media', 'prefs', 'search', 'deck', 'controls_hub'].includes(pageKey);
+  const isControlSubPage = classicUi && !['home', 'media', 'mouse', 'prefs', 'search', 'deck', 'controls_hub'].includes(pageKey);
   const classicHeaderInfo = useMemo(() => {
     if (pageKey === 'deck' || pageKey === 'controls_hub') return { title: 'Deck', icon: 'grid-outline', showBack: false };
+    if (pageKey === 'mouse') return { title: 'Fare', icon: 'mouse-outline', showBack: false };
     if (pageKey === 'search') return { title: 'Komut Ara', icon: 'search-outline', showBack: portrait };
     const found = allPages.find((p) => p.key === pageKey);
     return {
@@ -4192,79 +4267,48 @@ function AppInner({
     pageKey === 'media' ||
     pageKey === 'deck' ||
     pageKey === 'controls_hub' ||
+    pageKey === 'mouse' ||
     pageKey === 'prefs';
 
   const activeClassicTabIndex =
-    pageKey === 'home' ? 0 : pageKey === 'media' ? 1 : pageKey === 'prefs' ? 3 : 2;
+    pageKey === 'home'
+      ? 0
+      : pageKey === 'media'
+        ? 1
+        : pageKey === 'mouse'
+          ? 3
+          : pageKey === 'prefs'
+            ? 4
+            : 2;
   const activeClassicTabIndexRef = useRef(activeClassicTabIndex);
   activeClassicTabIndexRef.current = activeClassicTabIndex;
 
-  const { width: windowWidth } = useWindowDimensions();
-  const winW =
-    Number.isFinite(windowWidth) && windowWidth > 0
-      ? Math.round(windowWidth)
-      : Number.isFinite(r.width) && r.width > 0
-        ? Math.round(r.width)
-        : 0;
-  const winWRef = useRef(winW);
-  winWRef.current = winW;
-  const portraitRef = useRef(portrait);
-  portraitRef.current = portrait;
-
-  const [classicMeasured, setClassicMeasured] = useState({ w: 0, winW: 0, portrait });
-  const hasVerifiedClassicW =
-    classicMeasured.w > 0 &&
-    classicMeasured.portrait === portrait &&
-    Math.abs(classicMeasured.winW - winW) <= 1 &&
-    classicMeasured.w <= winW;
-  const classicPaneW = hasVerifiedClassicW ? classicMeasured.w : winW;
-
-  const prevClassicOrientRef = useRef({ portrait, winW });
-  const [classicRotating, setClassicRotating] = useState(false);
-  const classicRotateTimerRef = useRef(null);
-  const classicOrientFlipped =
-    prevClassicOrientRef.current.portrait !== portrait ||
-    (prevClassicOrientRef.current.winW > 0 && winW > 0 && Math.abs(prevClassicOrientRef.current.winW - winW) >= 2);
-  const isClassicRotating = classicRotating || classicOrientFlipped;
-
-  const clearClassicRotationMask = useCallback(() => {
-    if (classicRotateTimerRef.current) {
-      clearTimeout(classicRotateTimerRef.current);
-      classicRotateTimerRef.current = null;
-    }
-    setClassicRotating(false);
-  }, []);
-  clearClassicRotationMaskRef.current = clearClassicRotationMask;
-
-  useLayoutEffect(() => {
-    const prev = prevClassicOrientRef.current;
-    const flipped =
-      prev.portrait !== portrait ||
-      (prev.winW > 0 && winW > 0 && Math.abs(prev.winW - winW) >= 2);
-    prevClassicOrientRef.current = { portrait, winW };
-    if (flipped) {
-      setClassicRotating(true);
-      if (classicRotateTimerRef.current) {
-        clearTimeout(classicRotateTimerRef.current);
-      }
-      classicRotateTimerRef.current = setTimeout(() => {
-        classicRotateTimerRef.current = null;
-        setClassicRotating(false);
-      }, 220);
-    }
-  }, [portrait, winW]);
+  const classicPaneW = '100%';
+  const isClassicRotating = false;
+  const classicTrackW = contentW > 0 ? contentW : r.width;
 
   const classicTrackProgress = useRef(new Animated.Value(activeClassicTabIndex)).current;
   const classicTrackAnimRef = useRef(null);
   const prevClassicTabIndexRef = useRef(null);
 
-  const classicTrackTranslateX = useMemo(
+  const classicSlotStyles = useMemo(
     () =>
-      classicTrackProgress.interpolate({
-        inputRange: [0, 1, 2, 3],
-        outputRange: [0, -classicPaneW, -2 * classicPaneW, -3 * classicPaneW],
-      }),
-    [classicTrackProgress, classicPaneW]
+      [0, 1, 2, 3, 4].map((i) => ({
+        opacity: classicTrackProgress.interpolate({
+          inputRange: [i - 1, i - 0.999, i + 0.999, i + 1],
+          outputRange: [0, 1, 1, 0],
+          extrapolate: 'clamp',
+        }),
+        transform: [
+          {
+            translateX: classicTrackProgress.interpolate({
+              inputRange: [i - 4, i + 4],
+              outputRange: [4 * classicTrackW, -4 * classicTrackW],
+            }),
+          },
+        ],
+      })),
+    [classicTrackProgress, classicTrackW]
   );
 
   const stopClassicTrackAnim = useCallback(() => {
@@ -4275,16 +4319,7 @@ function AppInner({
     classicTrackProgress.stopAnimation();
   }, [classicTrackProgress]);
 
-  useEffect(
-    () => () => {
-      stopClassicTrackAnim();
-      if (classicRotateTimerRef.current) {
-        clearTimeout(classicRotateTimerRef.current);
-        classicRotateTimerRef.current = null;
-      }
-    },
-    [stopClassicTrackAnim]
-  );
+  useEffect(() => stopClassicTrackAnim, [stopClassicTrackAnim]);
 
   const handleClassicViewportLayout = useCallback((e) => {
     const layout = e.nativeEvent ? e.nativeEvent.layout : null;
@@ -4292,14 +4327,7 @@ function AppInner({
     const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
     const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
     if (nw > 0) {
-      const curWinW = winWRef.current;
-      const curPortrait = portraitRef.current;
       setContentW((prev) => (prev === nw ? prev : nw));
-      setClassicMeasured((prev) =>
-        prev.w === nw && prev.winW === curWinW && prev.portrait === curPortrait
-          ? prev
-          : { w: nw, winW: curWinW, portrait: curPortrait }
-      );
     }
     if (nh > 0) {
       setContentH((prev) => (prev === nh ? prev : nh));
@@ -4325,7 +4353,6 @@ function AppInner({
     }
 
     if (prevIdx !== activeClassicTabIndex) {
-      clearClassicRotationMask();
       stopClassicTrackAnim();
       const anim = Animated.spring(classicTrackProgress, {
         toValue: activeClassicTabIndex,
@@ -4346,7 +4373,7 @@ function AppInner({
     }
 
     return undefined;
-  }, [activeClassicTabIndex, classicUi, classicTrackProgress, stopClassicTrackAnim, clearClassicRotationMask]);
+  }, [activeClassicTabIndex, classicUi, classicTrackProgress, stopClassicTrackAnim]);
 
   const handleToggleDeckEditing = useCallback(() => setDeckEditing((v) => !v), []);
   const handleOpenMacroStudio = useCallback(() => setMacroOpen(true), []);
@@ -4520,9 +4547,27 @@ function AppInner({
     </View>
   );
 
+  const renderMouseTab = () => (
+    <View style={{ flex: 1 }}>
+      <TouchpadScreen
+        isActive={pageKey === 'mouse'}
+        serverUrl={serverUrl}
+        connected={connected}
+        haptics={settings.ui.haptics !== false}
+        portrait={portrait}
+        chromeVisible={chromeVisible}
+        onToggleChrome={toggleDeckChrome}
+      />
+    </View>
+  );
+
   const renderContent = () => {
     if (pageKey === 'deck' || pageKey === 'controls_hub') {
       return renderDeckTab();
+    }
+
+    if (pageKey === 'mouse') {
+      return renderMouseTab();
     }
 
     if (pageKey === 'home') {
@@ -5423,12 +5468,13 @@ function AppInner({
               connected={connected}
               showBack={classicHeaderInfo.showBack}
               onBack={handleClassicBack}
-              onSearch={pageKey === 'media' || isDeck ? undefined : handleClassicSearch}
+              onSearch={pageKey === 'media' || isDeck || isMouse ? undefined : handleClassicSearch}
               searchActive={pageKey === 'search'}
               isHome={pageKey === 'home'}
               hideHomeDot={!portrait}
               isMedia={pageKey === 'media'}
               isDeck={isDeck}
+              isMouse={isMouse}
               onOpenList={pageKey === 'media' && !ytVideoId ? openSpotifyList : undefined}
             />
           </Animated.View>
@@ -5441,15 +5487,8 @@ function AppInner({
               pointerEvents={isClassicCoreTab ? 'auto' : 'none'}
               style={{ flex: 1, overflow: 'hidden', opacity: isClassicCoreTab ? 1 : 0 }}
             >
-              {classicPaneW > 0 ? (
-                <Animated.View
-                  style={{
-                    flexDirection: 'row',
-                    width: classicPaneW * 4,
-                    height: '100%',
-                    transform: [{ translateX: classicTrackTranslateX }],
-                  }}
-                >
+              {classicTrackW > 0 ? (
+                <ClassicTrack slotStyles={classicSlotStyles} activeIndex={activeClassicTabIndex}>
                   <ClassicHomePane
                     paneWidth={classicPaneW}
                     isActive={isClassicCoreTab && pageKey === 'home'}
@@ -5542,10 +5581,24 @@ function AppInner({
                     hasWidgetSlots={deckHasWidgetSlots}
                     renderWidgetSlot={renderDeckWidgetSlot}
                   />
+                  <ClassicMousePane
+                    paneWidth={classicPaneW}
+                    isActive={isClassicCoreTab && isMouse}
+                    masked={isClassicRotating && activeClassicTabIndex !== 3}
+                    paddingLeft={!portrait && !autoHideEnabled ? classicRailFlowW : 0}
+                    paddingBottom={portrait && !autoHideEnabled ? (showMini ? 156 : 84) : 0}
+                    theme={theme}
+                    serverUrl={serverUrl}
+                    connected={connected}
+                    haptics={settings.ui.haptics !== false}
+                    portrait={portrait}
+                    chromeVisible={chromeVisible}
+                    onToggleChrome={toggleDeckChrome}
+                  />
                   <ClassicPrefsPane
                     paneWidth={classicPaneW}
                     isActive={isClassicCoreTab && pageKey === 'prefs'}
-                    masked={isClassicRotating && activeClassicTabIndex !== 3}
+                    masked={isClassicRotating && activeClassicTabIndex !== 4}
                     paddingTop={classicHeaderSpacerH}
                     paddingLeft={classicRailFlowW}
                     paddingBottom={portrait ? (showMini ? 156 : 84) : showMini ? 74 : 0}
@@ -5562,7 +5615,7 @@ function AppInner({
                     onOpenMacroStudio={handleOpenMacroStudio}
                     onStopMacro={handleStopMacro}
                   />
-                </Animated.View>
+                </ClassicTrack>
               ) : null}
             </View>
             {!isClassicCoreTab ? (

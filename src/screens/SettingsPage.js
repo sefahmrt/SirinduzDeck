@@ -21,7 +21,7 @@ import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
 import { SkinTexture, isKit } from '../themes/SkinKit';
 import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile, LAYOUT_PROFILES, getThemeAccentOverride } from '../data/settings';
-import { setServerUrl } from '../utils/serverUrl';
+import { setServerUrl, getServerToken, setServerToken } from '../utils/serverUrl';
 import { fetchJson } from '../utils/api';
 import { useResponsive } from '../utils/responsive';
 
@@ -402,6 +402,7 @@ const SettingsPage = React.memo(function SettingsPage({
   const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
 
   const [ipInput, setIpInput] = useState(serverUrl || '');
+  const [tokenInput, setTokenInput] = useState(() => getServerToken() || '');
   const [cityQ, setCityQ] = useState('');
   const [cityRes, setCityRes] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -1039,6 +1040,12 @@ const SettingsPage = React.memo(function SettingsPage({
     await setServerUrl(normalized);
     showToast(`Sunucu adresi: ${normalized}`);
   }, [ipInput, showToast]);
+
+  const saveServerTokenValue = useCallback(async () => {
+    const saved = await setServerToken(tokenInput);
+    setTokenInput(getServerToken() || '');
+    showToast(saved ? 'Sunucu tokenı kaydedildi' : 'Sunucu tokenı temizlendi');
+  }, [tokenInput, showToast]);
 
   const searchCity = useCallback(async () => {
     const q = cityQ.trim();
@@ -2107,6 +2114,26 @@ const SettingsPage = React.memo(function SettingsPage({
                     onSubmitEditing={saveServerIp}
                   />
                   <Pressable style={[st.btn, st.btnPrimary]} onPress={saveServerIp}>
+                    <Text style={[st.btnText, { color: onAccentColor }]}>Kaydet</Text>
+                  </Pressable>
+                </View>
+              </View>
+              <View style={st.rowCol}>
+                <Text style={st.label}>Sunucu Tokenı</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
+                  <TextInput
+                    style={st.input}
+                    value={tokenInput}
+                    onChangeText={setTokenInput}
+                    placeholder="Sunucu tokenını girin"
+                    placeholderTextColor={C.dim}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    returnKeyType="done"
+                    onSubmitEditing={saveServerTokenValue}
+                  />
+                  <Pressable style={[st.btn, st.btnPrimary]} onPress={saveServerTokenValue}>
                     <Text style={[st.btnText, { color: onAccentColor }]}>Kaydet</Text>
                   </Pressable>
                 </View>

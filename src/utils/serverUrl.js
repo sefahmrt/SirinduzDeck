@@ -2,6 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export const DEFAULT_SERVER = process.env.EXPO_PUBLIC_SERVER_URL || 'http://172.20.10.3:3000';
 const STORAGE_KEY = 'sirinduzdeck:server_url_v1';
+const TOKEN_STORAGE_KEY = 'sirinduzdeck:server_token_v1';
+const ENV_TOKEN = String(process.env.EXPO_PUBLIC_SERVER_TOKEN || '').trim();
+
+let currentToken = ENV_TOKEN;
+let tokenChangedByUser = false;
+const tokenListeners = new Set();
 
 let currentServer = DEFAULT_SERVER;
 let changedByUser = false;
@@ -13,6 +19,60 @@ const notify = () => {
 
 export function getServerUrl() {
   return currentServer;
+}
+
+export function getServerToken() {
+  return currentToken;
+}
+
+export function withTokenQuery(url) {
+  const raw = String(url || '');
+  if (!raw || !currentToken) return raw;
+  const hashIdx = raw.indexOf('#');
+  const head = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const tail = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+  const cleaned = head.replace(/([?&])(token|t)=[^&]*&?/g, '$1').replace(/[?&]$/, '');
+  return `${cleaned}${cleaned.includes('?') ? '&' : '?'}token=${encodeURIComponent(currentToken)}${tail}`;
+}
+
+export async function loadSavedServerToken() {
+  try {
+    const saved = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+    if (saved && !tokenChangedByUser) {
+      const clean = String(saved).trim();
+      if (clean && clean !== currentToken) {
+        currentToken = clean;
+        tokenListeners.forEach((fn) => fn(currentToken));
+      }
+    }
+  } catch (e) {
+    if (__DEV__) console.warn('Kayıtlı sunucu tokenı okunamadı:', e && e.message);
+  }
+  return currentToken;
+}
+
+export async function setServerToken(input) {
+  const next = String(input || '').trim();
+  tokenChangedByUser = true;
+  const effective = next || ENV_TOKEN;
+  if (effective !== currentToken) {
+    currentToken = effective;
+    tokenListeners.forEach((fn) => fn(currentToken));
+  }
+  try {
+    await AsyncStorage.setItem(TOKEN_STORAGE_KEY, next);
+  } catch (e) {
+    if (__DEV__) console.warn('Sunucu tokenı kaydedilemedi:', e && e.message);
+  }
+  return next;
+}
+
+export function subscribeServerToken(fn) {
+  tokenListeners.add(fn);
+  fn(currentToken);
+  return () => {
+    tokenListeners.delete(fn);
+  };
 }
 
 export function normalizeServerUrl(input) {
@@ -85,3 +145,4 @@ export function subscribeServerUrl(fn) {
 }
 
 loadSavedServerUrl();
+loadSavedServerToken();

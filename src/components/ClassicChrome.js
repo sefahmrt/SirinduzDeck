@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
 import { LiquidGlass, GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
@@ -21,17 +21,25 @@ function withAlpha(color, alpha) {
   return `rgba(56,189,248,${alpha})`;
 }
 
-const PRIMARY_KEYS = ['home', 'media', 'prefs'];
+function ChromeTabIcon({ iconSet, name, size, color }) {
+  if (iconSet === 'mci') {
+    return <MaterialCommunityIcons name={name} size={size} color={color} />;
+  }
+  return <Ionicons name={name} size={size} color={color} />;
+}
+
+const PRIMARY_KEYS = ['home', 'media', 'mouse', 'prefs'];
 
 const BOTTOM_TABS = [
   { key: 'home', label: 'Ana Sayfa', icon: 'home-outline', iconOn: 'home' },
   { key: 'media', label: 'Oynatıcı', icon: 'musical-notes-outline', iconOn: 'musical-notes' },
   { key: 'deck', label: 'Deck', icon: 'grid-outline', iconOn: 'grid' },
+  { key: 'mouse', label: 'Fare', icon: 'mouse-outline', iconOn: 'mouse', iconSet: 'mci' },
   { key: 'prefs', label: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
 ];
 
 export const ClassicHeader = React.memo(function ClassicHeader({
-  connected, showBack, onBack, onSearch, searchActive, isHome, hideHomeDot, isMedia, isDeck, onOpenList,
+  connected, showBack, onBack, onSearch, searchActive, isHome, hideHomeDot, isMedia, isDeck, isMouse, onOpenList,
 }) {
   const { C, ACCENT, RED, isLight } = useTheme();
   const r = useResponsive();
@@ -40,7 +48,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
   const dotColor = connected ? C.green : RED;
   const dotGlow = connected ? 'rgba(48,209,88,0.28)' : 'rgba(255,69,58,0.28)';
 
-  if (isDeck) return null;
+  if (isDeck || isMouse) return null;
 
   if (isHome) {
     if (hideHomeDot) return null;
@@ -547,7 +555,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             ? 'rgba(15,23,42,0.52)'
             : 'rgba(255,255,255,0.62)'
           : C.sub;
-        const iconSize = glassOn ? r.ic(22) : r.ic(20);
+        const iconSize = glassOn ? r.ic(21) : r.ic(19.5);
         return (
           <Pressable
             key={t.key}
@@ -557,7 +565,8 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             style={cs.bottomTab}
           >
             <Animated.View style={{ transform: [{ scale: iconScales[idx] }] }}>
-              <Ionicons
+              <ChromeTabIcon
+                iconSet={t.iconSet}
                 name={active ? t.iconOn : t.icon}
                 size={iconSize}
                 color={active ? activeColor : inactiveColor}
@@ -568,11 +577,13 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
                 cs.bottomLabel,
                 {
                   color: active ? activeColor : inactiveColor,
-                  fontSize: glassOn ? r.fs(11.5, 10.5, 12) : r.fs(10.5, 9.5, 11.5),
+                  fontSize: glassOn ? r.fs(10.5, 9.5, 11.5) : r.fs(10, 9, 11),
                   fontWeight: active ? '600' : glassOn ? '400' : '500',
                 },
               ]}
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.82}
             >
               {t.label}
             </Text>
@@ -681,6 +692,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       { key: 'home', title: 'Ana Sayfa', icon: 'home-outline', iconOn: 'home' },
       ...(map.media ? [{ ...map.media, title: 'Oynatıcı', iconOn: 'musical-notes' }] : []),
       ...(map.search ? [{ ...map.search, iconOn: 'search' }] : []),
+      { key: 'mouse', title: 'Fare', icon: 'mouse-outline', iconOn: 'mouse', iconSet: 'mci' },
       { key: 'prefs', title: 'Ayarlar', icon: 'settings-outline', iconOn: 'settings' },
     ];
     const decks = (Array.isArray(deckPages) ? deckPages : []).map((dp) => ({
@@ -706,6 +718,9 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   const prevPageKeyRef = useRef(activeSideKey);
   const pageKeyRef = useRef(activeSideKey);
   const layoutSigRef = useRef(layoutSig);
+  const sideScrollRef = useRef(null);
+  const sideViewHRef = useRef(0);
+  const sideOffsetRef = useRef(0);
   pageKeyRef.current = activeSideKey;
   layoutSigRef.current = layoutSig;
 
@@ -732,7 +747,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     const sigChanged = prevLayoutSigRef.current !== layoutSig;
     const rect = itemRectsRef.current[activeSideKey];
 
-    if (!rect || !Number.isFinite(rect.y) || !Number.isFinite(rect.height) || rect.height <= 0 || rect.sig !== layoutSig) {
+    if (!rect || !Number.isFinite(rect.y) || !Number.isFinite(rect.height) || rect.height <= 0) {
       if (sigChanged) {
         prevLayoutSigRef.current = layoutSig;
         pillMeasuredRef.current = false;
@@ -753,6 +768,14 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
 
     const pageChanged = prevPageKeyRef.current !== activeSideKey;
     prevPageKeyRef.current = activeSideKey;
+
+    const viewH = sideViewHRef.current;
+    const top = sideOffsetRef.current;
+    if (viewH > 0 && sideScrollRef.current && (rect.y < top || rect.y + rect.height > top + viewH)) {
+      const y = Math.max(0, rect.y < top ? rect.y : rect.y + rect.height - viewH + 4);
+      sideOffsetRef.current = y;
+      sideScrollRef.current.scrollTo({ y, animated: pageChanged });
+    }
 
     if (!pillMeasuredRef.current || !pageChanged) {
       pillMeasuredRef.current = true;
@@ -902,7 +925,8 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
             fallbackStyle,
           ]}
         >
-          <Ionicons
+          <ChromeTabIcon
+            iconSet={item.iconSet}
             name={active && item.iconOn ? item.iconOn : item.icon}
             size={tightH ? (railLabels ? 17 : 18) : railLabels ? 19 : 20}
             color={active ? activeColor : C.sub}
@@ -984,6 +1008,15 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       </View>
 
       <ScrollView
+        ref={sideScrollRef}
+        onLayout={(e) => {
+          sideViewHRef.current = e.nativeEvent.layout.height;
+          setLayoutTick((t) => t + 1);
+        }}
+        onScroll={(e) => {
+          sideOffsetRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={32}
         style={cs.sideScrollView}
         showsVerticalScrollIndicator={false}
         bounces
@@ -1537,7 +1570,7 @@ const cs = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   bottomBar: {
-    marginHorizontal: 14,
+    marginHorizontal: 12,
     marginBottom: 10,
     height: 64,
     borderRadius: 999,
@@ -1545,13 +1578,13 @@ const cs = StyleSheet.create({
   bottomBarMatte: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     paddingVertical: 5,
     borderWidth: 1,
     overflow: 'hidden',
   },
   bottomBarGlass: {
-    marginHorizontal: 18,
+    marginHorizontal: 12,
     marginBottom: 10,
     height: 66,
     borderRadius: 999,
@@ -1611,7 +1644,7 @@ const cs = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
     zIndex: 1,
   },
   bottomLabel: {

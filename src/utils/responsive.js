@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export function clamp(value, min, max) {
@@ -68,12 +68,22 @@ export function computeResponsive(width, height, insets, scale = 1) {
   };
 }
 
+const insetsCache = {};
+
 export function useResponsive() {
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const raw = useSafeAreaInsets();
   const scale = useUiScale();
-  return useMemo(
-    () => computeResponsive(width, height, insets, scale),
-    [width, height, insets.top, insets.bottom, insets.left, insets.right, scale]
-  );
+  return useMemo(() => {
+    const portrait = height >= width;
+    const phone = Math.min(width, height) < 600;
+    const stale = Platform.OS === 'ios' && phone && (portrait ? raw.left > 0 || raw.right > 0 : raw.top > 0);
+    const key = portrait ? 'p' : 'l';
+    if (!stale) insetsCache[key] = raw;
+    const edge = Math.max(raw.top, raw.left, raw.right);
+    const fallback = portrait
+      ? { top: edge, bottom: raw.bottom, left: 0, right: 0 }
+      : { top: 0, bottom: raw.bottom, left: edge, right: edge };
+    return computeResponsive(width, height, stale ? insetsCache[key] || fallback : raw, scale);
+  }, [width, height, raw.top, raw.bottom, raw.left, raw.right, scale]);
 }
