@@ -107,8 +107,6 @@ Sunucudaki tüm HTTP ve WebSocket uç noktaları zorunlu **token doğrulaması**
 npm run lint
 ```
 
-Kod kuralları için [AGENTS.md](AGENTS.md), arayüz tasarım kuralları için [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) dosyalarına bakın.
-
 ## Lisans
 
 Bu proje [LICENSE](LICENSE) dosyasında belirtilen MIT Lisansı ile lisanslanmıştır (`Copyright (c) 2026 Sefa Hamarat — Sirinduz Game Studio`).

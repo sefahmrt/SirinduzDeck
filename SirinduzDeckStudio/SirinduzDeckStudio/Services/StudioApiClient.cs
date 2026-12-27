@@ -57,9 +57,43 @@ namespace SirinduzDeckStudio.Services
         };
 
         private const string TokenHeader = "X-Sirinduz-Token";
+        private const string EnvFileName = ".env";
         private const string TokenFileName = "sirinduzdeck-token.txt";
         private string _token = string.Empty;
         private bool _tokenResolved;
+
+        private static string ReadDotEnvToken(string serverDir)
+        {
+            try
+            {
+                string envPath = Path.Combine(serverDir, EnvFileName);
+                if (!File.Exists(envPath)) return string.Empty;
+                string sirinduzToken = string.Empty;
+                string fallbackToken = string.Empty;
+                foreach (string rawLine in File.ReadLines(envPath))
+                {
+                    string line = rawLine.Trim();
+                    if (line.Length == 0 || line.StartsWith('#')) continue;
+                    int eqIdx = line.IndexOf('=');
+                    if (eqIdx <= 0) continue;
+                    string key = line.Substring(0, eqIdx).Trim();
+                    if (key != "SIRINDUZ_TOKEN" && key != "TOKEN") continue;
+                    string val = line.Substring(eqIdx + 1).Trim();
+                    if (val.Length >= 2 && ((val[0] == '"' && val[^1] == '"') || (val[0] == '\'' && val[^1] == '\'')))
+                    {
+                        val = val.Substring(1, val.Length - 2).Trim();
+                    }
+                    if (val.Length == 0) continue;
+                    if (key == "SIRINDUZ_TOKEN" && sirinduzToken.Length == 0) sirinduzToken = val;
+                    else if (key == "TOKEN" && fallbackToken.Length == 0) fallbackToken = val;
+                }
+                return sirinduzToken.Length > 0 ? sirinduzToken : fallbackToken;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
 
         private static string ReadTokenFile()
         {
@@ -67,6 +101,8 @@ namespace SirinduzDeckStudio.Services
             {
                 string serverDir = AppConfig.Load().ServerProjectPath;
                 if (string.IsNullOrWhiteSpace(serverDir)) return string.Empty;
+                string fromEnv = ReadDotEnvToken(serverDir);
+                if (fromEnv.Length > 0) return fromEnv;
                 string path = Path.Combine(serverDir, TokenFileName);
                 return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
             }

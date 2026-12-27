@@ -140,9 +140,6 @@ app.get('/ping', (req, res) => {
   res.json({ ok: true });
 });
 
-app.use(express.json({ limit: '16mb' }));
-app.use(express.urlencoded({ extended: true, limit: '16mb' }));
-
 app.use((req, res, next) => {
   if (!AUTH_EXEMPT_PATHS.has(req.path) && !isRequestAuthorized(req, new URLSearchParams(req.query && typeof req.query.token === 'string' ? { token: req.query.token } : {}))) {
     return res.status(401).json({ error: 'Yetkisiz erişim. Geçerli sunucu tokenı gerekli.' });
@@ -156,6 +153,9 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+app.use(express.json({ limit: '16mb' }));
+app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
 app.use(perfRouter);
 
@@ -2398,6 +2398,8 @@ const SPOTIFY_SCOPES = [
 
 let spotifyAuth = null;
 let tokenRefreshPromise = null;
+const SPOTIFY_STATE_TTL_MS = 10 * 60 * 1000;
+let pendingSpotifyState = null;
 const spotifyPlaylistCache = new Map();
 let spotifyPlaylistsListCache = { at: 0, data: null };
 
@@ -2523,18 +2525,48 @@ app.get('/spotify/status', (req, res) => {
   res.json({ connected: Boolean(spotifyAuth && spotifyAuth.refresh_token) });
 });
 
+function verifyAndConsumeSpotifyState(candidate) {
+  if (!pendingSpotifyState || !pendingSpotifyState.value) return false;
+  if (Date.now() > pendingSpotifyState.expiresAt) {
+    pendingSpotifyState = null;
+    return false;
+  }
+  if (typeof candidate !== 'string' || !candidate) return false;
+  const expectedBuf = Buffer.from(pendingSpotifyState.value, 'utf8');
+  const candidateBuf = Buffer.from(candidate, 'utf8');
+  if (candidateBuf.length !== expectedBuf.length) {
+    crypto.timingSafeEqual(expectedBuf, expectedBuf);
+    return false;
+  }
+  const matched = crypto.timingSafeEqual(candidateBuf, expectedBuf);
+  if (matched) {
+    pendingSpotifyState = null;
+  }
+  return matched;
+}
+
 app.get('/spotify/auth', (req, res) => {
+  const state = crypto.randomBytes(16).toString('hex');
+  pendingSpotifyState = {
+    value: state,
+    expiresAt: Date.now() + SPOTIFY_STATE_TTL_MS,
+  };
   const params = new URLSearchParams({
     client_id: SPOTIFY_CLIENT_ID,
     response_type: 'code',
     redirect_uri: SPOTIFY_REDIRECT_URI,
     scope: SPOTIFY_SCOPES,
     show_dialog: 'true',
+    state,
   });
   res.redirect(`https://accounts.spotify.com/authorize?${params.toString()}`);
 });
 
 app.get('/spotify/callback', async (req, res) => {
+  const incomingState = typeof req.query.state === 'string' ? req.query.state : '';
+  if (!verifyAndConsumeSpotifyState(incomingState)) {
+    return res.status(400).send('Geçersiz veya süresi dolmuş yetkilendirme durumu. Lütfen /spotify/auth adresinden yeniden deneyin.');
+  }
   const code = String(req.query.code || '');
   if (!code) return res.status(400).send('Yetkilendirme kodu gelmedi.');
   try {
