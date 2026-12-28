@@ -92,7 +92,6 @@ const YoutubeLiveArtSlot = React.memo(function YoutubeLiveArtSlot({
   const videoId = yt ? String(yt.videoId) : '';
   const playing = Boolean(yt && yt.playing);
   const rawTime = yt ? Math.max(0, Number(yt.time) || 0) : 0;
-  const sentAt = yt && yt.updatedAt ? Number(yt.updatedAt) : Date.now();
   const artwork = mediaInfo && mediaInfo.artwork ? String(mediaInfo.artwork) : null;
 
   useEffect(() => {
@@ -116,8 +115,7 @@ const YoutubeLiveArtSlot = React.memo(function YoutubeLiveArtSlot({
       prevRawRef.current = rawTime;
 
       const allowSeek = force || jumped || now - lastSeekAtRef.current > 1500;
-      const liveTime = playing ? rawTime + Math.min(2.0, Math.max(0, (now - sentAt) / 1000)) : rawTime;
-      const target = Number(liveTime.toFixed(2));
+      const target = Number(rawTime.toFixed(2));
       const threshold = jumped ? 0.6 : 2.2;
 
       const js = `
@@ -150,7 +148,7 @@ const YoutubeLiveArtSlot = React.memo(function YoutubeLiveArtSlot({
       if (allowSeek) lastSeekAtRef.current = now;
       webRef.current.injectJavaScript(js);
     },
-    [videoId, failed, rawTime, playing, sentAt]
+    [videoId, failed, rawTime, playing]
   );
 
   const floorSec = Math.floor(rawTime);

@@ -13,7 +13,11 @@ namespace SirinduzDeckStudio.Services
         public bool MinimizeToTray { get; set; } = true;
         public bool StartWithWindows { get; set; } = false;
 
-        private static readonly string ConfigFilePath = Path.Combine(AppContext.BaseDirectory, "studio-config.json");
+        private static readonly string ConfigDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "SirinduzDeckStudio");
+        private static readonly string ConfigFilePath = Path.Combine(ConfigDirectory, "studio-config.json");
+        private static readonly string LegacyConfigFilePath = Path.Combine(AppContext.BaseDirectory, "studio-config.json");
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         public static AppConfig Load()
@@ -21,9 +25,15 @@ namespace SirinduzDeckStudio.Services
             AppConfig config = new();
             try
             {
-                if (File.Exists(ConfigFilePath))
+                string? sourcePath = File.Exists(ConfigFilePath)
+                    ? ConfigFilePath
+                    : File.Exists(LegacyConfigFilePath)
+                        ? LegacyConfigFilePath
+                        : null;
+
+                if (sourcePath != null)
                 {
-                    string json = File.ReadAllText(ConfigFilePath);
+                    string json = File.ReadAllText(sourcePath);
                     AppConfig? loaded = JsonSerializer.Deserialize<AppConfig>(json);
                     if (loaded != null) config = loaded;
                 }
@@ -36,11 +46,24 @@ namespace SirinduzDeckStudio.Services
             return config;
         }
 
-        public void Save()
+        public bool Save() => Save(out _);
+
+        public bool Save(out string? errorMessage)
         {
-            string json = JsonSerializer.Serialize(this, JsonOptions);
-            File.WriteAllText(ConfigFilePath, json);
-            ApplyWindowsStartup(StartWithWindows);
+            errorMessage = null;
+            try
+            {
+                Directory.CreateDirectory(ConfigDirectory);
+                string json = JsonSerializer.Serialize(this, JsonOptions);
+                File.WriteAllText(ConfigFilePath, json);
+                ApplyWindowsStartup(StartWithWindows);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMessage = ex.Message;
+                return false;
+            }
         }
 
         private static void AutoDetectPaths(AppConfig config)

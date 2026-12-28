@@ -57,7 +57,7 @@ import {
 } from './src/components/ClassicChrome';
 import DeckSlotModal from './src/components/DeckSlotModal';
 import { setSoundEnabled } from './src/utils/clickSound';
-import { getServerUrl, subscribeServerUrl } from './src/utils/serverUrl';
+import { getServerUrl, subscribeServerUrl, normalizeServerUrl } from './src/utils/serverUrl';
 import {
   fetchJson,
   sendCommand,
@@ -86,9 +86,15 @@ import SettingsPage from './src/screens/SettingsPage';
 if (typeof ErrorUtils !== 'undefined' && ErrorUtils.setGlobalHandler) {
   const prevHandler = ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
-    const msg = String((error && error.message) || '');
-    if (msg.includes('immutable') || msg.includes('frozen') || msg.includes('actualDuration') || msg.includes('lanes')) {
+    if (isFatal) {
+      if (prevHandler) prevHandler(error, isFatal);
       return;
+    }
+    if (__DEV__) {
+      const msg = String((error && error.message) || '');
+      if (msg.includes('immutable') || msg.includes('frozen') || msg.includes('actualDuration') || msg.includes('lanes')) {
+        return;
+      }
     }
     if (prevHandler) prevHandler(error, isFatal);
   });
@@ -147,6 +153,80 @@ function buildDeviceProfilePayload(curSettings, curTabs, curMacros) {
       liquidGlass: Boolean(s.liquidGlass),
     },
   };
+}
+
+const THEME_SETTING_KEYS = ['theme', 'customAccent', 'themeAccents', 'customBase', 'liquidGlass'];
+const ALL_PROFILE_SECTIONS = ['layout', 'theme', 'macros'];
+
+function normalizeDirtySections(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = typeof list[i] === 'string' ? list[i].trim() : '';
+    if (item && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function detectChangedSettingsSections(prevSettings, nextSettings) {
+  const prev = prevSettings || DEFAULT_SETTINGS;
+  const next = nextSettings || DEFAULT_SETTINGS;
+  const sections = [];
+  const themeChanged = THEME_SETTING_KEYS.some((key) => JSON.stringify(prev[key]) !== JSON.stringify(next[key]));
+  if (themeChanged) sections.push('theme');
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  let layoutChanged = false;
+  keys.forEach((key) => {
+    if (layoutChanged || THEME_SETTING_KEYS.includes(key)) return;
+    if (JSON.stringify(prev[key]) !== JSON.stringify(next[key])) {
+      layoutChanged = true;
+    }
+  });
+  if (layoutChanged) sections.push('layout');
+  return sections.length > 0 ? sections : ['layout', 'theme'];
+}
+
+function buildPartialDeviceProfilePayload(curSettings, curTabs, curMacros, sections) {
+  const full = buildDeviceProfilePayload(curSettings, curTabs, curMacros);
+  const cleanSections = normalizeDirtySections(sections);
+  if (cleanSections.length === 0) return full;
+  const partial = {};
+  cleanSections.forEach((sec) => {
+    if (Object.prototype.hasOwnProperty.call(full, sec)) {
+      partial[sec] = full[sec];
+    }
+  });
+  return Object.keys(partial).length > 0 ? partial : full;
+}
+
+function mergeRemoteUntouchedProfile(remoteProfile, localSettings, localTabs, localMacros, dirtySections) {
+  const dirtySet = new Set(normalizeDirtySections(dirtySections));
+  const remoteExtracted = extractDeviceProfileState(remoteProfile, localSettings, localTabs, localMacros);
+  const nextMacros = dirtySet.has('macros') ? localMacros : remoteExtracted.nextMacros;
+  const nextTabs = dirtySet.has('layout') ? localTabs : remoteExtracted.nextTabs;
+  let nextSettings;
+  if (dirtySet.has('layout') && dirtySet.has('theme')) {
+    nextSettings = localSettings;
+  } else if (!dirtySet.has('layout') && !dirtySet.has('theme')) {
+    nextSettings = remoteExtracted.nextSettings;
+  } else if (dirtySet.has('theme')) {
+    const combined = { ...remoteExtracted.nextSettings };
+    THEME_SETTING_KEYS.forEach((key) => {
+      combined[key] = localSettings[key];
+    });
+    nextSettings = mergeSettings(combined);
+  } else {
+    const combined = { ...localSettings };
+    THEME_SETTING_KEYS.forEach((key) => {
+      combined[key] = remoteExtracted.nextSettings[key];
+    });
+    nextSettings = mergeSettings(combined);
+  }
+  return { nextSettings, nextTabs, nextMacros };
 }
 
 function extractDeviceProfileState(profile, fallbackSettings, fallbackTabs, fallbackMacros) {
@@ -544,7 +624,7 @@ const AlbumArtSpotlight = React.memo(function AlbumArtSpotlight({
         loadTimerRef.current = setTimeout(() => {
           loadTimerRef.current = null;
           startTransition('A', cleanUri);
-        }, 120);
+        }, 1800);
         return;
       }
 
@@ -617,7 +697,7 @@ const AlbumArtSpotlight = React.memo(function AlbumArtSpotlight({
         loadTimerRef.current = setTimeout(() => {
           loadTimerRef.current = null;
           startTransition(incomingSlot, cleanUri);
-        }, 120);
+        }, 1800);
       }
       return;
     }
@@ -3134,6 +3214,7 @@ function AppInner({
   const playHoldUntil = useRef(0);
   const shuffleHoldUntil = useRef(0);
   const repeatHoldUntil = useRef(0);
+  const failCountRef = useRef(0);
   const spotifyPlaybackContext = useRef(null);
   const [media, setMedia] = useState({
     title: 'Medya Bekleniyor...',
@@ -3261,7 +3342,7 @@ function AppInner({
     let alive = true;
     let tMedia;
     let activeCtrl = null;
-    let failCount = 0;
+    failCountRef.current = 0;
 
     const pollMedia = async () => {
       if (!alive) return;
@@ -3270,7 +3351,7 @@ function AppInner({
         const { ok, data } = await fetchJson('/media-info', { timeout: 1800, signal: activeCtrl.signal });
         if (!alive) return;
         if (ok && data) {
-          failCount = 0;
+          failCountRef.current = 0;
           onConnectedChange(true);
           setMedia((prev) => {
             const now = Date.now();
@@ -3290,6 +3371,38 @@ function AppInner({
                   ? rawRepeat
                   : prev.repeatState || 'off';
             const nextSpotifyControls = Boolean(data.spotifyPlaybackControlsAvailable);
+            const prevYt = prev.youtube || null;
+            const nextYt = data.youtube || null;
+            const prevYtId = prevYt && prevYt.videoId ? String(prevYt.videoId) : prev.ytVideoId || '';
+            const nextYtId = nextYt && nextYt.videoId ? String(nextYt.videoId) : data.ytVideoId || '';
+            const prevYtPlaying = Boolean(prevYt && prevYt.playing);
+            const nextYtPlaying = Boolean(nextYt && nextYt.playing);
+            const prevYtTime = prevYt && prevYt.time != null ? Number(prevYt.time) : null;
+            const nextYtTime = nextYt && nextYt.time != null ? Number(nextYt.time) : null;
+            const unchanged =
+              Boolean(prev.isPlaying) === nextPlaying &&
+              (prev.title ?? '') === (data.title ?? '') &&
+              (prev.artist ?? '') === (data.artist ?? '') &&
+              (prev.source ?? '') === (data.source ?? '') &&
+              (prev.app ?? '') === (data.app ?? '') &&
+              (prev.position ?? 0) === (data.position ?? 0) &&
+              (prev.time ?? null) === (data.time ?? null) &&
+              (prev.duration ?? 0) === (data.duration ?? 0) &&
+              (prev.artwork ?? null) === (data.artwork ?? null) &&
+              (prev.artUrl ?? null) === (data.artUrl ?? null) &&
+              (prev.artVer ?? null) === (data.artVer ?? null) &&
+              prevYtId === nextYtId &&
+              prevYtPlaying === nextYtPlaying &&
+              prevYtTime === nextYtTime &&
+              Boolean(prev.shuffleState) === nextShuffle &&
+              (prev.repeatState || 'off') === nextRepeat &&
+              Boolean(prev.spotifyPlaybackControlsAvailable) === nextSpotifyControls &&
+              Boolean(prev.has) === Boolean(data.has) &&
+              Boolean(prev.active) === Boolean(data.active) &&
+              Boolean(prev.hasMedia) === Boolean(data.hasMedia);
+            if (unchanged) {
+              return prev;
+            }
             return {
               ...data,
               isPlaying: nextPlaying,
@@ -3300,19 +3413,23 @@ function AppInner({
             };
           });
         } else {
-          failCount = Math.min(5, failCount + 1);
-          onConnectedChange(false);
+          failCountRef.current = Math.min(5, failCountRef.current + 1);
+          if (failCountRef.current >= 3) {
+            onConnectedChange(false);
+          }
         }
       } catch (_e) {
         if (alive) {
-          failCount = Math.min(5, failCount + 1);
-          onConnectedChange(false);
+          failCountRef.current = Math.min(5, failCountRef.current + 1);
+          if (failCountRef.current >= 3) {
+            onConnectedChange(false);
+          }
         }
       } finally {
         activeCtrl = null;
       }
       if (alive) {
-        const delay = failCount >= 3 ? 2500 : 1000;
+        const delay = failCountRef.current >= 3 ? 2500 : 1000;
         tMedia = setTimeout(pollMedia, delay);
       }
     };
@@ -3430,14 +3547,22 @@ function AppInner({
           return;
         }
         setRecents((rList) => [item.id, ...rList.filter((x) => x !== item.id)].slice(0, 12));
-        if ((item.id === 'next' || item.id === 'prev') && spotifyPlaybackContext.current) {
+        const curMedia = mediaRef.current;
+        const activeMediaSource = String((curMedia && (curMedia.source || curMedia.app)) || '').toLowerCase();
+        const isActiveSpotify =
+          Boolean(curMedia) &&
+          curMedia.title !== 'Medya Bekleniyor...' &&
+          curMedia.title !== 'Medya Çalmıyor' &&
+          activeMediaSource === 'spotify' &&
+          !(curMedia.youtube && curMedia.youtube.videoId);
+        if ((item.id === 'next' || item.id === 'prev') && isActiveSpotify && spotifyPlaybackContext.current) {
           try {
             const { data } = await fetchJson('/spotify/skip', {
               method: 'POST',
               body: { direction: item.id === 'next' ? 'next' : 'previous' },
               timeout: 4000,
             });
-            if (!data || data.status !== 'success') showToast((data && data.message) || 'Şarkı değiştirilemedi');
+            if (!data || data.status !== 'success') showToast(data?.error || data?.message || 'Şarkı değiştirilemedi');
           } catch (e) {
             showToast('Bağlantı yok');
           }
@@ -3489,7 +3614,7 @@ function AppInner({
       if (!ok || !data || data.ok === false) {
         shuffleHoldUntil.current = 0;
         setMedia((m) => ({ ...m, shuffleState: prevShuffle }));
-        showToast((data && data.message) || 'Karıştırma değiştirilemedi');
+        showToast(data?.error || data?.message || 'Karıştırma değiştirilemedi');
         return;
       }
       if (typeof data.shuffleState === 'boolean') {
@@ -3522,7 +3647,7 @@ function AppInner({
       if (!ok || !data || data.ok === false) {
         repeatHoldUntil.current = 0;
         setMedia((m) => ({ ...m, repeatState: prevRepeat }));
-        showToast((data && data.message) || 'Tekrar modu değiştirilemedi');
+        showToast(data?.error || data?.message || 'Tekrar modu değiştirilemedi');
         return;
       }
       if (data.repeatState === 'off' || data.repeatState === 'track' || data.repeatState === 'context') {
@@ -3705,10 +3830,17 @@ function AppInner({
   }, []);
   const [ytFullscreen, setYtFullscreen] = useState(false);
 
-  spotifyPlaybackContext.current =
-    (selectedPlaylist && selectedPlaylist.uri) ||
-    (listData && listData.contextUri) ||
-    (listData && listData.tracks.length ? 'queue' : null);
+  const spotifyPlaybackContextValue = useMemo(
+    () =>
+      (selectedPlaylist && selectedPlaylist.uri) ||
+      (listData && listData.contextUri) ||
+      (listData && listData.tracks.length ? 'queue' : null),
+    [selectedPlaylist, listData]
+  );
+
+  useEffect(() => {
+    spotifyPlaybackContext.current = spotifyPlaybackContextValue;
+  }, [spotifyPlaybackContextValue]);
 
   const ytVideoId = media.youtube && media.youtube.videoId ? media.youtube.videoId : null;
   useEffect(() => {
@@ -7812,9 +7944,11 @@ export default function App() {
   const macrosRef = useRef([]);
   const customDeviceNameRef = useRef('');
   const serverAssignedNameRef = useRef('');
-  const localUpdatedAtRef = useRef(0);
-  const syncedUpdatedAtRef = useRef(0);
+  const activeServerKeyRef = useRef(normalizeServerUrl(getServerUrl()));
+  const syncMetaByServerRef = useRef({});
+  const lastSyncedServerUpdatedAtRef = useRef(0);
   const localDirtyRef = useRef(false);
+  const dirtySectionsRef = useRef([]);
   const userEditedBeforeHydrateRef = useRef(false);
   const pushSeqRef = useRef(0);
   const pushInFlightRef = useRef(false);
@@ -7823,36 +7957,91 @@ export default function App() {
   const pullInFlightRef = useRef(false);
   const initialSyncReadyRef = useRef(false);
 
+  const readServerSyncMeta = useCallback((serverKeyArg) => {
+    const key = normalizeServerUrl(serverKeyArg || activeServerKeyRef.current);
+    const entry = syncMetaByServerRef.current[key];
+    if (!entry || typeof entry !== 'object') {
+      return { lastSyncedServerUpdatedAt: 0, dirty: false, dirtySections: [] };
+    }
+    const dirty = Boolean(entry.dirty);
+    return {
+      lastSyncedServerUpdatedAt: Number(entry.lastSyncedServerUpdatedAt) || 0,
+      dirty,
+      dirtySections: dirty ? normalizeDirtySections(entry.dirtySections) : [],
+    };
+  }, []);
+
+  const syncActiveServerRefs = useCallback(
+    (serverKeyArg) => {
+      const meta = readServerSyncMeta(serverKeyArg);
+      lastSyncedServerUpdatedAtRef.current = meta.lastSyncedServerUpdatedAt;
+      localDirtyRef.current = meta.dirty;
+      dirtySectionsRef.current = meta.dirtySections;
+    },
+    [readServerSyncMeta]
+  );
+
+  const persistServerSyncMeta = useCallback((serverKeyArg, nextEntry) => {
+    const key = normalizeServerUrl(serverKeyArg || activeServerKeyRef.current);
+    const dirty = Boolean(nextEntry && nextEntry.dirty);
+    const clean = {
+      lastSyncedServerUpdatedAt: Number(nextEntry && nextEntry.lastSyncedServerUpdatedAt) || 0,
+      dirty,
+      dirtySections: dirty ? normalizeDirtySections(nextEntry && nextEntry.dirtySections) : [],
+    };
+    syncMetaByServerRef.current = {
+      ...syncMetaByServerRef.current,
+      [key]: clean,
+    };
+    if (key === activeServerKeyRef.current) {
+      lastSyncedServerUpdatedAtRef.current = clean.lastSyncedServerUpdatedAt;
+      localDirtyRef.current = clean.dirty;
+      dirtySectionsRef.current = clean.dirtySections;
+    }
+    AsyncStorage.setItem(
+      PROFILE_META_CACHE_KEY,
+      JSON.stringify({ byServer: syncMetaByServerRef.current })
+    ).catch(() => {});
+  }, []);
+
+  const markLocalDirty = useCallback(
+    (sections) => {
+      const key = activeServerKeyRef.current;
+      const cur = readServerSyncMeta(key);
+      const added = normalizeDirtySections(sections);
+      const nextSections = normalizeDirtySections([
+        ...cur.dirtySections,
+        ...(added.length > 0 ? added : ALL_PROFILE_SECTIONS),
+      ]);
+      persistServerSyncMeta(key, {
+        lastSyncedServerUpdatedAt: cur.lastSyncedServerUpdatedAt,
+        dirty: true,
+        dirtySections: nextSections,
+      });
+    },
+    [readServerSyncMeta, persistServerSyncMeta]
+  );
+
   useEffect(
     () =>
       subscribeServerUrl((nextUrl) => {
+        const nextKey = normalizeServerUrl(nextUrl);
         setServerUrlState((prev) => {
           if (prev !== nextUrl) {
+            activeServerKeyRef.current = nextKey;
+            syncActiveServerRefs(nextKey);
             initialSyncReadyRef.current = false;
-            syncedUpdatedAtRef.current = 0;
             serverAssignedNameRef.current = '';
             setConnected(false);
           }
           return nextUrl;
         });
       }),
-    []
+    [syncActiveServerRefs]
   );
 
-  const persistProfileMeta = useCallback((updatedAt, dirty) => {
-    localUpdatedAtRef.current = Number(updatedAt) || 0;
-    localDirtyRef.current = Boolean(dirty);
-    AsyncStorage.setItem(
-      PROFILE_META_CACHE_KEY,
-      JSON.stringify({
-        updatedAt: localUpdatedAtRef.current,
-        dirty: localDirtyRef.current,
-      })
-    ).catch(() => {});
-  }, []);
-
   const applyRemoteProfile = useCallback(
-    (profilePayload, remoteUpdatedAt) => {
+    (profilePayload, remoteUpdatedAt, targetServerKey) => {
       const { nextSettings, nextTabs, nextMacros } = extractDeviceProfileState(
         profilePayload,
         settingsRef.current,
@@ -7869,15 +8058,19 @@ export default function App() {
       setCachedMacros(nextMacros);
       setSettingsLoaded(true);
 
-      const ver = Number(remoteUpdatedAt) || Date.now();
-      syncedUpdatedAtRef.current = ver;
-      persistProfileMeta(ver, false);
+      const ver = Number(remoteUpdatedAt) || 0;
+      const serverKey = normalizeServerUrl(targetServerKey || activeServerKeyRef.current);
+      persistServerSyncMeta(serverKey, {
+        lastSyncedServerUpdatedAt: ver,
+        dirty: false,
+        dirtySections: [],
+      });
 
       AsyncStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(nextSettings)).catch(() => {});
       AsyncStorage.setItem(TABS_CACHE_KEY, JSON.stringify(nextTabs)).catch(() => {});
       AsyncStorage.setItem(MACROS_CACHE_KEY, JSON.stringify(nextMacros)).catch(() => {});
     },
-    [persistProfileMeta]
+    [persistServerSyncMeta]
   );
 
   const pushProfileNow = useCallback(
@@ -7892,23 +8085,123 @@ export default function App() {
       }
       pushInFlightRef.current = true;
       const seqAtStart = pushSeqRef.current;
+      const targetServerKey = activeServerKeyRef.current;
       try {
         const deviceId = await ensureDeviceId();
-        const payload = buildDeviceProfilePayload(
-          settingsRef.current,
-          customTabsRef.current,
-          macrosRef.current
-        );
-        const res = await saveDeviceProfile(payload, source, deviceId);
+        const meta = readServerSyncMeta(targetServerKey);
+        const baseUpdatedAt = meta.lastSyncedServerUpdatedAt;
+        const sectionsToPush = baseUpdatedAt > 0 && meta.dirtySections.length > 0 ? meta.dirtySections : [];
+        const payload =
+          sectionsToPush.length > 0
+            ? buildPartialDeviceProfilePayload(
+                settingsRef.current,
+                customTabsRef.current,
+                macrosRef.current,
+                sectionsToPush
+              )
+            : buildDeviceProfilePayload(
+                settingsRef.current,
+                customTabsRef.current,
+                macrosRef.current
+              );
+        const res = await saveDeviceProfile(payload, source, deviceId, { baseUpdatedAt });
         if (res && res.ok) {
-          const savedVer = Number(res.updatedAt) || Date.now();
-          syncedUpdatedAtRef.current = savedVer;
-          if (seqAtStart === pushSeqRef.current) {
-            persistProfileMeta(savedVer, false);
+          const savedVer = Number(res.updatedAt) || baseUpdatedAt;
+          if (seqAtStart === pushSeqRef.current && activeServerKeyRef.current === targetServerKey) {
+            persistServerSyncMeta(targetServerKey, {
+              lastSyncedServerUpdatedAt: savedVer,
+              dirty: false,
+              dirtySections: [],
+            });
           } else {
-            pushQueuedRef.current = true;
+            const latestMeta = readServerSyncMeta(targetServerKey);
+            persistServerSyncMeta(targetServerKey, {
+              lastSyncedServerUpdatedAt: savedVer,
+              dirty: latestMeta.dirty,
+              dirtySections: latestMeta.dirtySections,
+            });
+            if (activeServerKeyRef.current === targetServerKey) {
+              pushQueuedRef.current = true;
+            }
           }
           return true;
+        }
+        if (res && res.status === 409) {
+          const remoteVer = Number(res.updatedAt) || 0;
+          const latestMeta = readServerSyncMeta(targetServerKey);
+          const localDirtySections =
+            latestMeta.dirtySections.length > 0 ? latestMeta.dirtySections : ALL_PROFILE_SECTIONS;
+
+          if (res.profile && typeof res.profile === 'object' && activeServerKeyRef.current === targetServerKey) {
+            const merged = mergeRemoteUntouchedProfile(
+              res.profile,
+              settingsRef.current,
+              customTabsRef.current,
+              macrosRef.current,
+              localDirtySections
+            );
+            settingsRef.current = merged.nextSettings;
+            customTabsRef.current = merged.nextTabs;
+            macrosRef.current = merged.nextMacros;
+            setSettings(merged.nextSettings);
+            setCustomTabs(merged.nextTabs);
+            setTabsLoaded(true);
+            setMacros(merged.nextMacros);
+            setCachedMacros(merged.nextMacros);
+            setSettingsLoaded(true);
+            AsyncStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(merged.nextSettings)).catch(() => {});
+            AsyncStorage.setItem(TABS_CACHE_KEY, JSON.stringify(merged.nextTabs)).catch(() => {});
+            AsyncStorage.setItem(MACROS_CACHE_KEY, JSON.stringify(merged.nextMacros)).catch(() => {});
+          }
+
+          if (remoteVer > 0 && activeServerKeyRef.current === targetServerKey) {
+            const retryPayload = buildPartialDeviceProfilePayload(
+              settingsRef.current,
+              customTabsRef.current,
+              macrosRef.current,
+              localDirtySections
+            );
+            const retryRes = await saveDeviceProfile(retryPayload, source, deviceId, {
+              baseUpdatedAt: remoteVer,
+            });
+            if (retryRes && retryRes.ok) {
+              const finalVer = Number(retryRes.updatedAt) || remoteVer;
+              if (seqAtStart === pushSeqRef.current && activeServerKeyRef.current === targetServerKey) {
+                persistServerSyncMeta(targetServerKey, {
+                  lastSyncedServerUpdatedAt: finalVer,
+                  dirty: false,
+                  dirtySections: [],
+                });
+              } else {
+                const postMeta = readServerSyncMeta(targetServerKey);
+                persistServerSyncMeta(targetServerKey, {
+                  lastSyncedServerUpdatedAt: finalVer,
+                  dirty: true,
+                  dirtySections: postMeta.dirtySections,
+                });
+                if (activeServerKeyRef.current === targetServerKey) {
+                  pushQueuedRef.current = true;
+                }
+              }
+              return true;
+            }
+            const fallbackVer = Number(retryRes && retryRes.updatedAt) || remoteVer;
+            persistServerSyncMeta(targetServerKey, {
+              lastSyncedServerUpdatedAt: fallbackVer > 0 ? fallbackVer : latestMeta.lastSyncedServerUpdatedAt,
+              dirty: true,
+              dirtySections: localDirtySections,
+            });
+            return false;
+          }
+
+          if (remoteVer > 0) {
+            persistServerSyncMeta(targetServerKey, {
+              lastSyncedServerUpdatedAt: remoteVer,
+              dirty: true,
+              dirtySections: localDirtySections,
+            });
+          }
+          return false;
         }
         return false;
       } finally {
@@ -7919,14 +8212,14 @@ export default function App() {
         }
       }
     },
-    [persistProfileMeta]
+    [readServerSyncMeta, persistServerSyncMeta]
   );
 
   const scheduleProfilePush = useCallback(
-    (delayMs = 400) => {
+    (delayMs = 400, sections = ALL_PROFILE_SECTIONS) => {
       userEditedBeforeHydrateRef.current = true;
       pushSeqRef.current += 1;
-      persistProfileMeta(Date.now(), true);
+      markLocalDirty(sections);
       if (pushTimerRef.current) {
         clearTimeout(pushTimerRef.current);
       }
@@ -7935,7 +8228,7 @@ export default function App() {
         pushProfileNow('mobile').catch(() => {});
       }, delayMs);
     },
-    [persistProfileMeta, pushProfileNow]
+    [markLocalDirty, pushProfileNow]
   );
 
   const pullLatestProfile = useCallback(async () => {
@@ -7943,6 +8236,7 @@ export default function App() {
       return;
     }
     pullInFlightRef.current = true;
+    const targetServerKey = activeServerKeyRef.current;
     try {
       const deviceId = await ensureDeviceId();
       const remote = await getDeviceProfile(deviceId);
@@ -7951,12 +8245,13 @@ export default function App() {
         remote.ok &&
         remote.updatedAt > 0 &&
         remote.profile &&
+        activeServerKeyRef.current === targetServerKey &&
         !localDirtyRef.current &&
         !pushInFlightRef.current &&
         !pushTimerRef.current &&
-        remote.updatedAt !== syncedUpdatedAtRef.current
+        remote.updatedAt !== lastSyncedServerUpdatedAtRef.current
       ) {
-        applyRemoteProfile(remote.profile, remote.updatedAt);
+        applyRemoteProfile(remote.profile, remote.updatedAt, targetServerKey);
       }
     } finally {
       pullInFlightRef.current = false;
@@ -7967,7 +8262,7 @@ export default function App() {
     return subscribeRemoteProfileVersion((remoteVer) => {
       if (!initialSyncReadyRef.current) return;
       if (localDirtyRef.current || pushInFlightRef.current || pushTimerRef.current) return;
-      if (remoteVer > 0 && remoteVer !== syncedUpdatedAtRef.current) {
+      if (remoteVer > 0 && remoteVer !== lastSyncedServerUpdatedAtRef.current) {
         pullLatestProfile().catch(() => {});
       }
     });
@@ -7989,6 +8284,53 @@ export default function App() {
 
         if (typeof rawName === 'string' && rawName.trim()) {
           customDeviceNameRef.current = rawName.trim();
+        }
+
+        if (rawMeta) {
+          try {
+            const parsedMeta = JSON.parse(rawMeta);
+            if (parsedMeta && typeof parsedMeta === 'object') {
+              const nextMap = {};
+              if (parsedMeta.byServer && typeof parsedMeta.byServer === 'object' && !Array.isArray(parsedMeta.byServer)) {
+                Object.keys(parsedMeta.byServer).forEach((rawKey) => {
+                  const val = parsedMeta.byServer[rawKey];
+                  if (!val || typeof val !== 'object') return;
+                  const normKey = normalizeServerUrl(rawKey);
+                  const dirty = Boolean(val.dirty);
+                  nextMap[normKey] = {
+                    lastSyncedServerUpdatedAt: Number(val.lastSyncedServerUpdatedAt) || 0,
+                    dirty,
+                    dirtySections: dirty ? normalizeDirtySections(val.dirtySections) : [],
+                  };
+                });
+              } else if (parsedMeta.dirty) {
+                const curKey = activeServerKeyRef.current;
+                nextMap[curKey] = {
+                  lastSyncedServerUpdatedAt: 0,
+                  dirty: true,
+                  dirtySections: ALL_PROFILE_SECTIONS,
+                };
+              }
+              if (userEditedBeforeHydrateRef.current) {
+                const curKey = activeServerKeyRef.current;
+                const liveEntry = syncMetaByServerRef.current[curKey];
+                const storedEntry = nextMap[curKey];
+                if (liveEntry) {
+                  nextMap[curKey] = {
+                    lastSyncedServerUpdatedAt:
+                      liveEntry.lastSyncedServerUpdatedAt || (storedEntry && storedEntry.lastSyncedServerUpdatedAt) || 0,
+                    dirty: true,
+                    dirtySections: normalizeDirtySections([
+                      ...(storedEntry && storedEntry.dirty ? storedEntry.dirtySections : []),
+                      ...liveEntry.dirtySections,
+                    ]),
+                  };
+                }
+              }
+              syncMetaByServerRef.current = nextMap;
+              syncActiveServerRefs(activeServerKeyRef.current);
+            }
+          } catch (_e) {}
         }
 
         if (!userEditedBeforeHydrateRef.current) {
@@ -8018,20 +8360,6 @@ export default function App() {
               }
             } catch (_e) {}
           }
-          if (rawMeta) {
-            try {
-              const parsedMeta = JSON.parse(rawMeta);
-              if (parsedMeta && typeof parsedMeta === 'object') {
-                const savedVer = Number(parsedMeta.updatedAt) || 0;
-                const savedDirty = Boolean(parsedMeta.dirty);
-                localUpdatedAtRef.current = savedVer;
-                localDirtyRef.current = savedDirty;
-                if (!savedDirty && savedVer > 0) {
-                  syncedUpdatedAtRef.current = savedVer;
-                }
-              }
-            } catch (_e) {}
-          }
         }
       } catch (_e) {}
 
@@ -8046,7 +8374,7 @@ export default function App() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [syncActiveServerRefs]);
 
   useEffect(() => {
     if (!connected || !localHydrated) {
@@ -8089,19 +8417,17 @@ export default function App() {
 
       const serverVer = Number(remote.updatedAt) || 0;
       const hasServerProfile = serverVer > 0 && Boolean(remote.profile);
-      const localVer = localUpdatedAtRef.current || 0;
-      const isDirty = localDirtyRef.current;
+      const currentServerKey = activeServerKeyRef.current;
+      const meta = readServerSyncMeta(currentServerKey);
 
       if (!hasServerProfile) {
         await pushProfileNow('mobile');
-      } else if (!isDirty && serverVer > localVer) {
-        applyRemoteProfile(remote.profile, serverVer);
-      } else if (isDirty && serverVer > localVer && serverVer !== syncedUpdatedAtRef.current) {
-        applyRemoteProfile(remote.profile, serverVer);
-      } else if (isDirty || localVer > serverVer) {
-        await pushProfileNow('mobile');
+      } else if (!meta.dirty) {
+        if (serverVer !== meta.lastSyncedServerUpdatedAt) {
+          applyRemoteProfile(remote.profile, serverVer, currentServerKey);
+        }
       } else {
-        syncedUpdatedAtRef.current = serverVer;
+        await pushProfileNow('mobile');
       }
 
       if (!alive) return;
@@ -8126,7 +8452,7 @@ export default function App() {
         const remoteVer = Number(hb.device && hb.device.updatedAt) || 0;
         if (
           remoteVer > 0 &&
-          remoteVer !== syncedUpdatedAtRef.current &&
+          remoteVer !== lastSyncedServerUpdatedAtRef.current &&
           !localDirtyRef.current &&
           !pushInFlightRef.current &&
           !pushTimerRef.current
@@ -8144,7 +8470,7 @@ export default function App() {
       if (retryTimer) clearTimeout(retryTimer);
       if (heartbeatTimer) clearInterval(heartbeatTimer);
     };
-  }, [connected, localHydrated, serverUrl, applyRemoteProfile, pushProfileNow, pullLatestProfile]);
+  }, [connected, localHydrated, serverUrl, readServerSyncMeta, applyRemoteProfile, pushProfileNow, pullLatestProfile]);
 
   useEffect(
     () => () => {
@@ -8155,11 +8481,13 @@ export default function App() {
 
   const updateSettings = useCallback(
     (fn) => {
-      const next = mergeSettings(fn(settingsRef.current));
+      const prev = settingsRef.current;
+      const next = mergeSettings(fn(prev));
+      const changedSections = detectChangedSettingsSections(prev, next);
       settingsRef.current = next;
       setSettings(next);
       AsyncStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(next)).catch(() => {});
-      scheduleProfilePush(450);
+      scheduleProfilePush(450, changedSections);
     },
     [scheduleProfilePush]
   );
@@ -8173,10 +8501,10 @@ export default function App() {
       setTabsLoaded(true);
       AsyncStorage.setItem(TABS_CACHE_KEY, JSON.stringify(cleanTabs)).catch(() => {});
       pushSeqRef.current += 1;
-      persistProfileMeta(Date.now(), true);
+      markLocalDirty(['layout']);
       return pushProfileNow('mobile');
     },
-    [persistProfileMeta, pushProfileNow]
+    [markLocalDirty, pushProfileNow]
   );
 
   const handleSaveMacros = useCallback(
@@ -8188,10 +8516,10 @@ export default function App() {
       setCachedMacros(cleanList);
       AsyncStorage.setItem(MACROS_CACHE_KEY, JSON.stringify(cleanList)).catch(() => {});
       pushSeqRef.current += 1;
-      persistProfileMeta(Date.now(), true);
+      markLocalDirty(['macros']);
       return pushProfileNow('mobile');
     },
-    [persistProfileMeta, pushProfileNow]
+    [markLocalDirty, pushProfileNow]
   );
 
   const resetSettings = useCallback(() => updateSettings(() => DEFAULT_SETTINGS), [updateSettings]);

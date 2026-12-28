@@ -123,6 +123,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   const pendingScrollRef = useRef(0);
   const httpMoveInFlightRef = useRef(false);
   const httpScrollInFlightRef = useRef(false);
+  const httpDiscreteQueueRef = useRef(Promise.resolve());
   const heldButtonsRef = useRef({ left: false, right: false });
   const lastScrollHapticRef = useRef(0);
 
@@ -308,11 +309,17 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           } catch (_e) {}
         }
       }
-      fetchJson('/api/mouse', {
-        method: 'POST',
-        body: payload,
-        timeout: HTTP_DISCRETE_TIMEOUT_MS,
-      }).catch(() => {});
+      const next = httpDiscreteQueueRef.current
+        .catch(() => {})
+        .then(() =>
+          fetchJson('/api/mouse', {
+            method: 'POST',
+            body: payload,
+            timeout: HTTP_DISCRETE_TIMEOUT_MS,
+          })
+        )
+        .catch(() => {});
+      httpDiscreteQueueRef.current = next;
     },
     [flushPendingNow]
   );

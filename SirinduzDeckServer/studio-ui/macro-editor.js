@@ -841,6 +841,7 @@
   const state = {
     device: null,
     profile: null,
+    baseUpdatedAt: 0,
     macros: [],
     activeMacroId: null,
     selectedNodeIds: new Set(),
@@ -3075,22 +3076,92 @@
     }
   }
 
+  function applyServerProfile(profile, updatedAt) {
+    state.profile = deepClone(profile || {});
+    state.baseUpdatedAt = Number(updatedAt) || Number(profile && profile.updatedAt) || 0;
+    const rawMacros = Array.isArray(state.profile.macros) ? state.profile.macros : [];
+    state.macros = rawMacros.length ? rawMacros.map(normalizeMacro) : [createBlankMacro()];
+
+    if (!state.activeMacroId || !state.macros.some((m) => m.id === state.activeMacroId)) {
+      state.activeMacroId = state.macros[0].id;
+    }
+    state.selectedNodeIds.clear();
+    state.selectedEdgeId = null;
+    state.undoStack = [];
+    state.redoStack = [];
+    clearDirty();
+    renderMacroList();
+    renderTemplates();
+    renderGraph();
+    renderDetails();
+    runCompileCheck(false);
+  }
+
   async function saveToPhone() {
     if (!state.device || !state.profile) {
       showToast('Kaydedilecek aktif cihaz yok.', 'err');
       return;
     }
     const cleanMacros = state.macros.map((m) => normalizeMacro(m));
-    const nextProfile = { ...deepClone(state.profile), macros: cleanMacros };
+    const partialProfile = { macros: cleanMacros, baseUpdatedAt: state.baseUpdatedAt };
     dom.btnSave.disabled = true;
-    const res = await requestBridge('saveProfile', { profile: nextProfile });
-    dom.btnSave.disabled = false;
-    if (res && res.ok) {
-      state.profile = nextProfile;
-      clearDirty();
-      showToast('Makrolar telefona kaydedildi', 'ok');
-    } else {
-      showToast((res && res.error) || 'Kaydetme başarısız oldu', 'err');
+    try {
+      if (hasWebView() && state.device.deviceId) {
+        const res = await apiRequest(
+          'PUT',
+          `/api/devices/${encodeURIComponent(state.device.deviceId)}/profile`,
+          { profile: { macros: cleanMacros }, source: 'studio', baseUpdatedAt: state.baseUpdatedAt }
+        );
+        if (res.ok && res.json && res.json.ok) {
+          const nextUpdatedAt = Number(res.json.updatedAt) || Number(res.json.profile && res.json.profile.updatedAt) || state.baseUpdatedAt;
+          state.baseUpdatedAt = nextUpdatedAt;
+          state.profile = res.json.profile
+            ? deepClone(res.json.profile)
+            : { ...deepClone(state.profile), macros: cleanMacros, updatedAt: nextUpdatedAt };
+          clearDirty();
+          showToast('Makrolar telefona kaydedildi', 'ok');
+          return;
+        }
+        if (res.statusCode === 409 || (res.json && res.json.error === 'conflict')) {
+          showToast('Profil cihazda güncellendi, güncel sürüm yükleniyor', 'warn');
+          if (res.json && res.json.profile) {
+            applyServerProfile(res.json.profile, res.json.updatedAt);
+          } else {
+            postMessage({ type: 'reloadProfile' });
+          }
+          return;
+        }
+        showToast((res.json && (res.json.message || res.json.error)) || 'Kaydetme başarısız oldu', 'err');
+        return;
+      }
+      const res = await requestBridge('saveProfile', { profile: partialProfile, baseUpdatedAt: state.baseUpdatedAt });
+      if (res && res.ok) {
+        const nextUpdatedAt = Number(res.updatedAt) || Number(res.profile && res.profile.updatedAt) || state.baseUpdatedAt;
+        state.baseUpdatedAt = nextUpdatedAt;
+        state.profile = res.profile
+          ? deepClone(res.profile)
+          : { ...deepClone(state.profile), macros: cleanMacros, updatedAt: nextUpdatedAt };
+        clearDirty();
+        showToast('Makrolar telefona kaydedildi', 'ok');
+      } else if (
+        res &&
+        (res.statusCode === 409 ||
+          res.status === 409 ||
+          res.conflict === true ||
+          res.error === 'conflict' ||
+          (typeof res.error === 'string' && /\b409\b|conflict|çakışma/i.test(res.error)))
+      ) {
+        showToast('Profil cihazda güncellendi, güncel sürüm yükleniyor', 'warn');
+        if (res.profile) {
+          applyServerProfile(res.profile, res.updatedAt);
+        } else {
+          postMessage({ type: 'reloadProfile' });
+        }
+      } else {
+        showToast((res && res.error) || 'Kaydetme başarısız oldu', 'err');
+      }
+    } finally {
+      dom.btnSave.disabled = false;
     }
   }
 
@@ -3172,23 +3243,7 @@
     }
 
     dom.emptyOverlay.style.display = 'none';
-    state.profile = deepClone(data.profile);
-    const rawMacros = Array.isArray(data.profile.macros) ? data.profile.macros : [];
-    state.macros = rawMacros.length ? rawMacros.map(normalizeMacro) : [createBlankMacro()];
-
-    if (!state.activeMacroId || !state.macros.some((m) => m.id === state.activeMacroId)) {
-      state.activeMacroId = state.macros[0].id;
-    }
-    state.selectedNodeIds.clear();
-    state.selectedEdgeId = null;
-    state.undoStack = [];
-    state.redoStack = [];
-    clearDirty();
-    renderMacroList();
-    renderTemplates();
-    renderGraph();
-    renderDetails();
-    runCompileCheck(false);
+    applyServerProfile(data.profile, data.updatedAt);
     setTimeout(() => frameGraph(false), 20);
     fetchServerCatalog();
     scheduleStatusPoll(600);

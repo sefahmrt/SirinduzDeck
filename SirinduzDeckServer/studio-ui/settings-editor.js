@@ -188,6 +188,7 @@
   let activeTab = 'layout';
   let deviceInfo = null;
   let rawProfile = null;
+  let baseUpdatedAt = 0;
   let hasProfile = false;
   let lastError = '';
   let state = cloneSettings(DEFAULT_SETTINGS);
@@ -232,8 +233,9 @@
     $('btnSave').disabled = !isDeviceConnected() || !dirty;
   }
 
-  function hydrateFromProfile(profile) {
+  function hydrateFromProfile(profile, serverUpdatedAt) {
     rawProfile = profile && typeof profile === 'object' ? JSON.parse(JSON.stringify(profile)) : {};
+    baseUpdatedAt = Number(serverUpdatedAt) || Number(rawProfile.updatedAt) || 0;
     const layout = rawProfile.layout && typeof rawProfile.layout === 'object' ? rawProfile.layout : {};
     const themeObj = rawProfile.theme && typeof rawProfile.theme === 'object' ? rawProfile.theme : null;
     const themeId = typeof rawProfile.theme === 'string'
@@ -265,10 +267,8 @@
   }
 
   function buildProfilePayload() {
-    const baseProfile = rawProfile && typeof rawProfile === 'object' ? JSON.parse(JSON.stringify(rawProfile)) : {};
-    const prevLayout = baseProfile.layout && typeof baseProfile.layout === 'object' ? baseProfile.layout : {};
+    const prevLayout = rawProfile && rawProfile.layout && typeof rawProfile.layout === 'object' ? rawProfile.layout : {};
     const nextLayout = {
-      ...prevLayout,
       autoHideHomeChrome: state.autoHideHomeChrome,
       autoArrangeWidgets: state.autoArrangeWidgets,
       startPage: state.startPage,
@@ -289,19 +289,15 @@
       pageItems: state.pageItems,
       statsMs: state.statsMs
     };
-    delete nextLayout.theme;
-    delete nextLayout.customAccent;
-    delete nextLayout.customBase;
 
     return {
-      ...baseProfile,
       layout: nextLayout,
-      macros: Array.isArray(baseProfile.macros) ? baseProfile.macros : [],
       theme: {
         id: state.theme || 'system',
         customAccent: state.customAccent || null,
         customBase: state.customBase || null
-      }
+      },
+      baseUpdatedAt
     };
   }
 
@@ -309,10 +305,12 @@
     if (!isDeviceConnected() || !dirty) return;
     pendingSaveId = 'save_' + Date.now();
     $('btnSave').disabled = true;
+    const payload = buildProfilePayload();
     postBridge({
       type: 'saveProfile',
       requestId: pendingSaveId,
-      profile: buildProfilePayload()
+      baseUpdatedAt,
+      profile: payload
     });
   }
 
@@ -850,7 +848,7 @@
         lastError = msg.error || '';
         if (isDeviceOnline() && msg.profile && !lastError) {
           hasProfile = true;
-          hydrateFromProfile(msg.profile);
+          hydrateFromProfile(msg.profile, msg.updatedAt);
         } else {
           hasProfile = false;
           setDirty(false);
@@ -859,12 +857,43 @@
         if (lastError) showToast(lastError);
       } else if (msg.type === 'saveResult') {
         if (msg.ok) {
-          rawProfile = buildProfilePayload();
+          const nextUpdatedAt = Number(msg.updatedAt) || Number(msg.profile && msg.profile.updatedAt) || baseUpdatedAt;
+          baseUpdatedAt = nextUpdatedAt;
+          if (msg.profile && typeof msg.profile === 'object') {
+            rawProfile = JSON.parse(JSON.stringify(msg.profile));
+          } else {
+            const sent = buildProfilePayload();
+            const prevObj = rawProfile && typeof rawProfile === 'object' ? rawProfile : {};
+            const prevLayout = prevObj.layout && typeof prevObj.layout === 'object' ? prevObj.layout : {};
+            const prevTheme = prevObj.theme && typeof prevObj.theme === 'object' ? prevObj.theme : {};
+            rawProfile = {
+              ...prevObj,
+              layout: { ...prevLayout, ...sent.layout },
+              theme: { ...prevTheme, ...sent.theme },
+              updatedAt: nextUpdatedAt
+            };
+          }
           setDirty(false);
           showToast('Ayarlar telefona kaydedildi');
         } else {
-          $('btnSave').disabled = !isDeviceConnected() || !dirty;
-          showToast(msg.error || 'Kaydetme hatası');
+          const isConflict =
+            msg.statusCode === 409 ||
+            msg.status === 409 ||
+            msg.conflict === true ||
+            msg.error === 'conflict' ||
+            (typeof msg.error === 'string' && /\b409\b|conflict|çakışma/i.test(msg.error));
+          if (isConflict) {
+            showToast('Profil cihazda güncellendi, güncel sürüm yükleniyor');
+            if (msg.profile && typeof msg.profile === 'object') {
+              hydrateFromProfile(msg.profile, msg.updatedAt);
+              render();
+            } else {
+              postBridge({ type: 'reloadProfile' });
+            }
+          } else {
+            $('btnSave').disabled = !isDeviceConnected() || !dirty;
+            showToast(msg.error || 'Kaydetme hatası');
+          }
         }
       } else if (msg.type === 'bridgeError') {
         showToast(msg.message || 'Köprü hatası');

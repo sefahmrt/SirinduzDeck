@@ -5,6 +5,8 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'devices.json');
 const ONLINE_WINDOW_MS = 15000;
 const FLUSH_DELAY_MS = 4000;
+const FORBIDDEN_DEVICE_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+const RESERVED_PROFILE_KEYS = new Set(['__proto__', 'constructor', 'prototype', 'updatedAt', 'baseUpdatedAt', 'source', 'profile']);
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -12,9 +14,24 @@ function ensureDataDir() {
   }
 }
 
+function backupCorruptFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return;
+    const backupPath = `${filePath}.corrupt.${Date.now()}.bak`;
+    try {
+      fs.renameSync(filePath, backupPath);
+    } catch (e) {
+      fs.copyFileSync(filePath, backupPath);
+    }
+    console.error('[deviceStore] Bozuk JSON yedeklendi:', backupPath);
+  } catch (e) {}
+}
+
 function sanitizeDeviceId(raw) {
-  if (typeof raw !== 'string') return '';
-  return raw.trim().replace(/[^\w.:@-]/g, '_').slice(0, 120);
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/[^\w.:@-]/g, '_').slice(0, 120);
+  if (!cleaned || FORBIDDEN_DEVICE_IDS.has(cleaned.toLowerCase())) return null;
+  return cleaned;
 }
 
 function sanitizeScreen(raw, fallback) {
@@ -58,7 +75,7 @@ function createEmptyProfile() {
 
 function createDeviceStore(options = {}) {
   const sanitizeMacro = typeof options.sanitizeMacroGraph === 'function' ? options.sanitizeMacroGraph : (x) => x;
-  let devicesById = {};
+  let devicesById = Object.create(null);
   const sessionLastSeenById = new Map();
   let flushTimer = null;
   let dirtyLastSeen = false;
@@ -74,7 +91,10 @@ function createDeviceStore(options = {}) {
             ? parsed.devices
             : parsed
           : {};
-      Object.entries(rawMap).forEach(([key, val]) => {
+      Object.keys(rawMap).forEach((key) => {
+        if (!Object.prototype.hasOwnProperty.call(rawMap, key)) return;
+        if (FORBIDDEN_DEVICE_IDS.has(String(key).trim().toLowerCase())) return;
+        const val = rawMap[key];
         if (!val || typeof val !== 'object' || Array.isArray(val)) return;
         const id = sanitizeDeviceId(val.deviceId || key);
         if (!id) return;
@@ -93,6 +113,13 @@ function createDeviceStore(options = {}) {
             theme: sanitizeTheme(val.profile.theme, null),
             updatedAt: pUpdatedAt,
           };
+          Object.keys(val.profile).forEach((pKey) => {
+            if (!Object.prototype.hasOwnProperty.call(val.profile, pKey)) return;
+            if (RESERVED_PROFILE_KEYS.has(pKey) || pKey === 'layout' || pKey === 'macros' || pKey === 'theme') return;
+            if (val.profile[pKey] !== undefined) {
+              cleanProfile[pKey] = val.profile[pKey];
+            }
+          });
         }
         devicesById[id] = {
           deviceId: id,
@@ -107,7 +134,8 @@ function createDeviceStore(options = {}) {
       });
     }
   } catch (e) {
-    devicesById = {};
+    backupCorruptFile(DATA_FILE);
+    devicesById = Object.create(null);
   }
 
   function writeStoreSync() {
@@ -124,22 +152,31 @@ function createDeviceStore(options = {}) {
       fs.renameSync(tmpFile, DATA_FILE);
     } catch (e) {
       try {
-        fs.writeFileSync(DATA_FILE, payload, 'utf8');
-      } catch (err) {}
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+      } catch (cleanupErr) {}
+      fs.writeFileSync(DATA_FILE, payload, 'utf8');
     }
   }
 
   function scheduleFlush() {
     dirtyLastSeen = true;
     if (!fs.existsSync(DATA_FILE)) {
-      writeStoreSync();
+      try {
+        writeStoreSync();
+      } catch (e) {
+        console.error('[deviceStore] Kaydetme hatası:', e && e.message ? e.message : e);
+      }
       return;
     }
     if (flushTimer) return;
     flushTimer = setTimeout(() => {
       flushTimer = null;
       if (dirtyLastSeen) {
-        writeStoreSync();
+        try {
+          writeStoreSync();
+        } catch (e) {
+          console.error('[deviceStore] Kaydetme hatası:', e && e.message ? e.message : e);
+        }
       }
     }, FLUSH_DELAY_MS);
     if (flushTimer && typeof flushTimer.unref === 'function') {
@@ -235,6 +272,25 @@ function createDeviceStore(options = {}) {
       .map((entry) => formatDeviceSummary(entry, now));
   }
 
+  function cloneStoredProfile(rawProfile, updatedAt) {
+    const out = {
+      layout: rawProfile && rawProfile.layout !== undefined ? rawProfile.layout : null,
+      macros: rawProfile && Array.isArray(rawProfile.macros) ? rawProfile.macros : [],
+      theme: rawProfile && rawProfile.theme !== undefined ? rawProfile.theme : null,
+      updatedAt,
+    };
+    if (rawProfile && typeof rawProfile === 'object' && !Array.isArray(rawProfile)) {
+      Object.keys(rawProfile).forEach((key) => {
+        if (!Object.prototype.hasOwnProperty.call(rawProfile, key)) return;
+        if (RESERVED_PROFILE_KEYS.has(key) || key === 'layout' || key === 'macros' || key === 'theme') return;
+        if (rawProfile[key] !== undefined) {
+          out[key] = rawProfile[key];
+        }
+      });
+    }
+    return out;
+  }
+
   function getProfile(rawDeviceId) {
     const id = sanitizeDeviceId(rawDeviceId);
     if (!id) {
@@ -256,12 +312,7 @@ function createDeviceStore(options = {}) {
     return {
       deviceId: id,
       updatedAt,
-      profile: {
-        layout: entry.profile.layout ?? null,
-        macros: Array.isArray(entry.profile.macros) ? entry.profile.macros : [],
-        theme: entry.profile.theme ?? null,
-        updatedAt,
-      },
+      profile: cloneStoredProfile(entry.profile, updatedAt),
     };
   }
 
@@ -270,6 +321,30 @@ function createDeviceStore(options = {}) {
     if (!id) return null;
     const now = Date.now();
     let entry = devicesById[id];
+    const prevProfile = entry && entry.profile && typeof entry.profile === 'object' ? entry.profile : null;
+    const currentUpdatedAt = prevProfile ? Number(prevProfile.updatedAt) || 0 : 0;
+
+    const rawBaseUpdatedAt =
+      payload && payload.baseUpdatedAt !== undefined && payload.baseUpdatedAt !== null
+        ? payload.baseUpdatedAt
+        : payload && payload.profile && typeof payload.profile === 'object' && !Array.isArray(payload.profile)
+          ? payload.profile.baseUpdatedAt
+          : undefined;
+
+    if (rawBaseUpdatedAt !== undefined && rawBaseUpdatedAt !== null) {
+      const expectedUpdatedAt = Number(rawBaseUpdatedAt);
+      if (!Number.isFinite(expectedUpdatedAt) || expectedUpdatedAt !== currentUpdatedAt) {
+        return {
+          ok: false,
+          conflict: true,
+          error: 'conflict',
+          deviceId: id,
+          updatedAt: currentUpdatedAt,
+          profile: currentUpdatedAt > 0 ? cloneStoredProfile(prevProfile, currentUpdatedAt) : createEmptyProfile(),
+        };
+      }
+    }
+
     if (!entry) {
       entry = {
         deviceId: id,
@@ -283,7 +358,7 @@ function createDeviceStore(options = {}) {
       };
       devicesById[id] = entry;
     }
-    const prevProfile = entry.profile && typeof entry.profile === 'object' ? entry.profile : null;
+
     const incoming =
       payload && payload.profile && typeof payload.profile === 'object' && !Array.isArray(payload.profile)
         ? payload.profile
@@ -291,42 +366,48 @@ function createDeviceStore(options = {}) {
           ? payload
           : {};
 
-    const nextLayout =
-      incoming.layout !== undefined
-        ? incoming.layout && typeof incoming.layout === 'object' && !Array.isArray(incoming.layout)
-          ? incoming.layout
-          : null
-        : prevProfile
-          ? prevProfile.layout
-          : null;
+    const nextUpdatedAt = Math.max(now, currentUpdatedAt + 1);
+    const savedProfile = prevProfile ? cloneStoredProfile(prevProfile, nextUpdatedAt) : createEmptyProfile();
+    savedProfile.updatedAt = nextUpdatedAt;
 
-    const nextMacros =
-      incoming.macros !== undefined
-        ? Array.isArray(incoming.macros)
-          ? incoming.macros.slice(0, 120).map((m) => sanitizeMacro(m)).filter(Boolean)
-          : []
-        : prevProfile && Array.isArray(prevProfile.macros)
-          ? prevProfile.macros
+    Object.keys(incoming).forEach((key) => {
+      if (!Object.prototype.hasOwnProperty.call(incoming, key)) return;
+      if (RESERVED_PROFILE_KEYS.has(key)) return;
+      const val = incoming[key];
+      if (val === undefined) return;
+      if (key === 'layout') {
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          const baseLayout =
+            prevProfile && prevProfile.layout && typeof prevProfile.layout === 'object' && !Array.isArray(prevProfile.layout)
+              ? prevProfile.layout
+              : {};
+          savedProfile.layout = { ...baseLayout, ...val };
+        } else {
+          savedProfile.layout = null;
+        }
+      } else if (key === 'macros') {
+        savedProfile.macros = Array.isArray(val)
+          ? val.slice(0, 120).map((m) => sanitizeMacro(m)).filter(Boolean)
           : [];
-
-    const nextTheme =
-      incoming.theme !== undefined
-        ? sanitizeTheme(incoming.theme, null)
-        : prevProfile
-          ? prevProfile.theme
-          : null;
+      } else if (key === 'theme') {
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          const baseTheme =
+            prevProfile && prevProfile.theme && typeof prevProfile.theme === 'object' && !Array.isArray(prevProfile.theme)
+              ? prevProfile.theme
+              : {};
+          savedProfile.theme = { ...baseTheme, ...val };
+        } else {
+          savedProfile.theme = sanitizeTheme(val, null);
+        }
+      } else {
+        savedProfile[key] = val;
+      }
+    });
 
     const cleanSource =
       typeof payload.source === 'string' && payload.source.trim()
         ? payload.source.trim().slice(0, 40)
         : 'unknown';
-
-    const savedProfile = {
-      layout: nextLayout,
-      macros: nextMacros,
-      theme: nextTheme,
-      updatedAt: now,
-    };
 
     entry.profile = savedProfile;
     entry.profileSource = cleanSource;
@@ -335,7 +416,7 @@ function createDeviceStore(options = {}) {
     return {
       ok: true,
       deviceId: id,
-      updatedAt: now,
+      updatedAt: nextUpdatedAt,
       source: cleanSource,
       profile: savedProfile,
     };
@@ -374,7 +455,11 @@ function createDeviceStore(options = {}) {
 
   function flushSync() {
     if (dirtyLastSeen) {
-      writeStoreSync();
+      try {
+        writeStoreSync();
+      } catch (e) {
+        console.error('[deviceStore] Kaydetme hatası:', e && e.message ? e.message : e);
+      }
     }
   }
 
@@ -390,4 +475,4 @@ function createDeviceStore(options = {}) {
   };
 }
 
-module.exports = { createDeviceStore };
+module.exports = { createDeviceStore, sanitizeDeviceId };

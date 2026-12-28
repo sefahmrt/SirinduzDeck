@@ -97,6 +97,7 @@ const SYSTEM_CMD_OPTIONS = [
 const KEY_PRESETS = [
   'Ctrl+C',
   'Ctrl+V',
+  'Ctrl+S',
   'Ctrl+Shift+S',
   'Alt+Tab',
   'Win+D',
@@ -121,13 +122,165 @@ const CONDITION_OPTIONS = [
   { id: 'clipboard_contains', label: 'Pano İçeriği' },
   { id: 'var_compare', label: 'Değişken Karşılaştır' },
   { id: 'time_range', label: 'Saat Aralığı' },
+  { id: 'keyPressed', label: 'Tuş Basılı mı?' },
 ];
+
+const KEY_CONDITION_MODES = [
+  { id: 'hold', label: 'Basılı Tut (Hold)' },
+  { id: 'toggle', label: 'Aç / Kapa (Toggle)' },
+];
+
+const KEY_CONDITION_GROUPS = [
+  {
+    group: 'Özel & Düzenleyici',
+    items: [
+      { key: 'Space', vk: 0x20, label: 'Space (Boşluk)' },
+      { key: 'Enter', vk: 0x0D, label: 'Enter' },
+      { key: 'Esc', vk: 0x1B, label: 'Esc' },
+      { key: 'Tab', vk: 0x09, label: 'Tab' },
+      { key: 'Shift', vk: 0x10, label: 'Shift' },
+      { key: 'LShift', vk: 0xA0, label: 'Sol Shift' },
+      { key: 'RShift', vk: 0xA1, label: 'Sağ Shift' },
+      { key: 'Ctrl', vk: 0x11, label: 'Ctrl' },
+      { key: 'LCtrl', vk: 0xA2, label: 'Sol Ctrl' },
+      { key: 'RCtrl', vk: 0xA3, label: 'Sağ Ctrl' },
+      { key: 'Alt', vk: 0x12, label: 'Alt' },
+      { key: 'LAlt', vk: 0xA4, label: 'Sol Alt' },
+      { key: 'RAlt', vk: 0xA5, label: 'Sağ Alt' },
+      { key: 'Win', vk: 0x5B, label: 'Windows (Win)' },
+      { key: 'CapsLock', vk: 0x14, label: 'Caps Lock' },
+      { key: 'NumLock', vk: 0x90, label: 'Num Lock' },
+      { key: 'ScrollLock', vk: 0x91, label: 'Scroll Lock' },
+      { key: 'Backspace', vk: 0x08, label: 'Backspace' },
+      { key: 'Del', vk: 0x2E, label: 'Delete' },
+      { key: 'Insert', vk: 0x2D, label: 'Insert' },
+    ],
+  },
+  {
+    group: 'Yön & Gezinme',
+    items: [
+      { key: 'Up', vk: 0x26, label: 'Yukarı Ok (Up)' },
+      { key: 'Down', vk: 0x28, label: 'Aşağı Ok (Down)' },
+      { key: 'Left', vk: 0x25, label: 'Sol Ok (Left)' },
+      { key: 'Right', vk: 0x27, label: 'Sağ Ok (Right)' },
+      { key: 'Home', vk: 0x24, label: 'Home' },
+      { key: 'End', vk: 0x23, label: 'End' },
+      { key: 'PageUp', vk: 0x21, label: 'Page Up' },
+      { key: 'PageDown', vk: 0x22, label: 'Page Down' },
+    ],
+  },
+  {
+    group: 'Fonksiyon (F1–F24)',
+    items: Array.from({ length: 24 }, (_, idx) => ({
+      key: `F${idx + 1}`,
+      vk: 0x70 + idx,
+      label: `F${idx + 1}`,
+    })),
+  },
+  {
+    group: 'Harfler (A–Z)',
+    items: Array.from({ length: 26 }, (_, idx) => {
+      const ch = String.fromCharCode(65 + idx);
+      return { key: ch, vk: 65 + idx, label: ch };
+    }),
+  },
+  {
+    group: 'Rakamlar (0–9)',
+    items: Array.from({ length: 10 }, (_, idx) => ({
+      key: String(idx),
+      vk: 0x30 + idx,
+      label: String(idx),
+    })),
+  },
+  {
+    group: 'Numpad',
+    items: [
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        key: `Numpad${idx}`,
+        vk: 0x60 + idx,
+        label: `Numpad ${idx}`,
+      })),
+      { key: 'NumpadAdd', vk: 0x6B, label: 'Numpad +' },
+      { key: 'NumpadSubtract', vk: 0x6D, label: 'Numpad -' },
+      { key: 'NumpadMultiply', vk: 0x6A, label: 'Numpad *' },
+      { key: 'NumpadDivide', vk: 0x6F, label: 'Numpad /' },
+      { key: 'NumpadDecimal', vk: 0x6E, label: 'Numpad .' },
+    ],
+  },
+  {
+    group: 'Fare Tuşları',
+    items: [
+      { key: 'MouseLeft', vk: 0x01, label: 'Fare Sol Tuş' },
+      { key: 'MouseRight', vk: 0x02, label: 'Fare Sağ Tuş' },
+      { key: 'MouseMiddle', vk: 0x04, label: 'Fare Orta Tuş' },
+      { key: 'MouseX1', vk: 0x05, label: 'Fare Yan Tuş 1 (X1)' },
+      { key: 'MouseX2', vk: 0x06, label: 'Fare Yan Tuş 2 (X2)' },
+    ],
+  },
+];
+
+const FLAT_KEY_OPTIONS = [];
+KEY_CONDITION_GROUPS.forEach((grp) => {
+  grp.items.forEach((it) => FLAT_KEY_OPTIONS.push(it));
+});
+
+function formatVkHex(vk) {
+  const n = Number(vk);
+  if (!Number.isFinite(n) || n <= 0 || n > 254) return '';
+  return `0x${n.toString(16).toUpperCase().padStart(2, '0')}`;
+}
+
+function findKeyOption(rawKey, rawVk) {
+  const keyStr = String(rawKey || '').trim();
+  if (keyStr) {
+    const lower = keyStr.toLowerCase();
+    const byKey = FLAT_KEY_OPTIONS.find((x) => x.key.toLowerCase() === lower);
+    if (byKey) return byKey;
+    if (/^0x[0-9a-f]+$/i.test(keyStr)) {
+      const parsedHex = parseInt(keyStr, 16);
+      const byHex = FLAT_KEY_OPTIONS.find((x) => x.vk === parsedHex);
+      if (byHex) return byHex;
+    }
+  }
+  const vkNum = Number(rawVk);
+  if (Number.isFinite(vkNum) && vkNum > 0 && vkNum <= 254 && !keyStr) {
+    const byVk = FLAT_KEY_OPTIONS.find((x) => x.vk === vkNum);
+    if (byVk) return byVk;
+  }
+  return null;
+}
+
+function resolveTypedKeySpec(rawInput) {
+  const text = String(rawInput || '').trim();
+  if (!text) return { key: '', keyCode: 0 };
+  const lower = text.toLowerCase();
+  if (lower === 'altgr' || lower === 'altgraph') {
+    return { key: 'RAlt', keyCode: 0xA5 };
+  }
+  const matched = findKeyOption(text, 0);
+  if (matched) return { key: matched.key, keyCode: matched.vk };
+  if (/^0x[0-9a-f]{1,2}$/i.test(text) || /^\d{2,3}$/.test(text)) {
+    const vk = /^0x/i.test(text) ? parseInt(text, 16) : parseInt(text, 10);
+    if (vk > 0 && vk <= 254) {
+      const byVk = FLAT_KEY_OPTIONS.find((x) => x.vk === vk);
+      return { key: byVk ? byVk.key : formatVkHex(vk), keyCode: vk };
+    }
+  }
+  if (text.length === 1) {
+    const up = text.toUpperCase().charCodeAt(0);
+    if ((up >= 65 && up <= 90) || (up >= 48 && up <= 57)) {
+      return { key: text.toUpperCase(), keyCode: up };
+    }
+  }
+  return { key: text, keyCode: 0 };
+}
 
 const VAR_OP_OPTIONS = [
   { id: 'set', label: 'Ata (=)' },
   { id: 'add', label: 'Artır (+)' },
   { id: 'sub', label: 'Azalt (-)' },
   { id: 'toggle', label: 'Tersle (Aç/Kapat)' },
+  { id: 'cursor', label: 'Fare Konumu (X,Y)' },
 ];
 
 const COMPARE_OP_OPTIONS = ['==', '!=', '>', '<', '>=', '<='];
@@ -154,6 +307,7 @@ const WINDOW_CONTROL_OPTIONS = [
   { id: 'minimize', label: 'Küçült' },
   { id: 'maximize', label: 'Büyüt' },
   { id: 'restore', label: 'Geri Yükle' },
+  { id: 'minimize_all', label: 'Tümünü Küçült' },
   { id: 'close', label: 'Kapat' },
   { id: 'topmost', label: 'Üstte Tut' },
 ];
@@ -201,6 +355,9 @@ const NODE_DEFS = {
       op: '==',
       startTime: '09:00',
       endTime: '18:00',
+      key: 'Space',
+      keyCode: 0x20,
+      mode: 'hold',
     },
   },
   wait_until: {
@@ -225,6 +382,9 @@ const NODE_DEFS = {
       op: '==',
       startTime: '09:00',
       endTime: '18:00',
+      key: 'Space',
+      keyCode: 0x20,
+      mode: 'hold',
       timeoutMs: 10000,
       intervalMs: 250,
     },
@@ -388,7 +548,7 @@ const NODE_DEFS = {
     color: '#0891b2',
     hasIn: true,
     outs: [{ id: 'out', label: '' }],
-    defaultParams: { mode: 'abs', x: 960, y: 540, dx: 50, dy: 0, durationMs: 0 },
+    defaultParams: { mode: 'abs', x: 960, y: 540, dx: 50, dy: 0, varName: '', durationMs: 0 },
   },
   mouse_click: {
     type: 'mouse_click',
@@ -602,18 +762,36 @@ const NODE_DEFS = {
   },
 };
 
+const PALETTE_PRESETS = [
+  {
+    presetId: 'set_var_cursor',
+    type: 'set_var',
+    category: 'mouse',
+    title: 'Fare Konumunu Değişkene Kaydet',
+    icon: 'locate-outline',
+    color: '#0891b2',
+    defaultParams: { name: 'konum', op: 'cursor', format: 'x,y' },
+    presetParams: { name: 'konum', op: 'cursor', format: 'x,y' },
+  },
+];
+
 function uid(prefix = 'n') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function getConditionSubtitle(p) {
-  const ct = p.conditionType || 'active_window';
+  const ct = p.conditionType || p.condition || 'active_window';
   if (ct === 'active_window') return p.value ? `Pencere: ${p.value}` : 'Aktif Pencere';
   if (ct === 'process_running') return p.value ? `Süreç: ${p.value}` : 'Çalışan Süreç';
   if (ct === 'pixel_color') return `${p.x ?? 0},${p.y ?? 0} • ${p.colorHex || '#000000'}`;
   if (ct === 'clipboard_contains') return p.value ? `Pano: "${String(p.value).slice(0, 14)}"` : 'Pano İçeriği';
-  if (ct === 'var_compare') return `${p.varName || 'sayac'} ${p.op || '=='} ${p.value ?? ''}`;
+  if (ct === 'var_compare') return `${p.varName || p.key || 'sayac'} ${p.op || p.operator || '=='} ${p.value ?? ''}`;
   if (ct === 'time_range') return `${p.startTime || '09:00'} – ${p.endTime || '18:00'}`;
+  if (ct === 'keyPressed' || ct === 'key_pressed') {
+    const k = p.key || (p.keyCode ? formatVkHex(p.keyCode) : 'Space');
+    const m = p.mode === 'toggle' ? 'Aç/Kapa' : 'Basılı Tut';
+    return `Tuş: ${k} (${m})`;
+  }
   return ct;
 }
 
@@ -627,8 +805,13 @@ function getNodeSubtitle(node) {
     case 'wait_until':
       return `${getConditionSubtitle(p)} (${p.timeoutMs ?? 10000}ms)`;
     case 'set_var': {
-      const opSym = p.op === 'add' ? '+=' : p.op === 'sub' ? '-=' : p.op === 'toggle' ? '⇄' : '=';
-      return `${p.name || 'sayac'} ${opSym}${p.op === 'toggle' ? '' : ` ${p.value ?? ''}`}`;
+      const curOp = p.op || p.mode || 'set';
+      const varName = p.name || p.key || 'sayac';
+      if (curOp === 'cursor') {
+        return `${varName} = Fare (${p.format === 'x, y' ? 'X, Y' : 'X,Y'})`;
+      }
+      const opSym = curOp === 'add' ? '+=' : curOp === 'sub' ? '-=' : curOp === 'toggle' ? '⇄' : '=';
+      return `${varName} ${opSym}${curOp === 'toggle' ? '' : ` ${p.value ?? ''}`}`;
     }
     case 'delay':
       return p.random ? `${p.minMs ?? 200}–${p.maxMs ?? 600} ms (Rastgele)` : `${p.ms ?? 500} ms bekle`;
@@ -645,17 +828,26 @@ function getNodeSubtitle(node) {
     case 'control_action':
       return p.label || p.action || 'Eylem seçilmedi';
     case 'audio_action': {
-      const a = AUDIO_ACTION_OPTIONS.find((x) => x.id === p.action);
-      return a ? a.label : p.action || 'Ses eylemi';
+      const a = AUDIO_ACTION_OPTIONS.find((x) => x.id === (p.action || p.mode));
+      return a ? a.label : p.action || p.mode || 'Ses eylemi';
     }
     case 'power_action': {
-      const pw = POWER_ACTION_OPTIONS.find((x) => x.id === p.action);
-      return pw ? pw.label : p.action || 'Güç işlemi';
+      const pw = POWER_ACTION_OPTIONS.find((x) => x.id === (p.action || p.mode));
+      return pw ? pw.label : p.action || p.mode || 'Güç işlemi';
     }
-    case 'mouse_move':
+    case 'mouse_move': {
+      const durTxt = p.durationMs > 0 ? ` • ${p.durationMs}ms` : '';
+      if (p.mode === 'var') {
+        const vn = String(p.varName || '').trim() || 'değişken';
+        const ox = Number(p.dx) || 0;
+        const oy = Number(p.dy) || 0;
+        const offTxt = ox || oy ? ` (${ox >= 0 ? '+' : ''}${ox}, ${oy >= 0 ? '+' : ''}${oy})` : '';
+        return `𝑥 ${vn}${offTxt}${durTxt}`;
+      }
       return p.mode === 'rel'
-        ? `Δ ${p.dx ?? 0}, ${p.dy ?? 0}${p.durationMs > 0 ? ` • ${p.durationMs}ms` : ''}`
-        : `${p.x ?? 0}, ${p.y ?? 0}${p.durationMs > 0 ? ` • ${p.durationMs}ms` : ''}`;
+        ? `Δ ${p.dx ?? 0}, ${p.dy ?? 0}${durTxt}`
+        : `${p.x ?? 0}, ${p.y ?? 0}${durTxt}`;
+    }
     case 'mouse_click': {
       const b = MOUSE_BTN_LABELS[p.button] || 'Sol Tık';
       const c = p.clickType === 'double' ? 'Çift' : 'Tek';
@@ -686,10 +878,10 @@ function getNodeSubtitle(node) {
     case 'open_target':
       return p.target || 'Hedef seçilmedi';
     case 'focus_window':
-      return p.title || 'Başlık girilmedi';
+      return p.title || p.query || 'Başlık girilmedi';
     case 'window_control': {
-      const wc = WINDOW_CONTROL_OPTIONS.find((x) => x.id === p.action);
-      return `${wc ? wc.label : p.action || 'Kontrol'}${p.title ? ` • ${p.title}` : ''}`;
+      const wc = WINDOW_CONTROL_OPTIONS.find((x) => x.id === (p.action || p.mode));
+      return `${wc ? wc.label : p.action || p.mode || 'Kontrol'}${p.title ? ` • ${p.title}` : ''}`;
     }
     case 'close_process':
       return p.processName || 'Süreç adı girilmedi';
@@ -1380,6 +1572,7 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                overflow: 'hidden',
               }}
             >
               {showIn ? (
@@ -1389,18 +1582,19 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
                   style={{
                     flexDirection: 'row',
                     alignItems: 'center',
+                    flexShrink: 1,
                     height: rowH,
-                    paddingLeft: Math.max(4, Math.round(6 * z)),
-                    paddingRight: Math.max(8, Math.round(12 * z)),
+                    paddingLeft: 6,
+                    paddingRight: 8,
                   }}
                 >
                   <View
                     style={[
                       st.pinBadge,
                       {
-                        width: Math.max(15, Math.round(20 * z)),
-                        height: Math.max(15, Math.round(20 * z)),
-                        borderRadius: Math.max(4, Math.round(6 * z)),
+                        width: 20,
+                        height: 20,
+                        borderRadius: 6,
                         backgroundColor: isTargetable
                           ? '#0ea5e9'
                           : hasIncoming
@@ -1414,16 +1608,18 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
                       },
                     ]}
                   >
-                    <Text style={{ color: '#ffffff', fontSize: Math.max(8, Math.round(10 * z)), fontWeight: '800' }}>
+                    <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '800' }}>
                       ▶
                     </Text>
                   </View>
                   <Text
+                    numberOfLines={1}
                     style={{
                       color: isTargetable ? '#7dd3fc' : '#94a3b8',
-                      fontSize: Math.max(8.5, Math.round(10.5 * z)),
+                      fontSize: 10.5,
                       fontWeight: '600',
-                      marginLeft: Math.max(3, Math.round(5 * z)),
+                      marginLeft: 5,
+                      flexShrink: 1,
                     }}
                   >
                     Giriş
@@ -1437,7 +1633,7 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
               )}
 
               <Pressable
-                style={{ flex: 1, height: rowH }}
+                style={{ flex: 1, minWidth: 4, height: rowH }}
                 onPress={() => (isTargetable ? onTapInPin(node.id) : onOpenInspector(node.id))}
               />
 
@@ -1448,18 +1644,22 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
                   style={{
                     flexDirection: 'row',
                     alignItems: 'center',
+                    justifyContent: 'flex-end',
+                    flexShrink: 1,
                     height: rowH,
-                    paddingRight: Math.max(4, Math.round(6 * z)),
-                    paddingLeft: Math.max(8, Math.round(10 * z)),
+                    paddingRight: 6,
+                    paddingLeft: 8,
                   }}
                 >
                   {outPin.label ? (
                     <Text
+                      numberOfLines={1}
                       style={{
                         color: isOutConnecting ? '#fde047' : outPin.color || '#cbd5e1',
-                        fontSize: Math.max(8.5, Math.round(10.5 * z)),
+                        fontSize: 10.5,
                         fontWeight: '700',
-                        marginRight: Math.max(3, Math.round(5 * z)),
+                        marginRight: 5,
+                        flexShrink: 1,
                       }}
                     >
                       {outPin.label}
@@ -1469,9 +1669,9 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
                     style={[
                       st.pinBadge,
                       {
-                        width: Math.max(15, Math.round(20 * z)),
-                        height: Math.max(15, Math.round(20 * z)),
-                        borderRadius: Math.max(4, Math.round(6 * z)),
+                        width: 20,
+                        height: 20,
+                        borderRadius: 6,
                         backgroundColor: isOutConnecting
                           ? '#eab308'
                           : isOutConnected
@@ -1487,7 +1687,7 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
                       },
                     ]}
                   >
-                    <Text style={{ color: '#ffffff', fontSize: Math.max(8, Math.round(10 * z)), fontWeight: '800' }}>
+                    <Text style={{ color: '#ffffff', fontSize: 10, fontWeight: '800' }}>
                       ▶
                     </Text>
                   </View>
@@ -1646,6 +1846,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
   const [controlSearch, setControlSearch] = useState('');
   const [controlGroup, setControlGroup] = useState('all');
   const [inspectorNodeId, setInspectorNodeId] = useState(null);
+  const [keyGroupIdx, setKeyGroupIdx] = useState(0);
   const [metaSheetOpen, setMetaSheetOpen] = useState(false);
   const [capturingField, setCapturingField] = useState(null);
   const [capturedNote, setCapturedNote] = useState('');
@@ -1816,6 +2017,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
   const openMacroInEditor = useCallback((macroObj) => {
     const cloned = {
+      ...macroObj,
       id: macroObj.id,
       name: macroObj.name || 'Makro',
       icon: macroObj.icon || 'git-network-outline',
@@ -2026,12 +2228,13 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
   );
 
   const handleAddNode = useCallback(
-    (type) => {
+    (type, presetParams = null) => {
       const def = NODE_DEFS[type];
       if (!def) return;
       const centerWorldX = Math.round((canvasSize.w / 2 - pan.x) / zoom - NODE_W / 2);
       const centerWorldY = Math.round((canvasSize.h / 2 - pan.y) / zoom - 50);
       const newId = uid('n');
+      const initialParams = { ...(def.defaultParams || {}), ...(presetParams || {}) };
       setDraft((prev) => {
         if (!prev) return prev;
         const offset = (prev.nodes.length % 5) * 22;
@@ -2040,7 +2243,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           type,
           x: centerWorldX + offset,
           y: centerWorldY + offset,
-          params: { ...(def.defaultParams || {}) },
+          params: initialParams,
         };
         const nextEdges = [...prev.edges];
         if (connectFrom && def.hasIn && connectFrom.nodeId !== newId) {
@@ -2060,7 +2263,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
       });
       setConnectFrom(null);
       setDrawerOpen(false);
-      if (Object.keys(def.defaultParams || {}).length > 0) {
+      if (Object.keys(initialParams).length > 0) {
         setCapturedNote('');
         setInspectorNodeId(newId);
       }
@@ -2313,13 +2516,62 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
     );
 
     const renderConditionFields = () => {
-      const ct = p.conditionType || 'active_window';
+      const rawCt = p.conditionType || p.condition || 'active_window';
+      const ct = rawCt === 'key_pressed' ? 'keyPressed' : rawCt;
+      const rawVkNum = Number(p.keyCode);
+      const validSavedVk = Number.isFinite(rawVkNum) && rawVkNum > 0 && rawVkNum <= 254 ? Math.round(rawVkNum) : 0;
+      const matchedKeyOpt = findKeyOption(p.key, validSavedVk);
+      const curCondKey =
+        p.key !== undefined && String(p.key).trim() !== ''
+          ? String(p.key)
+          : matchedKeyOpt
+            ? matchedKeyOpt.key
+            : validSavedVk > 0
+              ? formatVkHex(validSavedVk)
+              : p.key !== undefined
+                ? String(p.key)
+                : 'Space';
+      const curCondVk = validSavedVk > 0 ? validSavedVk : matchedKeyOpt ? matchedKeyOpt.vk : 0;
+      const curCondMode = p.mode === 'toggle' ? 'toggle' : 'hold';
+      const activeKeyGroup = KEY_CONDITION_GROUPS[keyGroupIdx] || KEY_CONDITION_GROUPS[0];
+      const vkPillText =
+        curCondVk > 0
+          ? `VK ${formatVkHex(curCondVk)} (${curCondVk})`
+          : curCondKey.length > 1 && curCondKey.includes('+')
+            ? 'Kombo'
+            : 'VK —';
+
       return (
         <>
           <Text style={[st.fieldLabel, { color: C.sub }]}>KOŞUL TÜRÜ</Text>
           <View style={st.chipRow}>
             {CONDITION_OPTIONS.map((c) =>
-              optChip(c.label, ct === c.id, () => updateNodeParams({ conditionType: c.id }), `cond_${c.id}`)
+              optChip(
+                c.label,
+                ct === c.id,
+                () => {
+                  if (c.id === 'keyPressed') {
+                    const patch = {
+                      conditionType: 'keyPressed',
+                      mode: curCondMode,
+                    };
+                    if (!p.key && validSavedVk > 0) {
+                      patch.key = matchedKeyOpt ? matchedKeyOpt.key : formatVkHex(validSavedVk);
+                      patch.keyCode = matchedKeyOpt ? matchedKeyOpt.vk : validSavedVk;
+                    } else if (p.key === undefined && validSavedVk === 0) {
+                      patch.key = 'Space';
+                      patch.keyCode = 0x20;
+                    }
+                    if (p.condition !== undefined) patch.condition = 'keyPressed';
+                    updateNodeParams(patch);
+                  } else {
+                    const patch = { conditionType: c.id };
+                    if (p.condition !== undefined) patch.condition = c.id;
+                    updateNodeParams(patch);
+                  }
+                },
+                `cond_${c.id}`
+              )
             )}
           </View>
           {ct === 'active_window' && (
@@ -2402,8 +2654,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞİŞKEN ADI</Text>
               <TextInput
                 style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 8 }]}
-                value={String(p.varName ?? '')}
-                onChangeText={(v) => updateNodeParams({ varName: v })}
+                value={String(p.varName ?? p.key ?? '')}
+                onChangeText={(v) => updateNodeParams({ varName: v, ...(p.key !== undefined ? { key: v } : {}) })}
                 placeholder="sayac"
                 placeholderTextColor={C.dim}
                 autoCapitalize="none"
@@ -2412,7 +2664,12 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               <Text style={[st.fieldLabel, { color: C.sub }]}>OPERATÖR</Text>
               <View style={st.chipRow}>
                 {COMPARE_OP_OPTIONS.map((op) =>
-                  optChip(op, (p.op || '==') === op, () => updateNodeParams({ op }), `cmp_${op}`)
+                  optChip(
+                    op,
+                    (p.op || p.operator || '==') === op,
+                    () => updateNodeParams({ op, ...(p.operator !== undefined ? { operator: op } : {}) }),
+                    `cmp_${op}`
+                  )
                 )}
               </View>
               <Text style={[st.fieldLabel, { color: C.sub }]}>KARŞILAŞTIRILAN DEĞER</Text>
@@ -2449,6 +2706,62 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               </View>
             </View>
           )}
+          {ct === 'keyPressed' && (
+            <>
+              <Text style={[st.fieldLabel, { color: C.sub }]}>KONTROL MODU</Text>
+              <View style={st.chipRow}>
+                {KEY_CONDITION_MODES.map((km) =>
+                  optChip(km.label, curCondMode === km.id, () => updateNodeParams({ mode: km.id }), `kmode_${km.id}`)
+                )}
+              </View>
+
+              <Text style={[st.fieldLabel, { color: C.sub }]}>TUŞ ADI VEYA VK KODU</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 10 }}>
+                <TextInput
+                  style={[st.input, { flex: 1, color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
+                  value={curCondKey}
+                  onChangeText={(v) => {
+                    const trimmed = v.trim();
+                    const resolved = resolveTypedKeySpec(trimmed);
+                    const isCombo = trimmed.length > 1 && trimmed.includes('+');
+                    const nextVk = !trimmed || isCombo ? 0 : resolved.keyCode;
+                    updateNodeParams({ key: trimmed, keyCode: nextVk });
+                  }}
+                  placeholder="Örn: Space, E, F6, Shift, 0x75"
+                  placeholderTextColor={C.dim}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <View style={[st.keyCodePill, { backgroundColor: C.subtle, borderColor: C.hairline }]}>
+                  <Text style={{ color: C.sub, fontSize: 11, fontWeight: '700' }} numberOfLines={1}>
+                    {vkPillText}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={[st.fieldLabel, { color: C.sub }]}>TUŞ LİSTESİNDEN SEÇ</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {KEY_CONDITION_GROUPS.map((grp, gIdx) =>
+                  optChip(grp.group, keyGroupIdx === gIdx, () => setKeyGroupIdx(gIdx), `kgrp_${gIdx}`)
+                )}
+              </ScrollView>
+              <View style={st.chipRow}>
+                {activeKeyGroup.items.map((it) =>
+                  optChip(
+                    it.label,
+                    Boolean(matchedKeyOpt && matchedKeyOpt.key === it.key),
+                    () => updateNodeParams({ key: it.key, keyCode: it.vk }),
+                    `kopt_${it.key}`
+                  )
+                )}
+              </View>
+              <Text style={{ color: C.dim, fontSize: 11.5, lineHeight: 16 }}>
+                {curCondMode === 'toggle'
+                  ? 'Aç / Kapa (Toggle): Gerçek Windows tuş durumunu izler; tuşa her basışta Doğru / Yanlış durumu terslenir.'
+                  : 'Basılı Tut (Hold): Tuş Windows üzerinde o an fiziksel olarak basılıysa Doğru, değilse Yanlış dalı çalışır.'}
+              </Text>
+            </>
+          )}
         </>
       );
     };
@@ -2482,14 +2795,15 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           </>
         );
 
-      case 'set_var':
+      case 'set_var': {
+        const curOp = p.op || p.mode || 'set';
         return (
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞİŞKEN ADI</Text>
             <TextInput
               style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 10 }]}
-              value={String(p.name ?? '')}
-              onChangeText={(v) => updateNodeParams({ name: v })}
+              value={String(p.name ?? p.key ?? '')}
+              onChangeText={(v) => updateNodeParams({ name: v, ...(p.key !== undefined ? { key: v } : {}) })}
               placeholder="sayac"
               placeholderTextColor={C.dim}
               autoCapitalize="none"
@@ -2498,10 +2812,26 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <Text style={[st.fieldLabel, { color: C.sub }]}>İŞLEM</Text>
             <View style={st.chipRow}>
               {VAR_OP_OPTIONS.map((vo) =>
-                optChip(vo.label, (p.op || 'set') === vo.id, () => updateNodeParams({ op: vo.id }), `vop_${vo.id}`)
+                optChip(
+                  vo.label,
+                  curOp === vo.id,
+                  () => updateNodeParams({ op: vo.id, ...(p.mode !== undefined ? { mode: vo.id } : {}) }),
+                  `vop_${vo.id}`
+                )
               )}
             </View>
-            {p.op !== 'toggle' && (
+            {curOp === 'cursor' ? (
+              <>
+                <Text style={[st.fieldLabel, { color: C.sub }]}>FORMAT</Text>
+                <View style={st.chipRow}>
+                  {optChip('x,y', p.format !== 'x, y', () => updateNodeParams({ format: 'x,y' }), 'fmt_xy')}
+                  {optChip('x, y', p.format === 'x, y', () => updateNodeParams({ format: 'x, y' }), 'fmt_x_y')}
+                </View>
+                <Text style={{ color: C.dim, fontSize: 11.5, lineHeight: 16 }}>
+                  Anlık fare koordinatlarını değişkene yazar; ayrıca &quot;&lt;ad&gt;_x&quot; ve &quot;&lt;ad&gt;_y&quot; değişkenlerine X ve Y değerlerini ayrı ayrı kaydeder.
+                </Text>
+              </>
+            ) : curOp !== 'toggle' ? (
               <>
                 <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞER</Text>
                 <TextInput
@@ -2512,9 +2842,10 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                   placeholderTextColor={C.dim}
                 />
               </>
-            )}
+            ) : null}
           </>
         );
+      }
 
       case 'random_branch':
         return (
@@ -2631,7 +2962,12 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <Text style={[st.fieldLabel, { color: C.sub }]}>SES EYLEMİ</Text>
             <View style={st.chipRow}>
               {AUDIO_ACTION_OPTIONS.map((a) =>
-                optChip(a.label, p.action === a.id, () => updateNodeParams({ action: a.id }), `aa_${a.id}`)
+                optChip(
+                  a.label,
+                  (p.action || p.mode || 'mute_toggle') === a.id,
+                  () => updateNodeParams({ action: a.id, mode: a.id }),
+                  `aa_${a.id}`
+                )
               )}
             </View>
           </>
@@ -2643,7 +2979,12 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <Text style={[st.fieldLabel, { color: C.sub }]}>GÜÇ İŞLEMİ</Text>
             <View style={st.chipRow}>
               {POWER_ACTION_OPTIONS.map((pw) =>
-                optChip(pw.label, p.action === pw.id, () => updateNodeParams({ action: pw.id }), `pw_${pw.id}`)
+                optChip(
+                  pw.label,
+                  (p.action || p.mode || 'lock') === pw.id,
+                  () => updateNodeParams({ action: pw.id, mode: pw.id }),
+                  `pw_${pw.id}`
+                )
               )}
             </View>
           </>
@@ -2687,8 +3028,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <Text style={[st.fieldLabel, { color: C.sub }]}>ODAKLANILACAK PENCERE BAŞLIĞI</Text>
             <TextInput
               style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key }]}
-              value={String(p.title ?? '')}
-              onChangeText={(v) => updateNodeParams({ title: v })}
+              value={String(p.title ?? p.query ?? '')}
+              onChangeText={(v) => updateNodeParams({ title: v, query: v })}
               placeholder="Örn: Visual Studio Code, Chrome"
               placeholderTextColor={C.dim}
             />
@@ -2701,7 +3042,12 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             <Text style={[st.fieldLabel, { color: C.sub }]}>PENCERE İŞLEMİ</Text>
             <View style={st.chipRow}>
               {WINDOW_CONTROL_OPTIONS.map((wc) =>
-                optChip(wc.label, p.action === wc.id, () => updateNodeParams({ action: wc.id }), `wc_${wc.id}`)
+                optChip(
+                  wc.label,
+                  (p.action || p.mode || 'maximize') === wc.id,
+                  () => updateNodeParams({ action: wc.id, mode: wc.id }),
+                  `wc_${wc.id}`
+                )
               )}
             </View>
             <Text style={[st.fieldLabel, { color: C.sub }]}>PENCERE BAŞLIĞI (BOŞ = AKTİF PENCERE)</Text>
@@ -2927,15 +3273,37 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
           </>
         );
 
-      case 'mouse_move':
+      case 'mouse_move': {
+        const moveMode = p.mode === 'rel' ? 'rel' : p.mode === 'var' ? 'var' : 'abs';
         return (
           <>
             <Text style={[st.fieldLabel, { color: C.sub }]}>HAREKET MODU</Text>
             <View style={st.chipRow}>
-              {optChip('Ekran Koordinatı (X, Y)', p.mode !== 'rel', () => updateNodeParams({ mode: 'abs' }))}
-              {optChip('Göreli Kaydırma (ΔX, ΔY)', p.mode === 'rel', () => updateNodeParams({ mode: 'rel' }))}
+              {optChip('Ekran (X, Y)', moveMode === 'abs', () => updateNodeParams({ mode: 'abs' }), 'mm_abs')}
+              {optChip('Göreli (ΔX, ΔY)', moveMode === 'rel', () => updateNodeParams({ mode: 'rel' }), 'mm_rel')}
+              {optChip('Değişken (X,Y)', moveMode === 'var', () => updateNodeParams({ mode: 'var' }), 'mm_var')}
             </View>
-            {p.mode === 'rel' ? (
+            {moveMode === 'var' ? (
+              <>
+                <Text style={[st.fieldLabel, { color: C.sub }]}>DEĞİŞKEN ADI</Text>
+                <TextInput
+                  style={[st.input, { color: C.title, borderColor: C.hairline, backgroundColor: C.key, marginBottom: 8 }]}
+                  value={String(p.varName ?? '')}
+                  onChangeText={(v) => updateNodeParams({ varName: v })}
+                  placeholder="Örn: konum"
+                  placeholderTextColor={C.dim}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <View style={{ flexDirection: 'row' }}>
+                  {numField('OFSET X (PX)', p.dx ?? 0, (v) => updateNodeParams({ dx: v }))}
+                  {numField('OFSET Y (PX)', p.dy ?? 0, (v) => updateNodeParams({ dy: v }))}
+                </View>
+                <Text style={{ color: C.dim, fontSize: 11.5, lineHeight: 16, marginBottom: 8 }}>
+                  Değişken Ayarla (Fare Konumu) ile kaydedilen &lt;ad&gt;_x / &lt;ad&gt;_y veya &quot;x,y&quot; değerini okur. Değişken yoksa Ekran (X, Y) değerleri kullanılır.
+                </Text>
+              </>
+            ) : moveMode === 'rel' ? (
               <View style={{ flexDirection: 'row' }}>
                 {numField('YATAY ΔX (PİKSEL)', p.dx ?? 50, (v) => updateNodeParams({ dx: v }))}
                 {numField('DİKEY ΔY (PİKSEL)', p.dy ?? 0, (v) => updateNodeParams({ dy: v }))}
@@ -2953,6 +3321,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             {numField('YUMUŞAK GEÇİŞ SÜRESİ (MS, 0 = ANINDA)', p.durationMs ?? 0, (v) => updateNodeParams({ durationMs: v }))}
           </>
         );
+      }
 
       case 'mouse_click':
         return (
@@ -3617,7 +3986,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
     const lineThick = Math.max(2, Math.round(3 * z));
     const compactToolbar = r.width < 560;
     const dq = drawerSearch.trim().toLocaleLowerCase('tr');
-    const drawerNodes = Object.values(NODE_DEFS).filter((d) => {
+    const drawerNodes = [...Object.values(NODE_DEFS), ...PALETTE_PRESETS].filter((d) => {
       if (d.type === 'start') return false;
       if (dq) {
         return (
@@ -4047,8 +4416,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
                     {drawerNodes.map((d) => (
                       <Pressable
-                        key={d.type}
-                        onPress={() => handleAddNode(d.type)}
+                        key={d.presetId || d.type}
+                        onPress={() => handleAddNode(d.type, d.presetParams || null)}
                         style={[
                           st.drawerNodeItem,
                           {
@@ -4640,6 +5009,16 @@ const st = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 14,
     paddingVertical: 0,
+  },
+  keyCodePill: {
+    height: 42,
+    minWidth: 88,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    marginLeft: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipRow: {
     flexDirection: 'row',

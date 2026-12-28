@@ -496,7 +496,7 @@ function _coalescedPost(channel, path, body, timeout) {
     _coalesce[channel] = { pending: null, inflight: false };
   }
   const slot = _coalesce[channel];
-  slot.pending = body;
+  slot.pending = { ...slot.pending, ...body };
   if (slot.inflight) return Promise.resolve({ ok: true, coalesced: true });
 
   slot.inflight = true;
@@ -622,24 +622,49 @@ export async function getDeviceProfile(deviceIdArg, timeout = 4500) {
   }
 }
 
-export async function saveDeviceProfile(profile, source = 'mobile', deviceIdArg, timeout = 6000) {
+export async function saveDeviceProfile(profile, source = 'mobile', deviceIdArg, optionsOrTimeout = 6000) {
   const deviceId = deviceIdArg || cachedDeviceId || (await ensureDeviceId());
+  const opts =
+    optionsOrTimeout && typeof optionsOrTimeout === 'object'
+      ? optionsOrTimeout
+      : { timeout: typeof optionsOrTimeout === 'number' ? optionsOrTimeout : 6000 };
+  const timeout = typeof opts.timeout === 'number' ? opts.timeout : 6000;
+  const body = { profile, source };
+  if (opts.baseUpdatedAt !== undefined && opts.baseUpdatedAt !== null) {
+    body.baseUpdatedAt = opts.baseUpdatedAt;
+  }
   try {
-    const { ok, data } = await fetchJson(`/api/devices/${encodeURIComponent(deviceId)}/profile`, {
+    const { ok, status, data } = await fetchJson(`/api/devices/${encodeURIComponent(deviceId)}/profile`, {
       method: 'PUT',
-      body: { profile, source },
+      body,
       timeout,
     });
     if (ok && data && (data.ok || data.profile)) {
       return {
         ok: true,
+        status,
         deviceId: data.deviceId || deviceId,
-        updatedAt: Number(data.updatedAt) || Date.now(),
+        updatedAt: Number(data.updatedAt) || 0,
         profile: data.profile || profile,
       };
     }
-    return { ok: false, message: (data && data.message) || 'Profil kaydedilemedi' };
+    if (status === 409) {
+      return {
+        ok: false,
+        status: 409,
+        conflict: true,
+        error: (data && data.error) || 'conflict',
+        updatedAt: Number(data && data.updatedAt) || 0,
+        profile: (data && data.profile) || null,
+        message: (data && data.message) || 'Profil çakışması',
+      };
+    }
+    return {
+      ok: false,
+      status,
+      message: (data && (data.message || data.error)) || 'Profil kaydedilemedi',
+    };
   } catch (_e) {
-    return { ok: false, message: 'Bağlantı yok' };
+    return { ok: false, status: 0, message: 'Bağlantı yok' };
   }
 }

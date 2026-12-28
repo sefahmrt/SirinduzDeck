@@ -49,13 +49,42 @@ namespace SirinduzDeckStudio.Services
         public List<DeviceInfo> Devices { get; set; } = new();
     }
 
+    public sealed class ServerIdentityResult
+    {
+        public bool IsSirinduzServer { get; init; }
+        public bool IsIdentityVerified { get; init; }
+        public int? Pid { get; init; }
+    }
+
     public sealed class StudioApiClient : IDisposable
     {
+        private sealed class PingResponse
+        {
+            [JsonPropertyName("ok")]
+            public bool Ok { get; set; }
+
+            [JsonPropertyName("service")]
+            public string? Service { get; set; }
+        }
+
+        private sealed class StudioIdentityResponse
+        {
+            [JsonPropertyName("ok")]
+            public bool Ok { get; set; }
+
+            [JsonPropertyName("service")]
+            public string? Service { get; set; }
+
+            [JsonPropertyName("pid")]
+            public int Pid { get; set; }
+        }
+
         private readonly HttpClient _http = new()
         {
             Timeout = TimeSpan.FromSeconds(4)
         };
 
+        private const string ExpectedServiceName = "SirinduzDeckServer";
         private const string TokenHeader = "X-Sirinduz-Token";
         private const string EnvFileName = ".env";
         private const string TokenFileName = "sirinduzdeck-token.txt";
@@ -68,8 +97,6 @@ namespace SirinduzDeckStudio.Services
             {
                 string envPath = Path.Combine(serverDir, EnvFileName);
                 if (!File.Exists(envPath)) return string.Empty;
-                string sirinduzToken = string.Empty;
-                string fallbackToken = string.Empty;
                 foreach (string rawLine in File.ReadLines(envPath))
                 {
                     string line = rawLine.Trim().TrimStart('\uFEFF');
@@ -77,17 +104,15 @@ namespace SirinduzDeckStudio.Services
                     int eqIdx = line.IndexOf('=');
                     if (eqIdx <= 0) continue;
                     string key = line.Substring(0, eqIdx).Trim();
-                    if (key != "SIRINDUZ_TOKEN" && key != "TOKEN") continue;
+                    if (key != "SIRINDUZ_TOKEN") continue;
                     string val = line.Substring(eqIdx + 1).Trim();
                     if (val.Length >= 2 && ((val[0] == '"' && val[^1] == '"') || (val[0] == '\'' && val[^1] == '\'')))
                     {
                         val = val.Substring(1, val.Length - 2).Trim();
                     }
-                    if (val.Length == 0) continue;
-                    if (key == "SIRINDUZ_TOKEN" && sirinduzToken.Length == 0) sirinduzToken = val;
-                    else if (key == "TOKEN" && fallbackToken.Length == 0) fallbackToken = val;
+                    if (val.Length > 0) return val;
                 }
-                return sirinduzToken.Length > 0 ? sirinduzToken : fallbackToken;
+                return string.Empty;
             }
             catch
             {
@@ -165,9 +190,6 @@ namespace SirinduzDeckStudio.Services
             string envToken = (Environment.GetEnvironmentVariable("SIRINDUZ_TOKEN") ?? string.Empty).Trim();
             if (envToken.Length > 0) return envToken;
 
-            envToken = (Environment.GetEnvironmentVariable("TOKEN") ?? string.Empty).Trim();
-            if (envToken.Length > 0) return envToken;
-
             foreach (string candidateDir in CollectCandidateServerDirs(serverDir))
             {
                 string found = ReadTokenFromDirectory(candidateDir);
@@ -197,9 +219,9 @@ namespace SirinduzDeckStudio.Services
             return token;
         }
 
-        private async Task<HttpResponseMessage> SendWithTokenAsync(Func<HttpRequestMessage> factory)
+        private async Task<HttpResponseMessage> SendWithTokenAsync(Func<HttpRequestMessage> factory, CancellationToken cancellationToken = default)
         {
-            HttpResponseMessage res = await SendOnceAsync(factory, ResolveToken());
+            HttpResponseMessage res = await SendOnceAsync(factory, ResolveToken(), cancellationToken);
             if (res.StatusCode != System.Net.HttpStatusCode.Unauthorized) return res;
 
             string fresh = ResolveFreshToken(ServerDir);
@@ -207,20 +229,83 @@ namespace SirinduzDeckStudio.Services
 
             _token = fresh;
             res.Dispose();
-            return await SendOnceAsync(factory, _token);
+            return await SendOnceAsync(factory, _token, cancellationToken);
         }
 
-        private async Task<HttpResponseMessage> SendOnceAsync(Func<HttpRequestMessage> factory, string token)
+        private async Task<HttpResponseMessage> SendOnceAsync(Func<HttpRequestMessage> factory, string token, CancellationToken cancellationToken = default)
         {
             HttpRequestMessage req = factory();
             try
             {
                 if (token.Length > 0) req.Headers.TryAddWithoutValidation(TokenHeader, token);
-                return await _http.SendAsync(req);
+                return await _http.SendAsync(req, cancellationToken);
             }
             finally
             {
                 req.Dispose();
+            }
+        }
+
+        public async Task<ServerIdentityResult> VerifyServerIdentityAsync(int port, CancellationToken cancellationToken = default)
+        {
+            if (port <= 0)
+            {
+                return new ServerIdentityResult { IsSirinduzServer = false, IsIdentityVerified = false, Pid = null };
+            }
+
+            using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromMilliseconds(1500));
+
+            try
+            {
+                string pingUrl = $"http://127.0.0.1:{port}/ping";
+                using HttpResponseMessage pingRes = await _http.GetAsync(pingUrl, cts.Token);
+                if (!pingRes.IsSuccessStatusCode)
+                {
+                    return new ServerIdentityResult { IsSirinduzServer = false, IsIdentityVerified = false, Pid = null };
+                }
+
+                PingResponse? ping = await pingRes.Content.ReadFromJsonAsync<PingResponse>(cancellationToken: cts.Token);
+                if (ping == null || !ping.Ok || !string.Equals(ping.Service, ExpectedServiceName, StringComparison.Ordinal))
+                {
+                    return new ServerIdentityResult { IsSirinduzServer = false, IsIdentityVerified = false, Pid = null };
+                }
+            }
+            catch
+            {
+                return new ServerIdentityResult { IsSirinduzServer = false, IsIdentityVerified = false, Pid = null };
+            }
+
+            try
+            {
+                string identityUrl = $"http://127.0.0.1:{port}/studio/identity";
+                using HttpResponseMessage idRes = await SendWithTokenAsync(
+                    () => new HttpRequestMessage(HttpMethod.Get, identityUrl),
+                    cts.Token);
+                if (!idRes.IsSuccessStatusCode)
+                {
+                    return new ServerIdentityResult { IsSirinduzServer = true, IsIdentityVerified = false, Pid = null };
+                }
+
+                StudioIdentityResponse? identity = await idRes.Content.ReadFromJsonAsync<StudioIdentityResponse>(cancellationToken: cts.Token);
+                if (identity != null &&
+                    identity.Ok &&
+                    string.Equals(identity.Service, ExpectedServiceName, StringComparison.Ordinal) &&
+                    identity.Pid > 0)
+                {
+                    return new ServerIdentityResult
+                    {
+                        IsSirinduzServer = true,
+                        IsIdentityVerified = true,
+                        Pid = identity.Pid
+                    };
+                }
+
+                return new ServerIdentityResult { IsSirinduzServer = true, IsIdentityVerified = false, Pid = null };
+            }
+            catch
+            {
+                return new ServerIdentityResult { IsSirinduzServer = true, IsIdentityVerified = false, Pid = null };
             }
         }
 

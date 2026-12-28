@@ -13,19 +13,40 @@ namespace SirinduzDeckStudio.Services
         private static readonly Regex AnsiRegex = new(@"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)", RegexOptions.Compiled);
         private static readonly Regex ExpoUrlRegex = new(@"exp://[^\s]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        private readonly StudioApiClient _apiClient;
+        private readonly bool _ownsApiClient;
         private Process? _serverProcess;
         private Process? _expoProcess;
         private int _serverPort = 3000;
+        private int? _verifiedExternalServerPid;
         private bool? _lastServerRunning;
         private bool? _lastExpoRunning;
+        private bool _lastServerPortConflict;
+        private bool _lastExpoPortConflict;
         private readonly object _lock = new();
+
+        public ProcessManager(StudioApiClient? apiClient = null)
+        {
+            if (apiClient != null)
+            {
+                _apiClient = apiClient;
+                _ownsApiClient = false;
+            }
+            else
+            {
+                _apiClient = new StudioApiClient();
+                _ownsApiClient = true;
+            }
+        }
 
         public event Action<string, string, bool>? LogReceived;
         public event Action<string, bool>? StatusChanged;
         public event Action<string>? ExpoUrlDetected;
 
-        public bool IsServerRunning => IsAlive(_serverProcess) || IsPortListening(_serverPort);
-        public bool IsExpoRunning => IsAlive(_expoProcess) || IsPortListening(ExpoPort);
+        public bool IsServerRunning => IsAlive(_serverProcess) || _verifiedExternalServerPid.HasValue;
+        public bool IsExpoRunning => IsAlive(_expoProcess);
+        public bool HasServerPortConflict => _lastServerPortConflict;
+        public bool HasExpoPortConflict => _lastExpoPortConflict;
 
         public static string GetLocalIpAddress()
         {
@@ -71,63 +92,150 @@ namespace SirinduzDeckStudio.Services
             return false;
         }
 
-        public void SyncExternalStates(int serverPort, bool forceNotify = false)
+        public async Task SyncExternalStatesAsync(int serverPort, bool forceNotify = false)
         {
             _serverPort = serverPort;
 
-            bool serverManaged = IsAlive(_serverProcess);
-            bool serverRunning = serverManaged || IsPortListening(_serverPort);
-            if (forceNotify || _lastServerRunning != serverRunning)
-            {
-                bool hadPrev = _lastServerRunning.HasValue;
-                _lastServerRunning = serverRunning;
+            bool hadPrevServer = _lastServerRunning.HasValue;
+            bool? prevServerRunning = _lastServerRunning;
+            bool prevServerConflict = _lastServerPortConflict;
 
-                if (!serverManaged)
+            bool serverManaged = IsAlive(_serverProcess);
+            bool serverRunning;
+            bool serverConflict = false;
+
+            if (serverManaged)
+            {
+                serverRunning = true;
+                _verifiedExternalServerPid = null;
+            }
+            else if (IsPortListening(_serverPort))
+            {
+                ServerIdentityResult identity = await _apiClient.VerifyServerIdentityAsync(_serverPort);
+                if (IsAlive(_serverProcess))
                 {
-                    if (serverRunning)
+                    serverManaged = true;
+                    serverRunning = true;
+                    _verifiedExternalServerPid = null;
+                }
+                else if (identity.IsIdentityVerified && identity.Pid.HasValue)
+                {
+                    serverRunning = true;
+                    int? prevPid = _verifiedExternalServerPid;
+                    _verifiedExternalServerPid = identity.Pid.Value;
+                    if (!hadPrevServer || prevServerRunning != true || prevPid != identity.Pid.Value)
                     {
-                        LogReceived?.Invoke("server", $"Arka planda çalışan harici sunucu algılandı (Port: {_serverPort}).", false);
-                    }
-                    else if (hadPrev)
-                    {
-                        LogReceived?.Invoke("server", "Harici sunucu kapandı.", false);
+                        LogReceived?.Invoke("server", $"Arka planda çalışan doğrulanmış SirinduzDeckServer algılandı (Port: {_serverPort}, PID: {identity.Pid.Value}).", false);
                     }
                 }
+                else
+                {
+                    serverRunning = false;
+                    serverConflict = true;
+                    _verifiedExternalServerPid = null;
+                    if (!prevServerConflict || forceNotify)
+                    {
+                        string msg = identity.IsSirinduzServer
+                            ? $"Port çakışması: {_serverPort} portundaki SirinduzDeckServer kimlik doğrulamasından geçemedi. Güvenlik nedeniyle bu süreç sonlandırılmayacak."
+                            : $"Port çakışması: {_serverPort} portu doğrulanmamış başka bir süreç tarafından kullanılıyor. Güvenlik nedeniyle bu süreç sonlandırılmayacak.";
+                        LogReceived?.Invoke("server", msg, true);
+                    }
+                }
+            }
+            else
+            {
+                serverRunning = false;
+                _verifiedExternalServerPid = null;
+                if (prevServerConflict)
+                {
+                    LogReceived?.Invoke("server", $"Port {_serverPort} tekrar kullanılabilir durumda.", false);
+                }
+                else if (hadPrevServer && prevServerRunning == true)
+                {
+                    LogReceived?.Invoke("server", "Harici sunucu kapandı.", false);
+                }
+            }
 
+            _lastServerRunning = serverRunning;
+            _lastServerPortConflict = serverConflict;
+
+            if (forceNotify || prevServerRunning != serverRunning || prevServerConflict != serverConflict)
+            {
                 StatusChanged?.Invoke("server", serverRunning);
             }
 
+            bool? prevExpoRunning = _lastExpoRunning;
+            bool prevExpoConflict = _lastExpoPortConflict;
+
             bool expoManaged = IsAlive(_expoProcess);
-            bool expoRunning = expoManaged || IsPortListening(ExpoPort);
-            if (forceNotify || _lastExpoRunning != expoRunning)
+            bool expoRunning;
+            bool expoConflict = false;
+
+            if (expoManaged)
             {
-                bool hadPrev = _lastExpoRunning.HasValue;
-                _lastExpoRunning = expoRunning;
-
-                if (!expoManaged)
+                expoRunning = true;
+            }
+            else if (IsPortListening(ExpoPort))
+            {
+                expoRunning = false;
+                expoConflict = true;
+                if (!prevExpoConflict || forceNotify)
                 {
-                    if (expoRunning)
-                    {
-                        LogReceived?.Invoke("expo", $"Arka planda çalışan harici Expo algılandı (Port: {ExpoPort}).", false);
-                    }
-                    else if (hadPrev)
-                    {
-                        LogReceived?.Invoke("expo", "Harici Expo süreci kapandı.", false);
-                    }
+                    LogReceived?.Invoke("expo", $"Port çakışması: {ExpoPort} portu Studio tarafından başlatılmamış başka bir süreç tarafından kullanılıyor. Güvenlik nedeniyle bu süreç sonlandırılmayacak.", true);
                 }
+            }
+            else
+            {
+                expoRunning = false;
+                if (prevExpoConflict)
+                {
+                    LogReceived?.Invoke("expo", $"Port {ExpoPort} tekrar kullanılabilir durumda.", false);
+                }
+            }
 
+            _lastExpoRunning = expoRunning;
+            _lastExpoPortConflict = expoConflict;
+
+            if (forceNotify || prevExpoRunning != expoRunning || prevExpoConflict != expoConflict)
+            {
                 StatusChanged?.Invoke("expo", expoRunning);
             }
         }
 
-        public bool StartServer(string serverDir, int port)
+        public async Task<bool> StartServerAsync(string serverDir, int port)
         {
             _serverPort = port;
-            if (IsServerRunning)
+            if (IsAlive(_serverProcess))
             {
                 LogReceived?.Invoke("server", $"Sunucu zaten çalışıyor (Port: {port}).", false);
-                SyncExternalStates(port, forceNotify: true);
+                _lastServerRunning = true;
+                _lastServerPortConflict = false;
+                StatusChanged?.Invoke("server", true);
                 return true;
+            }
+
+            if (IsPortListening(port))
+            {
+                ServerIdentityResult identity = await _apiClient.VerifyServerIdentityAsync(port);
+                if (identity.IsIdentityVerified && identity.Pid.HasValue)
+                {
+                    _verifiedExternalServerPid = identity.Pid.Value;
+                    _lastServerRunning = true;
+                    _lastServerPortConflict = false;
+                    LogReceived?.Invoke("server", $"SirinduzDeckServer zaten çalışıyor (Port: {port}, PID: {identity.Pid.Value}).", false);
+                    StatusChanged?.Invoke("server", true);
+                    return true;
+                }
+
+                _verifiedExternalServerPid = null;
+                _lastServerRunning = false;
+                _lastServerPortConflict = true;
+                string conflictMsg = identity.IsSirinduzServer
+                    ? $"Port çakışması: {port} portundaki SirinduzDeckServer kimlik doğrulamasından geçemedi. Başlatma iptal edildi."
+                    : $"Port çakışması: {port} portu başka bir uygulama tarafından kullanılıyor (SirinduzDeckServer doğrulanamadı). Başka bir port seçin veya portu serbest bırakın.";
+                LogReceived?.Invoke("server", conflictMsg, true);
+                StatusChanged?.Invoke("server", false);
+                return false;
             }
 
             if (string.IsNullOrWhiteSpace(serverDir) || !File.Exists(Path.Combine(serverDir, "server.js")))
@@ -140,20 +248,36 @@ namespace SirinduzDeckStudio.Services
             string nodeExe = File.Exists(bundledNode) ? bundledNode : "node";
 
             LogReceived?.Invoke("server", $"{Path.GetFileName(nodeExe)} server.js başlatılıyor (Port: {port})...", false);
-            return StartProcess("server", serverDir, nodeExe, "server.js", new Dictionary<string, string>
+            bool started = StartProcess("server", serverDir, nodeExe, "server.js", new Dictionary<string, string>
             {
                 ["PORT"] = port.ToString()
             });
-
+            if (started)
+            {
+                _verifiedExternalServerPid = null;
+                _lastServerPortConflict = false;
+            }
+            return started;
         }
 
         public bool StartExpo(string mobileDir, bool clearCache)
         {
-            if (IsExpoRunning)
+            if (IsAlive(_expoProcess))
             {
                 LogReceived?.Invoke("expo", $"Expo zaten çalışıyor (Port: {ExpoPort}).", false);
-                SyncExternalStates(_serverPort, forceNotify: true);
+                _lastExpoRunning = true;
+                _lastExpoPortConflict = false;
+                StatusChanged?.Invoke("expo", true);
                 return true;
+            }
+
+            if (IsPortListening(ExpoPort))
+            {
+                _lastExpoRunning = false;
+                _lastExpoPortConflict = true;
+                LogReceived?.Invoke("expo", $"Port çakışması: {ExpoPort} portu başka bir süreç tarafından kullanılıyor. Güvenlik nedeniyle bu süreç sonlandırılmayacak; portu serbest bırakın.", true);
+                StatusChanged?.Invoke("expo", false);
+                return false;
             }
 
             if (string.IsNullOrWhiteSpace(mobileDir) || !File.Exists(Path.Combine(mobileDir, "package.json")))
@@ -164,37 +288,117 @@ namespace SirinduzDeckStudio.Services
 
             string command = clearCache ? "npx expo start -c" : "npx expo start";
             LogReceived?.Invoke("expo", $"{command} başlatılıyor...", false);
-            return StartProcess("expo", mobileDir, "cmd.exe", $"/c chcp 65001 >nul && {command}", null);
+            bool started = StartProcess("expo", mobileDir, "cmd.exe", $"/c chcp 65001 >nul && {command}", null);
+            if (started)
+            {
+                _lastExpoPortConflict = false;
+            }
+            return started;
         }
 
-        public void StopServer()
+        public async Task<bool> StopServerAsync()
         {
-            StopProcess("server", killExternal: true);
+            bool hadManaged = StopManagedProcess("server");
+
+            if (!IsPortListening(_serverPort))
+            {
+                _verifiedExternalServerPid = null;
+                _lastServerRunning = false;
+                _lastServerPortConflict = false;
+                if (hadManaged)
+                {
+                    LogReceived?.Invoke("server", "Süreç durduruldu.", false);
+                }
+                StatusChanged?.Invoke("server", false);
+                return true;
+            }
+
+            ServerIdentityResult identity = await _apiClient.VerifyServerIdentityAsync(_serverPort);
+            if (!identity.IsIdentityVerified || !identity.Pid.HasValue)
+            {
+                _verifiedExternalServerPid = null;
+                _lastServerRunning = false;
+                _lastServerPortConflict = true;
+                string msg = identity.IsSirinduzServer
+                    ? $"Port çakışması: {_serverPort} portundaki SirinduzDeckServer kimlik doğrulamasından geçemediği için sonlandırılmadı."
+                    : $"Port çakışması: {_serverPort} portundaki süreç SirinduzDeckServer olarak doğrulanamadığı için sonlandırılmadı.";
+                LogReceived?.Invoke("server", msg, true);
+                StatusChanged?.Invoke("server", false);
+                return false;
+            }
+
+            KillProcessTree(identity.Pid.Value);
+            for (int i = 0; i < 15 && IsPortListening(_serverPort); i++)
+            {
+                await Task.Delay(100);
+            }
+
+            bool stillListening = IsPortListening(_serverPort);
+            _verifiedExternalServerPid = stillListening ? identity.Pid.Value : null;
+            _lastServerRunning = stillListening;
+            _lastServerPortConflict = false;
+
+            LogReceived?.Invoke("server", stillListening ? "Süreç kapatılamadı." : "Süreç durduruldu.", stillListening);
+            StatusChanged?.Invoke("server", stillListening);
+            return !stillListening;
         }
 
-        public void StopExpo()
+        public bool StopExpo()
         {
-            StopProcess("expo", killExternal: true);
+            bool hadManaged = StopManagedProcess("expo");
+            if (!hadManaged && IsPortListening(ExpoPort))
+            {
+                _lastExpoRunning = false;
+                _lastExpoPortConflict = true;
+                LogReceived?.Invoke("expo", $"Port çakışması: {ExpoPort} portundaki süreç Studio tarafından başlatılmadığı için sonlandırılmadı.", true);
+                StatusChanged?.Invoke("expo", false);
+                return false;
+            }
+
+            bool stillAlive = IsAlive(_expoProcess);
+            bool portConflict = !stillAlive && IsPortListening(ExpoPort);
+            _lastExpoRunning = stillAlive;
+            _lastExpoPortConflict = portConflict;
+
+            if (hadManaged)
+            {
+                LogReceived?.Invoke("expo", stillAlive ? "Süreç kapatılamadı." : "Süreç durduruldu.", stillAlive);
+            }
+
+            StatusChanged?.Invoke("expo", stillAlive);
+            return !stillAlive && !portConflict;
         }
 
         public async Task RestartServerAsync(string serverDir, int port)
         {
-            StopServer();
+            _serverPort = port;
+            bool stopped = await StopServerAsync();
+            if (!stopped) return;
             await Task.Delay(500);
-            StartServer(serverDir, port);
+            await StartServerAsync(serverDir, port);
         }
 
         public async Task RestartExpoAsync(string mobileDir, bool clearCache)
         {
-            StopExpo();
+            if (!StopExpo()) return;
             await Task.Delay(500);
             StartExpo(mobileDir, clearCache);
         }
 
         public void StopAll()
         {
-            StopProcess("server", killExternal: false);
-            StopProcess("expo", killExternal: false);
+            if (StopManagedProcess("server"))
+            {
+                _verifiedExternalServerPid = null;
+                _lastServerRunning = false;
+                StatusChanged?.Invoke("server", false);
+            }
+
+            if (StopManagedProcess("expo"))
+            {
+                _lastExpoRunning = false;
+                StatusChanged?.Invoke("expo", false);
+            }
         }
 
         private bool StartProcess(string key, string workingDir, string fileName, string arguments, Dictionary<string, string>? envVars)
@@ -299,17 +503,23 @@ namespace SirinduzDeckStudio.Services
 
             if (wasActive)
             {
-                bool stillListening = key == "server" ? IsPortListening(_serverPort) : IsPortListening(ExpoPort);
-                if (key == "server") _lastServerRunning = stillListening;
-                else _lastExpoRunning = stillListening;
+                if (key == "server")
+                {
+                    _verifiedExternalServerPid = null;
+                    _lastServerRunning = false;
+                }
+                else
+                {
+                    _lastExpoRunning = false;
+                }
 
                 LogReceived?.Invoke(key, "Süreç sonlandı.", false);
-                StatusChanged?.Invoke(key, stillListening);
+                StatusChanged?.Invoke(key, false);
                 exitedProc.Dispose();
             }
         }
 
-        private void StopProcess(string key, bool killExternal)
+        private bool StopManagedProcess(string key)
         {
             Process? target;
             lock (_lock)
@@ -326,49 +536,33 @@ namespace SirinduzDeckStudio.Services
                 }
             }
 
-            bool hadManaged = target != null;
-            if (target != null)
+            if (target == null) return false;
+
+            try
             {
-                try
+                if (!target.HasExited)
                 {
-                    if (!target.HasExited)
+                    KillProcessTree(target.Id);
+                    if (!target.WaitForExit(1500) && !target.HasExited)
                     {
-                        KillProcessTree(target.Id);
-                        if (!target.WaitForExit(1500) && !target.HasExited)
-                        {
-                            target.Kill(entireProcessTree: true);
-                            target.WaitForExit(1500);
-                        }
+                        target.Kill(entireProcessTree: true);
+                        target.WaitForExit(1500);
                     }
                 }
-                catch (InvalidOperationException)
-                {
-                }
-                catch (Exception ex)
-                {
-                    LogReceived?.Invoke(key, $"Durdurma uyarısı: {ex.Message}", true);
-                }
-                finally
-                {
-                    target.Dispose();
-                }
             }
-
-            int targetPort = key == "server" ? _serverPort : ExpoPort;
-            if (hadManaged || killExternal)
+            catch (InvalidOperationException)
             {
-                KillNodeListeningOnPort(targetPort);
             }
-
-            if (hadManaged || killExternal)
+            catch (Exception ex)
             {
-                bool stillRunning = IsPortListening(targetPort);
-                if (key == "server") _lastServerRunning = stillRunning;
-                else _lastExpoRunning = stillRunning;
-
-                LogReceived?.Invoke(key, stillRunning ? "Süreç kapatılamadı." : "Süreç durduruldu.", stillRunning);
-                StatusChanged?.Invoke(key, stillRunning);
+                LogReceived?.Invoke(key, $"Durdurma uyarısı: {ex.Message}", true);
             }
+            finally
+            {
+                target.Dispose();
+            }
+
+            return true;
         }
 
         private static void KillProcessTree(int pid)
@@ -389,52 +583,6 @@ namespace SirinduzDeckStudio.Services
                 };
                 killer.Start();
                 killer.WaitForExit(2000);
-            }
-            catch
-            {
-            }
-        }
-
-        private static void KillNodeListeningOnPort(int port)
-        {
-            try
-            {
-                using Process netstat = new()
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "netstat.exe",
-                        Arguments = "-ano -p tcp",
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true
-                    }
-                };
-                netstat.Start();
-                string output = netstat.StandardOutput.ReadToEnd();
-                netstat.WaitForExit(2000);
-
-                string portSuffix = $":{port}";
-                foreach (string rawLine in output.Split('\n'))
-                {
-                    string[] parts = rawLine.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 5) continue;
-                    if (!parts[1].EndsWith(portSuffix, StringComparison.Ordinal)) continue;
-                    if (!parts[2].EndsWith(":0", StringComparison.Ordinal)) continue;
-                    if (!int.TryParse(parts[^1], out int pid) || pid <= 0) continue;
-
-                    try
-                    {
-                        using Process p = Process.GetProcessById(pid);
-                        if (p.ProcessName.Equals("node", StringComparison.OrdinalIgnoreCase))
-                        {
-                            KillProcessTree(pid);
-                        }
-                    }
-                    catch
-                    {
-                    }
-                }
             }
             catch
             {
@@ -466,6 +614,7 @@ namespace SirinduzDeckStudio.Services
         public void Dispose()
         {
             StopAll();
+            if (_ownsApiClient) _apiClient.Dispose();
         }
     }
 }

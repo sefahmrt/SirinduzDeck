@@ -16,19 +16,21 @@ namespace SirinduzDeckStudio
         public HomeEditorView HomeEditorView { get; private set; } = null!;
         public MacroStudioView MacroStudioView { get; private set; } = null!;
 
-        private readonly ProcessManager _processManager = new();
+        private readonly StudioApiClient _apiClient = new();
+        private readonly ProcessManager _processManager;
         private AppConfig _config = new();
         private string _localIp = "127.0.0.1";
         private bool _forceExit;
-        private readonly StudioApiClient _apiClient = new();
         private DeviceInfo? _selectedDevice;
         public DeviceInfo? SelectedDevice => _selectedDevice;
         private readonly System.Windows.Forms.Timer _statusPollTimer = new() { Interval = 2500 };
+        private bool _pollingStatus;
         private bool _refreshingDevices;
         private string _lastOnlineSignature = string.Empty;
 
         public MainForm()
         {
+            _processManager = new ProcessManager(_apiClient);
             InitializeComponent();
             Theme.EnableDoubleBuffer(pnlSidebar);
             Theme.EnableDoubleBuffer(pnlTopBar);
@@ -45,23 +47,51 @@ namespace SirinduzDeckStudio
             };
             btnNavLauncher.Click += async (_, _) =>
             {
-                SelectNav(btnNavLauncher, "Başlatıcı", LauncherView);
-                await LauncherView.EnsureWebViewAsync(_config.ServerProjectPath);
+                try
+                {
+                    SelectNav(btnNavLauncher, "Başlatıcı", LauncherView);
+                    await LauncherView.EnsureWebViewAsync(_config.ServerProjectPath);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Başlatıcı görünümü yüklenirken hata oluştu", ex);
+                }
             };
             btnNavHomeEditor.Click += async (_, _) =>
             {
-                SelectNav(btnNavHomeEditor, "Ana Sayfa", HomeEditorView);
-                await HomeEditorView.LoadContextAsync(_apiClient, _config.ServerProjectPath, _config.ServerPort, SelectedDevice);
+                try
+                {
+                    SelectNav(btnNavHomeEditor, "Ana Sayfa", HomeEditorView);
+                    await HomeEditorView.LoadContextAsync(_apiClient, _config.ServerProjectPath, _config.ServerPort, SelectedDevice);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Ana Sayfa düzenleyici yüklenirken hata oluştu", ex);
+                }
             };
             btnNavMacros.Click += async (_, _) =>
             {
-                SelectNav(btnNavMacros, "Makrolar", MacroStudioView);
-                await MacroStudioView.LoadContextAsync(_apiClient, _config.ServerProjectPath, _config.ServerPort, SelectedDevice);
+                try
+                {
+                    SelectNav(btnNavMacros, "Makrolar", MacroStudioView);
+                    await MacroStudioView.LoadContextAsync(_apiClient, _config.ServerProjectPath, _config.ServerPort, SelectedDevice);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Makro stüdyosu yüklenirken hata oluştu", ex);
+                }
             };
             btnNavSettings.Click += async (_, _) =>
             {
-                SelectNav(btnNavSettings, "Ayarlar", SettingsView);
-                await SettingsView.LoadContextAsync(_apiClient, _config.ServerProjectPath, _config.ServerPort, SelectedDevice);
+                try
+                {
+                    SelectNav(btnNavSettings, "Ayarlar", SettingsView);
+                    await SettingsView.LoadContextAsync(_apiClient, _config.ServerProjectPath, _config.ServerPort, SelectedDevice);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Ayarlar görünümü yüklenirken hata oluştu", ex);
+                }
             };
             miTrayShow.Click += (_, _) => ShowFromTray();
             miTrayExit.Click += MiTrayExit_Click;
@@ -117,20 +147,51 @@ namespace SirinduzDeckStudio
             trayIcon.Visible = true;
 
             SelectNav(btnNavLauncher, "Başlatıcı", LauncherView);
-            _processManager.SyncExternalStates(_config.ServerPort, forceNotify: true);
             _statusPollTimer.Tick += async (_, _) =>
             {
-                _processManager.SyncExternalStates(_config.ServerPort);
-                if (_processManager.IsServerRunning)
+                if (_pollingStatus || IsDisposed) return;
+                _pollingStatus = true;
+                try
                 {
-                    await RefreshDevicesAsync(forcePush: false);
+                    await _processManager.SyncExternalStatesAsync(_config.ServerPort);
+                    if (IsDisposed) return;
+                    if (_processManager.IsServerRunning)
+                    {
+                        await RefreshDevicesAsync(forcePush: false);
+                    }
+                    else
+                    {
+                        await ClearActiveDeviceAsync();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Durum yoklaması sırasında hata oluştu", ex);
+                }
+                finally
+                {
+                    _pollingStatus = false;
                 }
             };
             _statusPollTimer.Start();
 
-            if (_config.AutoStartServer)
+            _ = InitializeServerStateAsync();
+        }
+
+        private async Task InitializeServerStateAsync()
+        {
+            try
             {
-                _processManager.StartServer(_config.ServerProjectPath, _config.ServerPort);
+                await _processManager.SyncExternalStatesAsync(_config.ServerPort, forceNotify: true);
+                if (IsDisposed) return;
+                if (_config.AutoStartServer && !_processManager.IsServerRunning)
+                {
+                    await _processManager.StartServerAsync(_config.ServerProjectPath, _config.ServerPort);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogUiError("server", "Başlangıç durum kontrolü sırasında hata oluştu", ex);
             }
         }
 
@@ -162,19 +223,77 @@ namespace SirinduzDeckStudio
 
         private void WireEvents()
         {
-            LauncherView.ServerStartRequested += () => { if (LauncherView.IsServerRunning) _processManager.StopServer(); else _processManager.StartServer(_config.ServerProjectPath, _config.ServerPort); };
-            LauncherView.ServerRestartRequested += async () => await _processManager.RestartServerAsync(_config.ServerProjectPath, _config.ServerPort);
-            LauncherView.ExpoRestartRequested += async clearCache => await _processManager.RestartExpoAsync(_config.MobileProjectPath, clearCache);
-            LauncherView.ExpoStartRequested += clearCache => { if (LauncherView.IsExpoRunning) _processManager.StopExpo(); else _processManager.StartExpo(_config.MobileProjectPath, clearCache); };
+            LauncherView.ServerStartRequested += async () =>
+            {
+                try
+                {
+                    if (LauncherView.IsServerRunning) await _processManager.StopServerAsync();
+                    else await _processManager.StartServerAsync(_config.ServerProjectPath, _config.ServerPort);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Sunucu işlemi sırasında hata oluştu", ex);
+                }
+            };
+            LauncherView.ServerRestartRequested += async () =>
+            {
+                try
+                {
+                    await _processManager.RestartServerAsync(_config.ServerProjectPath, _config.ServerPort);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Sunucu yeniden başlatılırken hata oluştu", ex);
+                }
+            };
+            LauncherView.ExpoRestartRequested += async clearCache =>
+            {
+                try
+                {
+                    await _processManager.RestartExpoAsync(_config.MobileProjectPath, clearCache);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("expo", "Expo yeniden başlatılırken hata oluştu", ex);
+                }
+            };
+            LauncherView.ExpoStartRequested += clearCache =>
+            {
+                try
+                {
+                    if (LauncherView.IsExpoRunning) _processManager.StopExpo();
+                    else _processManager.StartExpo(_config.MobileProjectPath, clearCache);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("expo", "Expo işlemi sırasında hata oluştu", ex);
+                }
+            };
             LauncherView.OpenFolderRequested += tab => OpenProjectFolder(tab);
 
-            SettingsView.btnSaveSettings.Click += (_, _) =>
+            SettingsView.btnSaveSettings.Click += async (_, _) =>
             {
-                SettingsView.ApplyToConfig(_config);
-                _config.Save();
-                ApplyConfigToUi();
-                _processManager.SyncExternalStates(_config.ServerPort, forceNotify: true);
-                SettingsView.ShowSavedMessage("Ayarlar kaydedildi.");
+                try
+                {
+                    SettingsView.ApplyToConfig(_config);
+                    bool saved = _config.Save(out string? saveError);
+                    ApplyConfigToUi();
+                    await _processManager.SyncExternalStatesAsync(_config.ServerPort, forceNotify: true);
+                    if (saved)
+                    {
+                        SettingsView.ShowSavedMessage("Ayarlar kaydedildi.");
+                    }
+                    else
+                    {
+                        string detail = string.IsNullOrWhiteSpace(saveError) ? "Bilinmeyen disk hatası." : saveError;
+                        LauncherView.AppendLog("server", $"Ayarlar kaydedilemedi: {detail}", Theme.PillRedText);
+                        SettingsView.ShowSavedMessage("Ayarlar kaydedilemedi.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Ayarlar kaydedilirken hata oluştu", ex);
+                }
             };
 
             HomeEditorView.DevicesRefreshRequested += () => RefreshDevicesAsync(forcePush: true);
@@ -192,14 +311,22 @@ namespace SirinduzDeckStudio
                 if (tab == "server")
                 {
                     LauncherView.SetServerRunning(running);
-                    lblQuickServerStatus.Text = running ? "●  Sunucu: Çalışıyor" : "●  Sunucu: Kapalı";
-                    lblQuickServerStatus.ForeColor = running ? Theme.PillGreenText : Theme.TextMuted;
                     if (running)
                     {
-                        _ = Task.Delay(1200).ContinueWith(_ => RunOnUi(async () => await RefreshDevicesAsync(forcePush: true)));
+                        lblQuickServerStatus.Text = "●  Sunucu: Çalışıyor";
+                        lblQuickServerStatus.ForeColor = Theme.PillGreenText;
+                        _ = DelayedRefreshDevicesAsync();
+                    }
+                    else if (_processManager.HasServerPortConflict)
+                    {
+                        lblQuickServerStatus.Text = "●  Sunucu: Port Çakışması";
+                        lblQuickServerStatus.ForeColor = Theme.PillRedText;
+                        _ = ClearActiveDeviceAsync();
                     }
                     else
                     {
+                        lblQuickServerStatus.Text = "●  Sunucu: Kapalı";
+                        lblQuickServerStatus.ForeColor = Theme.TextMuted;
                         _ = ClearActiveDeviceAsync();
                     }
                 }
@@ -209,9 +336,19 @@ namespace SirinduzDeckStudio
                     if (running)
                     {
                         LauncherView.UpdateConnectionQr($"exp://{_localIp}:8081");
+                        lblQuickExpoStatus.Text = "●  Expo: Çalışıyor";
+                        lblQuickExpoStatus.ForeColor = Theme.PillGreenText;
                     }
-                    lblQuickExpoStatus.Text = running ? "●  Expo: Çalışıyor" : "●  Expo: Kapalı";
-                    lblQuickExpoStatus.ForeColor = running ? Theme.PillGreenText : Theme.TextMuted;
+                    else if (_processManager.HasExpoPortConflict)
+                    {
+                        lblQuickExpoStatus.Text = "●  Expo: Port Çakışması";
+                        lblQuickExpoStatus.ForeColor = Theme.PillRedText;
+                    }
+                    else
+                    {
+                        lblQuickExpoStatus.Text = "●  Expo: Kapalı";
+                        lblQuickExpoStatus.ForeColor = Theme.TextMuted;
+                    }
                 }
             });
 
@@ -222,8 +359,15 @@ namespace SirinduzDeckStudio
 
             btnRefreshDevices.Click += async (_, _) =>
             {
-                ContextGate.Invalidate();
-                await RefreshDevicesAsync(forcePush: true);
+                try
+                {
+                    ContextGate.Invalidate();
+                    await RefreshDevicesAsync(forcePush: true);
+                }
+                catch (Exception ex)
+                {
+                    LogUiError("server", "Cihaz listesi yenilenirken hata oluştu", ex);
+                }
             };
         }
 
@@ -256,8 +400,75 @@ namespace SirinduzDeckStudio
         private void RunOnUi(Action action)
         {
             if (IsDisposed || !IsHandleCreated) return;
-            if (InvokeRequired) BeginInvoke(action);
-            else action();
+            try
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (IsDisposed) return;
+                        try
+                        {
+                            action();
+                        }
+                        catch (Exception ex)
+                        {
+                            LogUiError("server", "Arayüz güncellemesi sırasında hata oluştu", ex);
+                        }
+                    }));
+                }
+                else
+                {
+                    action();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        private void LogUiError(string tab, string message, Exception ex)
+        {
+            try
+            {
+                if (IsDisposed || LauncherView == null || LauncherView.IsDisposed) return;
+                string detail = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                if (InvokeRequired)
+                {
+                    if (!IsHandleCreated) return;
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (!IsDisposed && LauncherView != null && !LauncherView.IsDisposed)
+                        {
+                            LauncherView.AppendLog(tab, $"{message}: {detail}", Theme.PillRedText);
+                        }
+                    }));
+                }
+                else
+                {
+                    LauncherView.AppendLog(tab, $"{message}: {detail}", Theme.PillRedText);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private async Task DelayedRefreshDevicesAsync()
+        {
+            try
+            {
+                await Task.Delay(1200);
+                if (IsDisposed) return;
+                await RefreshDevicesAsync(forcePush: true);
+            }
+            catch (Exception ex)
+            {
+                LogUiError("server", "Gecikmeli cihaz yenileme sırasında hata oluştu", ex);
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -365,12 +576,18 @@ namespace SirinduzDeckStudio
                 List<DeviceInfo> devices = await _apiClient.GetDevicesAsync(_config.ServerPort);
                 if (IsDisposed) return;
 
-                List<DeviceInfo> online = devices.Where(d => d.Online).ToList();
-                string signature = string.Join("|", online.Select(d => $"{d.DeviceId}:{d.Name}:{d.Platform}"));
+                List<DeviceInfo> online = devices
+                    .Where(d => d.Online)
+                    .OrderBy(d => d.DeviceId, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
 
                 if (online.Count > 0)
                 {
-                    _selectedDevice = online[0];
+                    string? currentSelectedId = _selectedDevice?.DeviceId;
+                    DeviceInfo? preserved = !string.IsNullOrWhiteSpace(currentSelectedId)
+                        ? online.FirstOrDefault(d => string.Equals(d.DeviceId, currentSelectedId, StringComparison.OrdinalIgnoreCase))
+                        : null;
+                    _selectedDevice = preserved ?? online[0];
                     lblActiveDevice.Text = string.Join(", ", online.Select(d => d.Name));
                     lblActiveDevice.ForeColor = Color.FromArgb(243, 244, 246);
                     lblDeviceDot.ForeColor = Theme.PillGreenText;
@@ -383,11 +600,18 @@ namespace SirinduzDeckStudio
                     lblDeviceDot.ForeColor = Theme.TextMuted;
                 }
 
+                string selectedId = _selectedDevice?.DeviceId ?? string.Empty;
+                string signature = $"{selectedId}::{string.Join("|", online.Select(d => $"{d.DeviceId}:{d.Name}:{d.Platform}"))}";
+
                 if (forcePush || !string.Equals(signature, _lastOnlineSignature, StringComparison.Ordinal))
                 {
                     _lastOnlineSignature = signature;
                     await UpdateEditorsAsync(SelectedDevice);
                 }
+            }
+            catch (Exception ex)
+            {
+                LogUiError("server", "Cihaz listesi alınırken hata oluştu", ex);
             }
             finally
             {
@@ -395,23 +619,44 @@ namespace SirinduzDeckStudio
             }
         }
 
+        private async Task SafeUpdateEditorAsync(Func<Task> updateAction, string editorName)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                await updateAction();
+            }
+            catch (Exception ex)
+            {
+                LogUiError("server", $"{editorName} güncellenirken hata oluştu", ex);
+            }
+        }
+
         private Task UpdateEditorsAsync(DeviceInfo? device) => Task.WhenAll(
-            HomeEditorView.UpdateActiveDeviceAsync(device, _config.ServerPort),
-            MacroStudioView.UpdateActiveDeviceAsync(device, _config.ServerPort),
-            SettingsView.UpdateActiveDeviceAsync(device, _config.ServerPort));
+            SafeUpdateEditorAsync(() => HomeEditorView.UpdateActiveDeviceAsync(device, _config.ServerPort), "Ana Sayfa düzenleyici"),
+            SafeUpdateEditorAsync(() => MacroStudioView.UpdateActiveDeviceAsync(device, _config.ServerPort), "Makro stüdyosu"),
+            SafeUpdateEditorAsync(() => SettingsView.UpdateActiveDeviceAsync(device, _config.ServerPort), "Ayarlar görünümü"));
 
         private async Task ClearActiveDeviceAsync()
         {
-            bool hadDevice = _selectedDevice != null || !string.IsNullOrEmpty(_lastOnlineSignature);
-            _selectedDevice = null;
-            _lastOnlineSignature = string.Empty;
-            lblActiveDevice.Text = "Cihaz Bekleniyor...";
-            lblActiveDevice.ForeColor = Theme.TextMuted;
-            lblDeviceDot.ForeColor = Theme.TextMuted;
-
-            if (hadDevice)
+            try
             {
-                await UpdateEditorsAsync(null);
+                if (IsDisposed) return;
+                bool hadDevice = _selectedDevice != null || !string.IsNullOrEmpty(_lastOnlineSignature);
+                _selectedDevice = null;
+                _lastOnlineSignature = string.Empty;
+                lblActiveDevice.Text = "Cihaz Bekleniyor...";
+                lblActiveDevice.ForeColor = Theme.TextMuted;
+                lblDeviceDot.ForeColor = Theme.TextMuted;
+
+                if (hadDevice)
+                {
+                    await UpdateEditorsAsync(null);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogUiError("server", "Aktif cihaz temizlenirken hata oluştu", ex);
             }
         }
     }

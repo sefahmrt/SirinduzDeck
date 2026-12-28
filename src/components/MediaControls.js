@@ -711,11 +711,19 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
   const p = useRef(new Animated.Value(0)).current;
   const thumb = useRef(new Animated.Value(0)).current;
   const clock = useRef({ pos: 0, at: Date.now(), playing: false, dur: 0, key: '' });
-  const drag = useRef({ active: false, startX: 0, t: 0, hold: 0 });
+  const drag = useRef({ active: false, startX: 0, t: 0, hold: 0, trackKey: '' });
   const widthRef = useRef(0);
   widthRef.current = width;
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
+  const currentTrackRef = useRef({ trackKey: '', position: 0, duration: 0, isPlaying: false, fetchedAt: Date.now() });
+  currentTrackRef.current = {
+    trackKey: trackKey ? String(trackKey) : String(duration || 0),
+    position: position || 0,
+    duration: duration || 0,
+    isPlaying: Boolean(isPlaying),
+    fetchedAt: fetchedAt || Date.now(),
+  };
 
   const nowPos = () => {
     const c = clock.current;
@@ -800,6 +808,19 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
     if (!d.active) return;
     d.active = false;
     showThumb(0);
+    const cur = currentTrackRef.current;
+    if (cur.trackKey !== d.trackKey) {
+      const c = clock.current;
+      c.pos = cur.position;
+      c.at = cur.fetchedAt;
+      c.dur = cur.duration;
+      c.playing = cur.isPlaying;
+      c.key = cur.trackKey;
+      d.hold = 0;
+      run();
+      setShown(Math.floor(nowPos()));
+      return;
+    }
     const c = clock.current;
     c.pos = d.t;
     c.at = Date.now();
@@ -820,6 +841,7 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
         if (t == null) return;
         d.active = true;
         d.t = t;
+        d.trackKey = currentTrackRef.current.trackKey;
         p.stopAnimation();
         p.setValue(t / clock.current.dur);
         setShown(Math.floor(t));

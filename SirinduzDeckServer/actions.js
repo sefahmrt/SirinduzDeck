@@ -2,8 +2,10 @@ const robot = require('robotjs');
 const { exec, execFile, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
+const audioMixer = require('./audioMixer');
 
 const MOUSE_STEP = 25;
 const SCROLL_STEP = 120;
@@ -14,7 +16,8 @@ const HOSTNAME = os.hostname();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const two = (n) => String(n).padStart(2, '0');
-const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const PS_SINGLE_QUOTES = /['\u2018\u2019\u201a\u201b]/g;
+const q = (s) => `'${String(s).replace(PS_SINGLE_QUOTES, '$&$&')}'`;
 
 const PS_HEAD =
   "$ProgressPreference='SilentlyContinue';try{[Console]::OutputEncoding=[System.Text.Encoding]::UTF8}catch{};";
@@ -40,12 +43,16 @@ function psRun(command) {
   if (child.stdin) child.stdin.end();
 }
 
-function psExec(command, timeout = 15000) {
+function psExec(command, timeout = 15000, extraEnv = null) {
   return new Promise((resolve, reject) => {
+    const opts = { windowsHide: true, timeout, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 };
+    if (extraEnv && typeof extraEnv === 'object') {
+      opts.env = { ...process.env, ...extraEnv };
+    }
     const child = execFile(
       'powershell.exe',
       psArgs(command),
-      { windowsHide: true, timeout, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
+      opts,
       (err, stdout, stderr) => {
         if (err) return reject(new Error(String(stderr || err.message).trim() || 'PowerShell hatası'));
         resolve(String(stdout).trim());
@@ -118,7 +125,11 @@ function validateTarget(raw) {
 async function openTarget(raw) {
   const { target, isUrl } = validateTarget(raw);
   try {
-    await psExec(`$ErrorActionPreference='Stop';Start-Process -FilePath ${q(target)}`, 15000);
+    await psExec(
+      "$ErrorActionPreference='Stop';Start-Process -FilePath $env:SIRINDUZ_OPEN_TARGET",
+      15000,
+      { SIRINDUZ_OPEN_TARGET: target }
+    );
     return isUrl ? 'Bağlantı açıldı' : 'Açıldı';
   } catch (e) {
     console.error('Hedef açılamadı:', e.message.slice(0, 300));
@@ -371,9 +382,35 @@ function getStats() {
   };
 }
 
-function execQuiet(cmd, timeout = 3000) {
+let nirCmdChecked = false;
+let nirCmdPath = null;
+
+function getNirCmdPath() {
+  if (nirCmdChecked) return nirCmdPath;
+  nirCmdChecked = true;
+  const candidates = [
+    path.join(__dirname, 'nircmd.exe'),
+    path.resolve('nircmd.exe'),
+  ];
+  const envPath = String(process.env.PATH || process.env.Path || '');
+  for (const dir of envPath.split(path.delimiter)) {
+    const trimmed = dir.trim().replace(/^"(.*)"$/, '$1');
+    if (trimmed) candidates.push(path.join(trimmed, 'nircmd.exe'));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        nirCmdPath = candidate;
+        return nirCmdPath;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+
+function execNirCmd(nirCmd, args, timeout = 3000) {
   return new Promise((resolve) => {
-    exec(cmd, { windowsHide: true, timeout }, (err) => {
+    execFile(nirCmd, args, { windowsHide: true, timeout }, (err) => {
       if (err) console.log('[ses] nircmd hatası:', String(err.message).trim().slice(0, 200));
       resolve(!err);
     });
@@ -384,37 +421,61 @@ let volRunning = false;
 let volNext = null;
 let volCallback = null;
 
-async function pumpVolume() {
-  if (volRunning) return;
+async function pumpVolume(nirCmd) {
+  if (volRunning) return true;
   volRunning = true;
+  let lastOk = true;
   try {
     while (volNext !== null) {
       const target = volNext;
       volNext = null;
-      await execQuiet(`nircmd.exe setsysvolume ${Math.round((target / 100) * 65535)}`);
-      if (target <= 0) {
-        await execQuiet('nircmd.exe mutesysvolume 1');
-      } else {
-        await execQuiet('nircmd.exe mutesysvolume 0');
-      }
+      const setOk = await execNirCmd(nirCmd, ['setsysvolume', String(Math.round((target / 100) * 65535))]);
+      const muteOk = await execNirCmd(nirCmd, ['mutesysvolume', target <= 0 ? '1' : '0']);
+      lastOk = setOk && muteOk;
     }
   } finally {
     volRunning = false;
   }
+  return lastOk;
 }
 
 async function volumeStep(delta) {
-  const n = Math.round((delta / 100) * 65535);
-  await execQuiet(`nircmd.exe changesysvolume ${n}`);
-  return 'Ses güncellendi';
+  const nirCmd = getNirCmdPath();
+  if (nirCmd) {
+    const n = Math.round((delta / 100) * 65535);
+    const ok = await execNirCmd(nirCmd, ['changesysvolume', String(n)]);
+    if (ok) return 'Ses güncellendi';
+  }
+  const state = await audioMixer.list();
+  const cur = state && state.master && Number.isFinite(state.master.volume) ? state.master.volume : 50;
+  const next = Math.max(0, Math.min(100, Math.round(cur + delta)));
+  const res = await audioMixer.setMaster({ volume: next, muted: next <= 0 });
+  const actual = res && res.master && Number.isFinite(res.master.volume) ? res.master.volume : next;
+  if (typeof volCallback === 'function') volCallback(actual);
+  return `Ses %${actual}`;
 }
 
 async function volumeSet(percent) {
   const p = Math.max(0, Math.min(100, Math.round(Number(percent))));
-  if (!Number.isFinite(p)) return;
+  if (!Number.isFinite(p)) {
+    throw new Error('Geçersiz ses seviyesi');
+  }
+  const nirCmd = getNirCmdPath();
+  if (!nirCmd) {
+    const res = await audioMixer.setMaster({ volume: p, muted: p <= 0 });
+    const actual = res && res.master && Number.isFinite(res.master.volume) ? res.master.volume : p;
+    if (typeof volCallback === 'function') volCallback(actual);
+    return `Ses %${actual}`;
+  }
   volNext = p;
   if (typeof volCallback === 'function') volCallback(p);
-  pumpVolume();
+  const ok = await pumpVolume(nirCmd);
+  if (!ok) {
+    const res = await audioMixer.setMaster({ volume: p, muted: p <= 0 });
+    const actual = res && res.master && Number.isFinite(res.master.volume) ? res.master.volume : p;
+    if (typeof volCallback === 'function') volCallback(actual);
+    return `Ses %${actual}`;
+  }
   return `Ses %${p}`;
 }
 
@@ -898,7 +959,7 @@ function startBackground() {
     }, 60000)
   );
   bgTimers.push(setInterval(sampleDisk, 120000));
-  console.log('[ses] NirCmd optimize altyapı hazır.');
+  console.log(getNirCmdPath() ? '[ses] NirCmd optimize altyapı hazır.' : '[ses] NirCmd bulunamadı, ses mikseri yedek modu aktif.');
 }
 
 function stopBackground() {
