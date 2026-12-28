@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Animated,
   FlatList,
   Platform,
   ScrollView,
@@ -12,7 +13,7 @@ import {
   useColorScheme,
 } from 'react-native';
 import { Pressable } from '../components/Press';
-import { GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
+import { LiquidGlassOverlay } from '../components/LiquidGlass';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { THEMES, THEME_IDS, buildTheme, getThemeDefaultAccent, isHex, useTheme } from '../themes/theme';
@@ -159,7 +160,7 @@ const Card = React.memo(function Card({ icon, title, children }) {
           <Text style={st.groupHeaderText}>{title}</Text>
         </View>
         <View style={st.card}>
-          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+          {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
           {children}
         </View>
       </View>
@@ -167,7 +168,7 @@ const Card = React.memo(function Card({ icon, title, children }) {
   }
   return (
     <View style={[st.card, (px || sp || kit || glassOn) && { overflow: 'hidden' }]}>
-      {glassOn && !px && !sp && !kit ? <GlassCardSheen radius={18} isDark={!isLight} /> : null}
+      {glassOn && !px && !sp && !kit ? <LiquidGlassOverlay radius={18} isDark={!isLight} variant="card" /> : null}
       {sp ? <SpiderTexture kind="card" seed={title} w={360} h={260} /> : null}
       {kit ? <SkinTexture kind="card" w={360} h={260} /> : null}
       {px ? <PixelTexture kind="dirt" seed={title} count={70} /> : null}
@@ -248,8 +249,190 @@ function Seg({ options, value, onChange, alignStart = false }) {
   );
 }
 
+function GlassToggle({ value, onChange, accent, isLight }) {
+  const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
+  const didMount = useRef(false);
+
+  useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      anim.setValue(value ? 1 : 0);
+      return;
+    }
+    Animated.spring(anim, {
+      toValue: value ? 1 : 0,
+      friction: 7,
+      tension: 190,
+      useNativeDriver: true,
+    }).start();
+  }, [value, anim]);
+
+  const thumbX = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 22],
+  });
+  const thumbScaleX = anim.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [1, 1.12, 1],
+  });
+  const onGlowOpacity = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 1],
+  });
+
+  return (
+    <Pressable
+      onPress={() => onChange(!value)}
+      hitSlop={6}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: Boolean(value) }}
+      style={[
+        gt.wrap,
+        value
+          ? {
+              shadowColor: accent,
+              shadowOpacity: isLight ? 0.38 : 0.72,
+              shadowRadius: 10,
+              shadowOffset: { width: 0, height: 0 },
+              elevation: 6,
+            }
+          : {
+              shadowColor: isLight ? '#0F172A' : '#000000',
+              shadowOpacity: isLight ? 0.08 : 0.28,
+              shadowRadius: 6,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 2,
+            },
+      ]}
+    >
+      <View
+        style={[
+          gt.track,
+          {
+            backgroundColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.10)',
+            borderColor: value
+              ? mixWhite(accent, 0.52)
+              : isLight
+                ? 'rgba(15,23,42,0.18)'
+                : 'rgba(255,255,255,0.22)',
+          },
+        ]}
+      >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              opacity: onGlowOpacity,
+              backgroundColor: withAlpha(accent, isLight ? 0.84 : 0.76),
+              borderRadius: 999,
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[
+              mixWhite(accent, 0.30),
+              withAlpha(accent, 0.10),
+              withAlpha(accent, 0.40),
+            ]}
+            locations={[0, 0.52, 1]}
+            start={{ x: 0.2, y: 0 }}
+            end={{ x: 0.8, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+        <LinearGradient
+          pointerEvents="none"
+          colors={
+            isLight
+              ? ['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']
+              : ['rgba(255,255,255,0.26)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)']
+          }
+          locations={[0, 0.45, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={gt.trackSheen}
+        />
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            gt.thumb,
+            {
+              transform: [{ translateX: thumbX }, { scaleX: thumbScaleX }],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={['#FFFFFF', '#F1F5F9', '#CBD5E1']}
+            locations={[0, 0.55, 1]}
+            start={{ x: 0.3, y: 0 }}
+            end={{ x: 0.7, y: 1 }}
+            style={gt.thumbFill}
+          />
+          <View style={gt.thumbHighlight} />
+        </Animated.View>
+      </View>
+    </Pressable>
+  );
+}
+
+const gt = StyleSheet.create({
+  wrap: {
+    width: 52,
+    height: 30,
+    borderRadius: 15,
+    justifyContent: 'center',
+  },
+  track: {
+    width: 52,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1.15,
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  trackSheen: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    height: 15,
+  },
+  thumb: {
+    position: 'absolute',
+    left: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 0.75,
+    borderColor: 'rgba(255,255,255,0.92)',
+    overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOpacity: 0.32,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  thumbFill: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  thumbHighlight: {
+    position: 'absolute',
+    top: 3,
+    left: 4,
+    width: 9,
+    height: 4.5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    transform: [{ rotate: '-26deg' }],
+  },
+});
+
 function Toggle({ value, onChange }) {
-  const { ACCENT, C } = React.useContext(SCtx);
+  const { ACCENT, C, glassOn, isLight } = React.useContext(SCtx);
+  if (glassOn) {
+    return <GlassToggle value={Boolean(value)} onChange={onChange} accent={ACCENT} isLight={isLight} />;
+  }
   return (
     <Switch
       value={value}
@@ -280,26 +463,14 @@ const ThemeTile = React.memo(function ThemeTile({ id, on, isLast, scheme, st, on
         style={[st.visualCardOuter, isLast && st.visualCardLast, on && st.visualCardOuterOn]}
       >
         <View style={[st.visualCardInner, on && st.visualCardInnerOn]}>
-          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
-          {glassOn && on ? (
-            <>
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(0,0,0,0)', withAlpha(ACCENT, isLight ? 0.13 : 0.25)]}
-                locations={[0.28, 1]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(255,255,255,0)', mixWhite(ACCENT, 0.72), 'rgba(255,255,255,0)']}
-                locations={[0, 0.5, 1]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={st.selectedTopRim}
-              />
-            </>
+          {glassOn ? (
+            <LiquidGlassOverlay
+              radius={20}
+              isDark={!isLight}
+              variant="card"
+              accentColor={on ? ACCENT : undefined}
+              active={on}
+            />
           ) : null}
           <View style={st.visualPreviewStage}>
             <View
@@ -391,7 +562,6 @@ const SettingsPage = React.memo(function SettingsPage({
   macrosCount = 0, onOpenMacroStudio, onStopMacro,
 }) {
   const { C, ACCENT, RED, shape, classicUi, isLight } = useTheme();
-  const glassOn = Boolean(C.isLiquidGlass);
   const scheme = useColorScheme();
   const r = useResponsive();
   const slim = r.width < 680;
@@ -399,6 +569,7 @@ const SettingsPage = React.memo(function SettingsPage({
   const px = !!(shape && shape.pixel);
   const sp = !!(shape && shape.skin === 'spider');
   const kit = !!(shape && isKit(shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !px && !sp && !kit);
   const R = (n) => (px ? 0 : n);
   const F = px ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' } : null;
 
@@ -460,22 +631,21 @@ const SettingsPage = React.memo(function SettingsPage({
           textTransform: 'uppercase',
         },
         card: {
-          backgroundColor: glassOn && !px && !sp && !kit
-            ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)')
+          backgroundColor: glassOn
+            ? (isLight ? 'rgba(255,255,255,0.30)' : 'rgba(14,18,28,0.30)')
             : C.card,
           borderRadius: classicUi ? 20 : R(18),
-          borderWidth: 1,
+          borderWidth: glassOn ? 0 : 1,
           borderColor: classicUi ? C.hairline : C.line,
           paddingHorizontal: classicUi ? 16 : r.isCompact ? 13 : 16,
           paddingTop: classicUi ? 2 : 12,
           paddingBottom: classicUi ? 2 : 6,
           marginBottom: classicUi ? 0 : 12,
           overflow: classicUi || glassOn ? 'hidden' : undefined,
-          ...(glassOn && !px && !sp && !kit
+          ...(glassOn
             ? {
-                ...getLiquidGlassBorder(!isLight),
                 shadowColor: isLight ? '#0F172A' : '#000000',
-                shadowOpacity: isLight ? 0.08 : 0.42,
+                shadowOpacity: isLight ? 0.08 : 0.36,
                 shadowRadius: 14,
                 shadowOffset: { width: 0, height: 6 },
                 elevation: 5,
@@ -582,8 +752,8 @@ const SettingsPage = React.memo(function SettingsPage({
         },
         carouselContent: {
           paddingHorizontal: 16,
-          paddingTop: 6,
-          paddingBottom: 14,
+          paddingTop: 10,
+          paddingBottom: 18,
           alignItems: 'stretch',
         },
         visualCardOuter: {
@@ -614,10 +784,10 @@ const SettingsPage = React.memo(function SettingsPage({
         visualCardOuterOn: glassOn
           ? {
               shadowColor: ACCENT,
-              shadowOpacity: isLight ? 0.38 : 0.78,
-              shadowRadius: 16,
+              shadowOpacity: isLight ? 0.44 : 0.88,
+              shadowRadius: 18,
               shadowOffset: { width: 0, height: 0 },
-              elevation: 10,
+              elevation: 12,
             }
           : {
               shadowColor: ACCENT,
@@ -629,20 +799,16 @@ const SettingsPage = React.memo(function SettingsPage({
         visualCardInner: {
           flex: 1,
           borderRadius: 20,
-          backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)') : C.card,
-          borderWidth: 1,
+          backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.30)' : 'rgba(14,18,28,0.32)') : C.card,
+          borderWidth: glassOn ? 0 : 1,
           borderColor: C.hairline,
           overflow: 'hidden',
-          ...(glassOn ? getLiquidGlassBorder(!isLight) : null),
         },
         visualCardInnerOn: glassOn
           ? {
-              borderWidth: 2,
-              borderColor: ACCENT,
-              borderTopColor: mixWhite(ACCENT, 0.48),
-              borderLeftColor: mixWhite(ACCENT, 0.26),
-              borderRightColor: withAlpha(ACCENT, 0.92),
-              borderBottomColor: mixWhite(ACCENT, 0.14),
+              borderWidth: 1.5,
+              borderColor: mixWhite(ACCENT, 0.48),
+              backgroundColor: withAlpha(ACCENT, isLight ? 0.16 : 0.22),
             }
           : {
               borderWidth: 2,
@@ -768,16 +934,16 @@ const SettingsPage = React.memo(function SettingsPage({
           paddingHorizontal: 9,
           paddingVertical: 3,
           borderRadius: 999,
-          backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.18 : 0.30) : C.subtleStrong,
+          backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.20 : 0.34) : C.subtleStrong,
           borderWidth: 1,
-          borderColor: glassOn ? mixWhite(ACCENT, 0.56) : C.hairline,
+          borderColor: glassOn ? mixWhite(ACCENT, 0.60) : C.hairline,
           ...(glassOn
             ? {
                 shadowColor: ACCENT,
-                shadowOpacity: isLight ? 0.26 : 0.65,
-                shadowRadius: 8,
+                shadowOpacity: isLight ? 0.34 : 0.78,
+                shadowRadius: 10,
                 shadowOffset: { width: 0, height: 0 },
-                elevation: 4,
+                elevation: 6,
               }
             : null),
         },
@@ -806,7 +972,7 @@ const SettingsPage = React.memo(function SettingsPage({
           height: 30,
           borderRadius: 15,
           marginLeft: 4,
-          borderWidth: 1.75,
+          borderWidth: 2,
           borderColor: 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
@@ -817,7 +983,17 @@ const SettingsPage = React.memo(function SettingsPage({
           borderRadius: 11,
           overflow: 'hidden',
           borderWidth: 1,
-          borderColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
+          borderColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.28)',
+        },
+        orbSpecularDot: {
+          position: 'absolute',
+          top: 2.5,
+          left: 3.5,
+          width: 7.5,
+          height: 4,
+          borderRadius: 3,
+          backgroundColor: 'rgba(255,255,255,0.78)',
+          transform: [{ rotate: '-28deg' }],
         },
         accentSectionHeader: {
           flexDirection: 'row',
@@ -855,16 +1031,15 @@ const SettingsPage = React.memo(function SettingsPage({
           marginRight: 8,
           marginBottom: 6,
           backgroundColor: glassOn
-            ? (isLight ? 'rgba(255,255,255,0.56)' : 'rgba(255,255,255,0.08)')
+            ? (isLight ? 'rgba(255,255,255,0.32)' : 'rgba(14,18,28,0.34)')
             : C.subtle,
-          borderWidth: 1,
+          borderWidth: glassOn ? 0 : 1,
           borderColor: classicUi ? C.hairline : C.line,
           overflow: glassOn ? 'hidden' : 'visible',
-          ...(glassOn ? getLiquidGlassBorder(!isLight) : null),
         },
         accentActionChipOn: {
           borderColor: ACCENT,
-          borderWidth: 1.5,
+          borderWidth: glassOn ? 0 : 1.5,
           backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.16 : 0.24) : C.accentSoft,
           ...(glassOn
             ? {
@@ -971,8 +1146,8 @@ const SettingsPage = React.memo(function SettingsPage({
         },
         tabBarIn: {
           paddingHorizontal: classicUi ? 16 : 12,
-          paddingTop: classicUi ? 10 : 8,
-          paddingBottom: classicUi ? 12 : 8,
+          paddingTop: classicUi ? 12 : 8,
+          paddingBottom: classicUi ? 14 : 8,
           alignItems: 'center',
         },
         tabBtn: {
@@ -983,16 +1158,15 @@ const SettingsPage = React.memo(function SettingsPage({
           borderRadius: classicUi || glassOn ? 999 : R(10),
           marginRight: 8,
           backgroundColor: glassOn
-            ? (isLight ? 'rgba(255,255,255,0.54)' : 'rgba(22,27,36,0.62)')
+            ? (isLight ? 'rgba(255,255,255,0.30)' : 'rgba(14,18,28,0.32)')
             : classicUi
               ? C.card
               : C.subtle,
-          borderWidth: classicUi || glassOn ? 1 : 0,
+          borderWidth: glassOn ? 0 : classicUi ? 1 : 0,
           borderColor: C.hairline,
           overflow: glassOn ? 'hidden' : 'visible',
           ...(glassOn
             ? {
-                ...getLiquidGlassBorder(!isLight),
                 shadowColor: isLight ? '#0F172A' : '#000000',
                 shadowOpacity: isLight ? 0.06 : 0.34,
                 shadowRadius: 10,
@@ -1002,24 +1176,16 @@ const SettingsPage = React.memo(function SettingsPage({
             : null),
         },
         tabBtnOn: {
-          backgroundColor: ACCENT,
-          borderColor: ACCENT,
-          ...(glassOn
-            ? {
-                borderWidth: 1.5,
-                borderTopColor: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.88)',
-                borderLeftColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.58)',
-                borderRightColor: ACCENT,
-                borderBottomColor: isLight ? ACCENT : 'rgba(255,255,255,0.42)',
-              }
-            : null),
+          backgroundColor: glassOn ? withAlpha(ACCENT, isLight ? 0.84 : 0.78) : ACCENT,
+          borderColor: glassOn ? mixWhite(ACCENT, 0.56) : ACCENT,
+          ...(glassOn ? { borderWidth: 1 } : null),
           ...(classicUi || glassOn
             ? {
                 shadowColor: ACCENT,
-                shadowOpacity: isLight ? 0.36 : 0.62,
-                shadowRadius: 14,
-                shadowOffset: { width: 0, height: 4 },
-                elevation: 8,
+                shadowOpacity: isLight ? 0.42 : 0.78,
+                shadowRadius: 16,
+                shadowOffset: { width: 0, height: 2 },
+                elevation: 10,
               }
             : null),
         },
@@ -1235,14 +1401,17 @@ const SettingsPage = React.memo(function SettingsPage({
               >
                 <View style={[st.colorOrbCore, { backgroundColor: c }]}>
                   {glassOn ? (
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={['rgba(255,255,255,0.70)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
-                      locations={[0, 0.45, 1]}
-                      start={{ x: 0.25, y: 0 }}
-                      end={{ x: 0.75, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
+                    <>
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(0,0,0,0.22)']}
+                        locations={[0, 0.48, 1]}
+                        start={{ x: 0.25, y: 0 }}
+                        end={{ x: 0.75, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      <View pointerEvents="none" style={st.orbSpecularDot} />
+                    </>
                   ) : null}
                 </View>
               </Pressable>
@@ -1275,14 +1444,17 @@ const SettingsPage = React.memo(function SettingsPage({
                 style={StyleSheet.absoluteFill}
               />
               {glassOn ? (
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
-                  locations={[0, 0.45, 1]}
-                  start={{ x: 0.25, y: 0 }}
-                  end={{ x: 0.75, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
+                <>
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(0,0,0,0.18)']}
+                    locations={[0, 0.48, 1]}
+                    start={{ x: 0.25, y: 0 }}
+                    end={{ x: 0.75, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <View pointerEvents="none" style={st.orbSpecularDot} />
+                </>
               ) : null}
             </View>
           </Pressable>
@@ -1341,7 +1513,15 @@ const SettingsPage = React.memo(function SettingsPage({
             onPress={resetThemeAccent}
             style={[st.accentActionChip, isUsingThemeDefault && st.accentActionChipOn]}
           >
-            {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+            {glassOn ? (
+              <LiquidGlassOverlay
+                radius={999}
+                isDark={!isLight}
+                variant="pill"
+                accentColor={isUsingThemeDefault ? ACCENT : undefined}
+                active={isUsingThemeDefault}
+              />
+            ) : null}
             <View style={[st.accentChipSwatch, { backgroundColor: themeDefaultAccent }]}>
               {glassOn ? (
                 <LinearGradient
@@ -1385,14 +1565,17 @@ const SettingsPage = React.memo(function SettingsPage({
               >
                 <View style={[st.colorOrbCore, { backgroundColor: c }]}>
                   {glassOn ? (
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={['rgba(255,255,255,0.70)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
-                      locations={[0, 0.45, 1]}
-                      start={{ x: 0.25, y: 0 }}
-                      end={{ x: 0.75, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
+                    <>
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(0,0,0,0.22)']}
+                        locations={[0, 0.48, 1]}
+                        start={{ x: 0.25, y: 0 }}
+                        end={{ x: 0.75, y: 1 }}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      <View pointerEvents="none" style={st.orbSpecularDot} />
+                    </>
                   ) : null}
                 </View>
               </Pressable>
@@ -1403,7 +1586,15 @@ const SettingsPage = React.memo(function SettingsPage({
             onPress={() => setPickerTarget('accent')}
             style={[st.accentActionChip, isCustomHexActive && st.accentActionChipOn]}
           >
-            {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+            {glassOn ? (
+              <LiquidGlassOverlay
+                radius={999}
+                isDark={!isLight}
+                variant="pill"
+                accentColor={isCustomHexActive ? ACCENT : undefined}
+                active={isCustomHexActive}
+              />
+            ) : null}
             <View style={st.accentChipSwatch}>
               <LinearGradient
                 colors={RAINBOW_COLORS}
@@ -1412,14 +1603,17 @@ const SettingsPage = React.memo(function SettingsPage({
                 style={StyleSheet.absoluteFill}
               />
               {glassOn ? (
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
-                  locations={[0, 0.45, 1]}
-                  start={{ x: 0.25, y: 0 }}
-                  end={{ x: 0.75, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
+                <>
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.68)', 'rgba(255,255,255,0.08)', 'rgba(0,0,0,0.18)']}
+                    locations={[0, 0.48, 1]}
+                    start={{ x: 0.25, y: 0 }}
+                    end={{ x: 0.75, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <View pointerEvents="none" style={st.orbSpecularDot} />
+                </>
               ) : null}
             </View>
             <Text style={[st.accentChipLabel, isCustomHexActive && { color: ACCENT }]}>Özel Renk</Text>
@@ -1437,27 +1631,14 @@ const SettingsPage = React.memo(function SettingsPage({
             const on = activeTab === x.k;
             return (
               <Pressable key={x.k} onPress={() => setTab(x.k)} style={[st.tabBtn, on && st.tabBtnOn]}>
-                {glassOn && on ? (
-                  <>
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
-                      locations={[0, 0.48, 1]}
-                      start={{ x: 0.5, y: 0 }}
-                      end={{ x: 0.5, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
-                      locations={[0, 0.5, 1]}
-                      start={{ x: 0, y: 0.5 }}
-                      end={{ x: 1, y: 0.5 }}
-                      style={{ position: 'absolute', top: 0, left: 10, right: 10, height: 1.5 }}
-                    />
-                  </>
-                ) : glassOn ? (
-                  <GlassCardSheen radius={999} isDark={!isLight} />
+                {glassOn ? (
+                  <LiquidGlassOverlay
+                    radius={999}
+                    isDark={!isLight}
+                    variant="pill"
+                    accentColor={on ? ACCENT : undefined}
+                    active={on}
+                  />
                 ) : null}
                 <Ionicons name={x.icon} size={15} color={on ? onAccentColor : C.sub} />
                 <Text style={[st.tabText, on && { color: onAccentColor }]}>{x.t}</Text>
@@ -1473,7 +1654,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   <Text style={st.groupHeaderText}>ARAYÜZ PROFİLİ</Text>
                 </View>
                 <View style={[st.card, { marginBottom: 12 }]}>
-                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
                   <Row
                     first
                     dotColor={ACCENT}
@@ -1500,26 +1681,14 @@ const SettingsPage = React.memo(function SettingsPage({
                         }}
                       >
                         <View style={[st.visualCardInner, on && st.visualCardInnerOn]}>
-                          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
-                          {glassOn && on ? (
-                            <>
-                              <LinearGradient
-                                pointerEvents="none"
-                                colors={['rgba(0,0,0,0)', withAlpha(ACCENT, isLight ? 0.13 : 0.25)]}
-                                locations={[0.28, 1]}
-                                start={{ x: 0.5, y: 0 }}
-                                end={{ x: 0.5, y: 1 }}
-                                style={StyleSheet.absoluteFill}
-                              />
-                              <LinearGradient
-                                pointerEvents="none"
-                                colors={['rgba(255,255,255,0)', mixWhite(ACCENT, 0.72), 'rgba(255,255,255,0)']}
-                                locations={[0, 0.5, 1]}
-                                start={{ x: 0, y: 0.5 }}
-                                end={{ x: 1, y: 0.5 }}
-                                style={st.selectedTopRim}
-                              />
-                            </>
+                          {glassOn ? (
+                            <LiquidGlassOverlay
+                              radius={20}
+                              isDark={!isLight}
+                              variant="card"
+                              accentColor={on ? ACCENT : undefined}
+                              active={on}
+                            />
                           ) : null}
                           <View style={st.visualPreviewStageCompact}>
                             <LayoutPreview pv={lp.pv} on={on} large />
@@ -1558,7 +1727,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   })}
                 </ScrollView>
                 <View style={st.card}>
-                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
                   <Row
                     first
                     dotColor="#a855f7"
@@ -1588,7 +1757,7 @@ const SettingsPage = React.memo(function SettingsPage({
                   <Text style={st.groupHeaderText}>DÜZEN PROFİLLERİ</Text>
                 </View>
                 <View style={[st.card, { marginBottom: 12 }]}>
-                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
                   <Row
                     first
                     dotColor="#22c55e"
@@ -1615,26 +1784,14 @@ const SettingsPage = React.memo(function SettingsPage({
                         }}
                       >
                         <View style={[st.visualCardInner, on && st.visualCardInnerOn]}>
-                          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
-                          {glassOn && on ? (
-                            <>
-                              <LinearGradient
-                                pointerEvents="none"
-                                colors={['rgba(0,0,0,0)', withAlpha(ACCENT, isLight ? 0.13 : 0.25)]}
-                                locations={[0.28, 1]}
-                                start={{ x: 0.5, y: 0 }}
-                                end={{ x: 0.5, y: 1 }}
-                                style={StyleSheet.absoluteFill}
-                              />
-                              <LinearGradient
-                                pointerEvents="none"
-                                colors={['rgba(255,255,255,0)', mixWhite(ACCENT, 0.72), 'rgba(255,255,255,0)']}
-                                locations={[0, 0.5, 1]}
-                                start={{ x: 0, y: 0.5 }}
-                                end={{ x: 1, y: 0.5 }}
-                                style={st.selectedTopRim}
-                              />
-                            </>
+                          {glassOn ? (
+                            <LiquidGlassOverlay
+                              radius={20}
+                              isDark={!isLight}
+                              variant="card"
+                              accentColor={on ? ACCENT : undefined}
+                              active={on}
+                            />
                           ) : null}
                           <View style={st.visualPreviewStageCompact}>
                             <View style={[st.profileVisualBox, on && { backgroundColor: C.accentSoft, borderColor: ACCENT }]}>
@@ -1830,7 +1987,7 @@ const SettingsPage = React.memo(function SettingsPage({
 
               <View style={st.groupWrap}>
                 <View style={st.card}>
-                  {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+                  {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
                   <Row
                     first
                     dotColor="#38bdf8"

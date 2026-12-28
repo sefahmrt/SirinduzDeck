@@ -4,15 +4,17 @@ import {
   Easing,
   Image,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MarqueeText } from './MarqueeText';
-import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
+import { LiquidGlassOverlay, LiquidGlassDroplet } from './LiquidGlass';
 import { useTheme, surface } from '../themes/theme';
 import { getAudioMixer, setAppAudio } from '../utils/api';
 import { useResponsive, clamp } from '../utils/responsive';
@@ -119,8 +121,18 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
     lastVol: app.volume,
   });
 
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const thumbSize = glassOn ? 22 : THUMB;
+  const capsuleRadius = classicUi ? 20 : Math.min(shape.card, 20);
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isLight
+        ? 'systemUltraThinMaterialLight'
+        : 'systemUltraThinMaterialDark'
+      : isLight
+        ? 'light'
+        : 'dark';
   const iconInfo = resolveAppIcon(app.processName, app.name, isLight, C.text);
   const clampedVol = Math.max(0, Math.min(100, Number(app.volume) || 0));
   const thumbTravel = Math.max(0, faderH - thumbSize);
@@ -135,18 +147,32 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
   };
 
   const glassFillColors = isLight
-    ? ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.98)']
-    : ['rgba(255,255,255,0.50)', 'rgba(255,255,255,0.82)', 'rgba(255,255,255,0.96)'];
-  const dropletSheenColors = isLight
-    ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0.84)', 'rgba(255,255,255,0.20)', 'rgba(255,255,255,0)'];
+    ? ['rgba(255,255,255,0.74)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,1)']
+    : ['rgba(255,255,255,0.48)', 'rgba(255,255,255,0.74)', 'rgba(255,255,255,0.94)', 'rgba(255,255,255,1)'];
 
   return (
     <View
       style={[styles.vertCapsule, capsuleStyle, { width: capsuleW }]}
       onStartShouldSetResponder={() => true}
     >
-      {glassOn ? <GlassCardSheen radius={classicUi ? 20 : Math.min(shape.card, 20)} isDark={!isLight} /> : null}
+      {glassOn ? (
+        <>
+          <BlurView
+            intensity={isLight ? 36 : 24}
+            tint={blurTint}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: isLight ? 'rgba(255,255,255,0.22)' : 'rgba(12,16,24,0.24)' },
+            ]}
+          />
+          <LiquidGlassOverlay radius={capsuleRadius} isDark={!isLight} variant="capsule" />
+        </>
+      ) : null}
       <Ionicons
         name="volume-high"
         size={18}
@@ -221,11 +247,11 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
           style={[
             styles.vertTrackBg,
             classicUi ? styles.vertTrackBgClassic : null,
-            { backgroundColor: C.track },
+            { backgroundColor: glassOn ? (isLight ? 'rgba(15,23,42,0.06)' : 'rgba(255,255,255,0.05)') : C.track },
             glassOn
               ? {
                   borderWidth: 1,
-                  borderColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
+                  borderColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
                 }
               : null,
           ]}
@@ -244,7 +270,7 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
               <LinearGradient
                 pointerEvents="none"
                 colors={glassFillColors}
-                locations={isLight ? [0, 1] : [0, 0.55, 1]}
+                locations={isLight ? [0, 0.6, 1] : [0, 0.48, 0.84, 1]}
                 start={{ x: 0.5, y: 1 }}
                 end={{ x: 0.5, y: 0 }}
                 style={StyleSheet.absoluteFill}
@@ -269,41 +295,11 @@ const VerticalAppCapsule = React.memo(function VerticalAppCapsule({
                     left: (TRACK_TOUCH_W - thumbSize) / 2,
                     backgroundColor: 'transparent',
                     borderWidth: 0,
-                    shadowColor: isLight ? '#0F172A' : '#000000',
-                    shadowOpacity: isLight ? 0.24 : 0.62,
-                    shadowRadius: 8,
-                    shadowOffset: { width: 0, height: 3 },
-                    elevation: 6,
                   }
                 : null,
             ]}
           >
-            {glassOn ? (
-              <View
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    borderRadius: thumbSize / 2,
-                    overflow: 'hidden',
-                    backgroundColor: isLight ? 'rgba(255,255,255,0.86)' : 'rgba(186,204,228,0.44)',
-                    borderWidth: 1.5,
-                    borderTopColor: 'rgba(255,255,255,0.98)',
-                    borderLeftColor: 'rgba(255,255,255,0.76)',
-                    borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.28)',
-                    borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.44)',
-                  },
-                ]}
-              >
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={dropletSheenColors}
-                  locations={[0, 0.45, 1]}
-                  start={{ x: 0.15, y: 0.05 }}
-                  end={{ x: 0.85, y: 0.95 }}
-                  style={StyleSheet.absoluteFill}
-                />
-              </View>
-            ) : null}
+            {glassOn ? <LiquidGlassDroplet size={thumbSize} isDark={!isLight} /> : null}
           </View>
         ) : null}
       </View>
@@ -365,8 +361,18 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
     lastVol: app.volume,
   });
 
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const thumbSize = glassOn ? 22 : THUMB;
+  const capsuleRadius = classicUi ? 20 : Math.min(shape.card, 20);
+  const blurTint =
+    Platform.OS === 'ios'
+      ? isLight
+        ? 'systemUltraThinMaterialLight'
+        : 'systemUltraThinMaterialDark'
+      : isLight
+        ? 'light'
+        : 'dark';
   const iconInfo = resolveAppIcon(app.processName, app.name, isLight, C.text);
   const clampedVol = Math.max(0, Math.min(100, Number(app.volume) || 0));
   const fillW = (clampedVol / 100) * trackW;
@@ -380,18 +386,32 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
   };
 
   const glassFillColors = isLight
-    ? ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.98)']
-    : ['rgba(255,255,255,0.50)', 'rgba(255,255,255,0.82)', 'rgba(255,255,255,0.96)'];
-  const dropletSheenColors = isLight
-    ? ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0.84)', 'rgba(255,255,255,0.20)', 'rgba(255,255,255,0)'];
+    ? ['rgba(255,255,255,0.74)', 'rgba(255,255,255,0.92)', 'rgba(255,255,255,1)']
+    : ['rgba(255,255,255,0.48)', 'rgba(255,255,255,0.74)', 'rgba(255,255,255,0.94)', 'rgba(255,255,255,1)'];
 
   return (
     <View
       style={[styles.horCapsule, classicUi ? styles.horCapsuleClassic : null, capsuleStyle]}
       onStartShouldSetResponder={() => true}
     >
-      {glassOn ? <GlassCardSheen radius={classicUi ? 20 : Math.min(shape.card, 20)} isDark={!isLight} /> : null}
+      {glassOn ? (
+        <>
+          <BlurView
+            intensity={isLight ? 36 : 24}
+            tint={blurTint}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { backgroundColor: isLight ? 'rgba(255,255,255,0.22)' : 'rgba(12,16,24,0.24)' },
+            ]}
+          />
+          <LiquidGlassOverlay radius={capsuleRadius} isDark={!isLight} variant="capsule" />
+        </>
+      ) : null}
       <Pressable
         onPress={() => onMuteToggle(app)}
         hitSlop={4}
@@ -495,11 +515,11 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
           style={[
             styles.horTrackBg,
             classicUi ? styles.horTrackBgClassic : null,
-            { backgroundColor: C.track },
+            { backgroundColor: glassOn ? (isLight ? 'rgba(15,23,42,0.06)' : 'rgba(255,255,255,0.05)') : C.track },
             glassOn
               ? {
                   borderWidth: 1,
-                  borderColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
+                  borderColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.22)',
                 }
               : null,
           ]}
@@ -518,7 +538,7 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
               <LinearGradient
                 pointerEvents="none"
                 colors={glassFillColors}
-                locations={isLight ? [0, 1] : [0, 0.55, 1]}
+                locations={isLight ? [0, 0.6, 1] : [0, 0.48, 0.84, 1]}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
                 style={StyleSheet.absoluteFill}
@@ -543,41 +563,11 @@ const HorizontalAppCapsule = React.memo(function HorizontalAppCapsule({
                     top: 6,
                     backgroundColor: 'transparent',
                     borderWidth: 0,
-                    shadowColor: isLight ? '#0F172A' : '#000000',
-                    shadowOpacity: isLight ? 0.24 : 0.62,
-                    shadowRadius: 8,
-                    shadowOffset: { width: 0, height: 3 },
-                    elevation: 6,
                   }
                 : null,
             ]}
           >
-            {glassOn ? (
-              <View
-                style={[
-                  StyleSheet.absoluteFill,
-                  {
-                    borderRadius: thumbSize / 2,
-                    overflow: 'hidden',
-                    backgroundColor: isLight ? 'rgba(255,255,255,0.86)' : 'rgba(186,204,228,0.44)',
-                    borderWidth: 1.5,
-                    borderTopColor: 'rgba(255,255,255,0.98)',
-                    borderLeftColor: 'rgba(255,255,255,0.76)',
-                    borderRightColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.28)',
-                    borderBottomColor: isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.44)',
-                  },
-                ]}
-              >
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={dropletSheenColors}
-                  locations={[0, 0.45, 1]}
-                  start={{ x: 0.15, y: 0.05 }}
-                  end={{ x: 0.85, y: 0.95 }}
-                  style={StyleSheet.absoluteFill}
-                />
-              </View>
-            ) : null}
+            {glassOn ? <LiquidGlassDroplet size={thumbSize} isDark={!isLight} /> : null}
           </View>
         ) : null}
       </View>
@@ -736,16 +726,17 @@ export default function AudioMixerBar({
     applyMixerResult(res);
   }, [applyMixerResult]);
 
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const capsuleStyle = useMemo(
     () => ({
-      backgroundColor: C.card,
+      backgroundColor: glassOn ? 'transparent' : C.card,
       ...surface(theme, classicUi ? 20 : Math.min(shape.card, 20)),
-      ...(classicUi ? { borderWidth: 1, borderColor: C.hairline } : null),
+      ...(classicUi && !glassOn ? { borderWidth: 1, borderColor: C.hairline } : null),
       ...(glassOn
         ? {
             overflow: 'hidden',
-            ...getLiquidGlassBorder(!isLight),
+            borderWidth: 0,
             shadowColor: isLight ? '#0F172A' : '#000000',
             shadowOpacity: isLight ? 0.12 : 0.46,
             shadowRadius: 16,

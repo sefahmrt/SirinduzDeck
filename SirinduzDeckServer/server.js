@@ -1954,7 +1954,13 @@ function prettySource(id) {
 }
 
 app.get('/media-info', (req, res) => {
+  refreshSpotifyPlaybackStateIfStale();
   const yt = getActiveYoutube();
+  const spotifyPlaybackFields = {
+    shuffleState: spotifyPlaybackState.shuffleState,
+    repeatState: spotifyPlaybackState.repeatState,
+    spotifyPlaybackControlsAvailable: spotifyPlaybackState.spotifyPlaybackControlsAvailable,
+  };
   if (!media.has) {
     return res.json({
       title: yt && yt.title ? yt.title : 'Medya Çalmıyor',
@@ -1965,6 +1971,7 @@ app.get('/media-info', (req, res) => {
       duration: yt ? yt.duration : 0,
       isPlaying: yt ? yt.playing : false,
       youtube: yt,
+      ...spotifyPlaybackFields,
     });
   }
   res.json({
@@ -1979,6 +1986,7 @@ app.get('/media-info', (req, res) => {
     duration: yt && yt.duration > 0 ? yt.duration : (media.dur || 0),
     isPlaying: yt ? yt.playing : !!media.playing,
     youtube: yt,
+    ...spotifyPlaybackFields,
   });
 });
 
@@ -2490,12 +2498,112 @@ const SPOTIFY_SCOPES = [
   'playlist-read-collaborative',
 ].join(' ');
 
+const VALID_REPEAT_STATES = new Set(['off', 'track', 'context']);
+const SPOTIFY_PLAYBACK_CACHE_TTL_MS = 3000;
+const SPOTIFY_PLAYBACK_RATE_LIMIT_BACKOFF_MS = 15000;
+
 let spotifyAuth = null;
 let tokenRefreshPromise = null;
 const SPOTIFY_STATE_TTL_MS = 10 * 60 * 1000;
 let pendingSpotifyState = null;
 const spotifyPlaylistCache = new Map();
 let spotifyPlaylistsListCache = { at: 0, data: null };
+let spotifyPlaybackState = {
+  shuffleState: false,
+  repeatState: 'off',
+  spotifyPlaybackControlsAvailable: false,
+  updatedAt: 0,
+  backoffUntil: 0,
+};
+let spotifyPlaybackInFlight = null;
+
+function applySpotifyPlaybackResponse(status, data) {
+  const now = Date.now();
+  if (status === 200 && data && typeof data === 'object') {
+    const rawRepeat = typeof data.repeat_state === 'string' ? data.repeat_state.trim().toLowerCase() : 'off';
+    spotifyPlaybackState.shuffleState = Boolean(data.shuffle_state);
+    spotifyPlaybackState.repeatState = VALID_REPEAT_STATES.has(rawRepeat) ? rawRepeat : 'off';
+    spotifyPlaybackState.spotifyPlaybackControlsAvailable = Boolean(data.device || data.item);
+    spotifyPlaybackState.updatedAt = now;
+    spotifyPlaybackState.backoffUntil = 0;
+    return;
+  }
+  if (status === 204) {
+    spotifyPlaybackState.shuffleState = false;
+    spotifyPlaybackState.repeatState = 'off';
+    spotifyPlaybackState.spotifyPlaybackControlsAvailable = false;
+    spotifyPlaybackState.updatedAt = now;
+    return;
+  }
+  if (status === 429) {
+    spotifyPlaybackState.backoffUntil = now + SPOTIFY_PLAYBACK_RATE_LIMIT_BACKOFF_MS;
+    spotifyPlaybackState.updatedAt = now;
+    return;
+  }
+  if (status === 401 || status === 403 || status === 404) {
+    spotifyPlaybackState.spotifyPlaybackControlsAvailable = false;
+    spotifyPlaybackState.updatedAt = now;
+  }
+}
+
+function refreshSpotifyPlaybackStateIfStale() {
+  if (!spotifyAuth || !spotifyAuth.refresh_token) {
+    spotifyPlaybackState.shuffleState = false;
+    spotifyPlaybackState.repeatState = 'off';
+    spotifyPlaybackState.spotifyPlaybackControlsAvailable = false;
+    return;
+  }
+  const now = Date.now();
+  if (spotifyPlaybackInFlight) return;
+  if (now < spotifyPlaybackState.backoffUntil) return;
+  if (spotifyPlaybackState.updatedAt && now - spotifyPlaybackState.updatedAt < SPOTIFY_PLAYBACK_CACHE_TTL_MS) return;
+
+  spotifyPlaybackInFlight = (async () => {
+    try {
+      const token = await getSpotifyToken();
+      const r = await spotifyRequest('GET', 'https://api.spotify.com/v1/me/player', null, null, token);
+      applySpotifyPlaybackResponse(r.status, r.data);
+    } catch (e) {
+      spotifyPlaybackState.updatedAt = Date.now();
+    } finally {
+      spotifyPlaybackInFlight = null;
+    }
+  })();
+}
+
+function sendSpotifyControlError(res, r, fallbackMessage) {
+  const apiMessage = r && r.data && r.data.error && r.data.error.message ? String(r.data.error.message) : '';
+  if (r.status === 403) {
+    return res.status(403).json({
+      ok: false,
+      status: 403,
+      error: apiMessage || 'Spotify Premium hesabı veya gerekli oynatma yetkisi bulunamadı.',
+    });
+  }
+  if (r.status === 404) {
+    spotifyPlaybackState.spotifyPlaybackControlsAvailable = false;
+    spotifyPlaybackState.updatedAt = Date.now();
+    return res.status(404).json({
+      ok: false,
+      status: 404,
+      error: apiMessage || 'Aktif Spotify cihazı bulunamadı.',
+    });
+  }
+  if (r.status === 429) {
+    spotifyPlaybackState.backoffUntil = Date.now() + SPOTIFY_PLAYBACK_RATE_LIMIT_BACKOFF_MS;
+    spotifyPlaybackState.updatedAt = Date.now();
+    return res.status(429).json({
+      ok: false,
+      status: 429,
+      error: apiMessage || 'Spotify istek sınırı aşıldı. Lütfen biraz sonra tekrar deneyin.',
+    });
+  }
+  return res.status(r.status >= 400 && r.status < 600 ? r.status : 502).json({
+    ok: false,
+    status: r.status || 502,
+    error: apiMessage || fallbackMessage,
+  });
+}
 
 try {
   const rawSp = JSON.parse(fs.readFileSync(SPOTIFY_TOKEN_FILE, 'utf8'));
@@ -2724,6 +2832,7 @@ app.get('/spotify/playlist', async (req, res) => {
       spotifyRequest('GET', 'https://api.spotify.com/v1/me/player/queue', null, null, token),
     ]);
 
+    applySpotifyPlaybackResponse(player.status, player.data);
     if (player.status !== 200 && player.status !== 204) {
       const message = (player.data && player.data.error && player.data.error.message) || `Spotify hatası (${player.status})`;
       return res.json({ status: 'error', message, tracks: [] });
@@ -2864,6 +2973,66 @@ app.post('/spotify/play', async (req, res) => {
   }
 });
 
+app.post('/spotify/shuffle', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let nextState;
+  if (body.state === undefined) {
+    nextState = !spotifyPlaybackState.shuffleState;
+  } else if (typeof body.state === 'boolean') {
+    nextState = body.state;
+  } else {
+    return res.status(400).json({ ok: false, error: 'Geçersiz karışık çalma durumu. Boolean bekleniyor.' });
+  }
+  try {
+    const token = await getSpotifyToken();
+    const r = await spotifyRequest(
+      'PUT',
+      `https://api.spotify.com/v1/me/player/shuffle?state=${nextState ? 'true' : 'false'}`,
+      null,
+      null,
+      token
+    );
+    if (r.status === 200 || r.status === 204) {
+      spotifyPlaybackState.shuffleState = nextState;
+      spotifyPlaybackState.spotifyPlaybackControlsAvailable = true;
+      spotifyPlaybackState.updatedAt = Date.now();
+      return res.json({ ok: true, shuffleState: nextState });
+    }
+    return sendSpotifyControlError(res, r, `Spotify karışık çalma ayarlanamadı (${r.status})`);
+  } catch (e) {
+    console.error('[spotify] karışık çalma hatası:', e && e.message ? e.message : e);
+    return res.status(503).json({ ok: false, error: e && e.message ? e.message : 'Karışık çalma değiştirilemedi' });
+  }
+});
+
+app.post('/spotify/repeat', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const nextState = typeof body.state === 'string' ? body.state.trim().toLowerCase() : '';
+  if (!VALID_REPEAT_STATES.has(nextState)) {
+    return res.status(400).json({ ok: false, error: 'Geçersiz tekrar modu. Geçerli değerler: off, track, context' });
+  }
+  try {
+    const token = await getSpotifyToken();
+    const r = await spotifyRequest(
+      'PUT',
+      `https://api.spotify.com/v1/me/player/repeat?state=${encodeURIComponent(nextState)}`,
+      null,
+      null,
+      token
+    );
+    if (r.status === 200 || r.status === 204) {
+      spotifyPlaybackState.repeatState = nextState;
+      spotifyPlaybackState.spotifyPlaybackControlsAvailable = true;
+      spotifyPlaybackState.updatedAt = Date.now();
+      return res.json({ ok: true, repeatState: nextState });
+    }
+    return sendSpotifyControlError(res, r, `Spotify tekrar modu ayarlanamadı (${r.status})`);
+  } catch (e) {
+    console.error('[spotify] tekrar modu hatası:', e && e.message ? e.message : e);
+    return res.status(503).json({ ok: false, error: e && e.message ? e.message : 'Tekrar modu değiştirilemedi' });
+  }
+});
+
 app.post('/spotify/skip', async (req, res) => {
   const direction = req.body && req.body.direction;
   if (direction !== 'next' && direction !== 'previous') {
@@ -2898,6 +3067,7 @@ app.get('/spotify/playlist/:id/tracks', async (req, res) => {
       spotifyRequest('GET', 'https://api.spotify.com/v1/me/player', null, null, token),
     ]);
 
+    applySpotifyPlaybackResponse(pb.status, pb.data);
     const contextName = (plMeta.status === 200 && plMeta.data && plMeta.data.name) || 'Çalma Listesi';
     const contextUri = (plMeta.status === 200 && plMeta.data && plMeta.data.uri) || `spotify:playlist:${plId}`;
     const currentUri = pb.status === 200 && pb.data && pb.data.item ? pb.data.item.uri : null;

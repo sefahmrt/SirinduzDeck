@@ -52,7 +52,7 @@ namespace SirinduzDeckStudio.Services
             }
 
             DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
-            for (int i = 0; i < 6 && dir != null; i++, dir = dir.Parent)
+            for (int i = 0; i < 8 && dir != null; i++, dir = dir.Parent)
             {
                 if (string.IsNullOrWhiteSpace(config.MobileProjectPath) && File.Exists(Path.Combine(dir.FullName, "package.json")) && File.Exists(Path.Combine(dir.FullName, "App.js")))
                 {

@@ -156,7 +156,10 @@
 
   if (webview) {
     webview.addEventListener('message', (event) => {
-      const msg = event.data;
+      let msg = event.data;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch { return; }
+      }
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'state') {
         applyState(msg);

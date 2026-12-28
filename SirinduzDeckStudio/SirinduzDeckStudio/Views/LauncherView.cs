@@ -21,6 +21,9 @@ namespace SirinduzDeckStudio.Views
         private string _activeTab = "server";
         private int _serverPort = 3000;
         private string _localIp = "127.0.0.1";
+        private string _serverDir = string.Empty;
+        private string _stdoutToken = string.Empty;
+        private string _stdoutTokenDir = string.Empty;
         private bool _serverRunning;
         private bool _expoRunning;
         private bool _developerMode = true;
@@ -65,6 +68,11 @@ namespace SirinduzDeckStudio.Views
             {
                 await (Task)Invoke(new Func<Task>(() => EnsureWebViewAsync(serverProjectPath)));
                 return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(serverProjectPath))
+            {
+                _serverDir = serverProjectPath;
             }
 
             if (_webReady && _webView.CoreWebView2 != null) return;
@@ -198,10 +206,14 @@ namespace SirinduzDeckStudio.Views
             }
         }
 
-        public void SetServerInfo(int port, string ip)
+        public void SetServerInfo(int port, string ip, string? serverDir = null)
         {
             _serverPort = port;
             _localIp = ip;
+            if (!string.IsNullOrWhiteSpace(serverDir))
+            {
+                _serverDir = serverDir;
+            }
             PushStateToWeb();
             PushServerQr();
         }
@@ -209,6 +221,11 @@ namespace SirinduzDeckStudio.Views
         public void SetServerRunning(bool running)
         {
             _serverRunning = running;
+            if (!running)
+            {
+                _stdoutToken = string.Empty;
+                _stdoutTokenDir = string.Empty;
+            }
             PushStateToWeb();
             PushServerQr();
             if (running)
@@ -282,6 +299,53 @@ namespace SirinduzDeckStudio.Views
                     color = colorHex
                 });
             }
+
+            if (isServer && TryCaptureServerTokenFromLog(message))
+            {
+                PushServerQr();
+            }
+        }
+
+        private bool TryCaptureServerTokenFromLog(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return false;
+            bool updated = false;
+
+            int tokenIdx = message.IndexOf("Sunucu tokenı", StringComparison.OrdinalIgnoreCase);
+            if (tokenIdx < 0) tokenIdx = message.IndexOf("Sunucu tokeni", StringComparison.OrdinalIgnoreCase);
+            if (tokenIdx >= 0)
+            {
+                int colonIdx = message.IndexOf(':', tokenIdx);
+                if (colonIdx >= 0 && colonIdx + 1 < message.Length)
+                {
+                    string candidate = message.Substring(colonIdx + 1).Trim();
+                    if (candidate.Length > 0 && !string.Equals(_stdoutToken, candidate, StringComparison.Ordinal))
+                    {
+                        _stdoutToken = candidate;
+                        updated = true;
+                    }
+                }
+            }
+
+            int fileIdx = message.IndexOf("Token dosyası:", StringComparison.OrdinalIgnoreCase);
+            int prefixLen = "Token dosyası:".Length;
+            if (fileIdx < 0)
+            {
+                fileIdx = message.IndexOf("Token dosyasi:", StringComparison.OrdinalIgnoreCase);
+                prefixLen = "Token dosyasi:".Length;
+            }
+            if (fileIdx >= 0)
+            {
+                string tokenPath = message.Substring(fileIdx + prefixLen).Trim().Trim('"', '\'');
+                string? dir = Path.GetDirectoryName(tokenPath);
+                if (!string.IsNullOrWhiteSpace(dir) && !string.Equals(_stdoutTokenDir, dir, StringComparison.OrdinalIgnoreCase))
+                {
+                    _stdoutTokenDir = dir;
+                    updated = true;
+                }
+            }
+
+            return updated;
         }
 
         private void ClearLog(string tab, bool notifyWeb)
@@ -314,7 +378,8 @@ namespace SirinduzDeckStudio.Views
         private void PushServerQr()
         {
             if (!_webReady) return;
-            (bool ok, string payload, string message) = Services.StudioApiClient.BuildPairingPayload(_localIp, _serverPort);
+            string effectiveServerDir = !string.IsNullOrWhiteSpace(_stdoutTokenDir) ? _stdoutTokenDir : _serverDir;
+            (bool ok, string payload, string message) = Services.StudioApiClient.BuildPairingPayload(_localIp, _serverPort, effectiveServerDir, _stdoutToken);
             string qr = string.Empty;
             if (ok)
             {

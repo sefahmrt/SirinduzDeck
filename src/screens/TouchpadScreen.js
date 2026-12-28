@@ -11,7 +11,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { Pressable } from '../components/Press';
-import { LiquidGlass, getLiquidGlassBorder } from '../components/LiquidGlass';
+import { LiquidGlass } from '../components/LiquidGlass';
 import { useTheme, surface } from '../themes/theme';
 import { useResponsive, clamp } from '../utils/responsive';
 import { buildApiUrl, fetchJson, withTokenQuery } from '../utils/api';
@@ -99,9 +99,10 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   const theme = useTheme();
   const { C, ACCENT, RED, shape, classicUi, isLight } = theme;
   const r = useResponsive();
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
-  const showSheen = glassOn && !shape.pixel;
+  const showSheen = glassOn;
 
   const [wsState, setWsState] = useState('idle');
 
@@ -809,9 +810,9 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
     };
   }, [wsState, connected, C.green, RED]);
 
-  const glassBtnTint = isDark ? 'rgba(16,22,34,0.46)' : 'rgba(255,255,255,0.62)';
-  const glassScrollTint = isDark ? 'rgba(12,18,28,0.52)' : 'rgba(255,255,255,0.68)';
-  const glassPadTint = isDark ? 'rgba(14,20,32,0.44)' : 'rgba(255,255,255,0.58)';
+  const glassBtnTint = isDark ? 'rgba(14,18,28,0.28)' : 'rgba(255,255,255,0.34)';
+  const glassScrollTint = isDark ? 'rgba(12,16,24,0.32)' : 'rgba(255,255,255,0.38)';
+  const glassPadTint = isDark ? 'rgba(12,16,24,0.24)' : 'rgba(255,255,255,0.30)';
 
   const renderClickButton = (side) => {
     const isLeft = side === 'left';
@@ -871,12 +872,12 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           {glassOn ? (
             <LiquidGlass
               radius={btnRadius}
+              variant="card"
               isDark={isDark}
               isInteractive
               rim={showSheen}
               tintColor={glassBtnTint}
               style={[ts.fullFlex, isLight ? ts.lightCardShadow : ts.darkGlassShadow]}
-              contentStyle={getLiquidGlassBorder(isDark)}
             >
               {activeOverlay}
             </LiquidGlass>
@@ -1125,12 +1126,12 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           {glassOn ? (
             <LiquidGlass
               radius={stripRadius}
+              variant="card"
               isDark={isDark}
               isInteractive
               rim={showSheen}
               tintColor={glassScrollTint}
               style={[ts.fullFlex, isLight ? ts.lightCardShadow : ts.darkGlassShadow]}
-              contentStyle={getLiquidGlassBorder(isDark)}
             >
               {scrollStripInner}
             </LiquidGlass>
@@ -1164,13 +1165,13 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
         {glassOn ? (
           <LiquidGlass
             radius={padRadius}
+            variant="card"
             isDark={isDark}
             isInteractive
             rim={showSheen}
-            intensity={isDark ? 64 : 74}
+            intensity={isDark ? 34 : 42}
             tintColor={glassPadTint}
             style={[ts.fullFlex, isLight ? ts.lightPadShadow : ts.darkPadShadow]}
-            contentStyle={getLiquidGlassBorder(isDark)}
           >
             {padInner}
           </LiquidGlass>

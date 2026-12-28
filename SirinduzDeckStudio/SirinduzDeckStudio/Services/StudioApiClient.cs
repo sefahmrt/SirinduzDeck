@@ -60,7 +60,7 @@ namespace SirinduzDeckStudio.Services
         private const string EnvFileName = ".env";
         private const string TokenFileName = "sirinduzdeck-token.txt";
         private string _token = string.Empty;
-        private bool _tokenResolved;
+        public string? ServerDir { get; set; }
 
         private static string ReadDotEnvToken(string serverDir)
         {
@@ -72,7 +72,7 @@ namespace SirinduzDeckStudio.Services
                 string fallbackToken = string.Empty;
                 foreach (string rawLine in File.ReadLines(envPath))
                 {
-                    string line = rawLine.Trim();
+                    string line = rawLine.Trim().TrimStart('\uFEFF');
                     if (line.Length == 0 || line.StartsWith('#')) continue;
                     int eqIdx = line.IndexOf('=');
                     if (eqIdx <= 0) continue;
@@ -95,16 +95,16 @@ namespace SirinduzDeckStudio.Services
             }
         }
 
-        private static string ReadTokenFile()
+        private static string ReadTokenFromDirectory(string serverDir)
         {
             try
             {
-                string serverDir = AppConfig.Load().ServerProjectPath;
-                if (string.IsNullOrWhiteSpace(serverDir)) return string.Empty;
+                if (string.IsNullOrWhiteSpace(serverDir) || !Directory.Exists(serverDir)) return string.Empty;
                 string fromEnv = ReadDotEnvToken(serverDir);
                 if (fromEnv.Length > 0) return fromEnv;
                 string path = Path.Combine(serverDir, TokenFileName);
-                return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
+                if (!File.Exists(path)) return string.Empty;
+                return File.ReadAllText(path).Trim().TrimStart('\uFEFF').Trim();
             }
             catch
             {
@@ -112,28 +112,89 @@ namespace SirinduzDeckStudio.Services
             }
         }
 
-        public static (bool Ok, string Payload, string Message) BuildPairingPayload(string lanIp, int port)
+        private static List<string> CollectCandidateServerDirs(string? preferredServerDir)
         {
-            string token = (Environment.GetEnvironmentVariable("SIRINDUZ_TOKEN") ?? string.Empty).Trim();
-            if (token.Length == 0) token = (Environment.GetEnvironmentVariable("TOKEN") ?? string.Empty).Trim();
-            if (token.Length == 0) token = ReadTokenFile();
-            if (token.Length == 0 || string.IsNullOrWhiteSpace(lanIp))
+            List<string> candidates = new();
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+            void AddCandidate(string? dir)
+            {
+                if (string.IsNullOrWhiteSpace(dir)) return;
+                try
+                {
+                    string full = Path.GetFullPath(dir.Trim());
+                    if (Directory.Exists(full) && seen.Add(full))
+                    {
+                        candidates.Add(full);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            AddCandidate(preferredServerDir);
+
+            try
+            {
+                AddCandidate(AppConfig.Load().ServerProjectPath);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                DirectoryInfo? dir = new DirectoryInfo(AppContext.BaseDirectory);
+                for (int i = 0; i < 10 && dir != null; i++, dir = dir.Parent)
+                {
+                    AddCandidate(Path.Combine(dir.FullName, "SirinduzDeckServer"));
+                    AddCandidate(Path.Combine(dir.FullName, "server"));
+                    AddCandidate(Path.Combine(dir.FullName, "SirinduzDeck", "SirinduzDeckServer"));
+                }
+            }
+            catch
+            {
+            }
+
+            return candidates;
+        }
+
+        public static string ResolveFreshToken(string? serverDir = null, string? fallbackToken = null)
+        {
+            string envToken = (Environment.GetEnvironmentVariable("SIRINDUZ_TOKEN") ?? string.Empty).Trim();
+            if (envToken.Length > 0) return envToken;
+
+            envToken = (Environment.GetEnvironmentVariable("TOKEN") ?? string.Empty).Trim();
+            if (envToken.Length > 0) return envToken;
+
+            foreach (string candidateDir in CollectCandidateServerDirs(serverDir))
+            {
+                string found = ReadTokenFromDirectory(candidateDir);
+                if (found.Length > 0) return found;
+            }
+
+            return (fallbackToken ?? string.Empty).Trim();
+        }
+
+        public static (bool Ok, string Payload, string Message) BuildPairingPayload(string lanIp, int port, string? serverDir = null, string? fallbackToken = null)
+        {
+            string token = ResolveFreshToken(serverDir, fallbackToken);
+            string ip = (lanIp ?? string.Empty).Trim();
+            if (token.Length == 0 || ip.Length == 0 || port <= 0)
             {
                 return (false, string.Empty, "QR kodu için önce sunucuyu başlatın.");
             }
-            string payload = $"sirinduzdeck://pair?url=http://{lanIp}:{port}&token={Uri.EscapeDataString(token)}";
+            string payload = $"sirinduzdeck://pair?url=http://{ip}:{port}&token={Uri.EscapeDataString(token)}";
             return (true, payload, string.Empty);
         }
 
         private string ResolveToken()
         {
-            if (_tokenResolved) return _token;
-            string token = (Environment.GetEnvironmentVariable("SIRINDUZ_TOKEN") ?? string.Empty).Trim();
-            if (token.Length == 0) token = (Environment.GetEnvironmentVariable("TOKEN") ?? string.Empty).Trim();
-            if (token.Length == 0) token = ReadTokenFile();
-            _token = token;
-            _tokenResolved = true;
-            return _token;
+            if (_token.Length > 0) return _token;
+            string token = ResolveFreshToken(ServerDir);
+            if (token.Length > 0) _token = token;
+            return token;
         }
 
         private async Task<HttpResponseMessage> SendWithTokenAsync(Func<HttpRequestMessage> factory)
@@ -141,7 +202,7 @@ namespace SirinduzDeckStudio.Services
             HttpResponseMessage res = await SendOnceAsync(factory, ResolveToken());
             if (res.StatusCode != System.Net.HttpStatusCode.Unauthorized) return res;
 
-            string fresh = ReadTokenFile();
+            string fresh = ResolveFreshToken(ServerDir);
             if (fresh.Length == 0 || fresh == _token) return res;
 
             _token = fresh;

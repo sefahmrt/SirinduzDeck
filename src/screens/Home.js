@@ -2,14 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   PanResponder,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { Pressable } from '../components/Press';
-import { GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
+import { LiquidGlassOverlay } from '../components/LiquidGlass';
 import { LinearGradient } from 'expo-linear-gradient';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, surface, fontOf } from '../themes/theme';
 import { PixelTexture } from '../themes/PixelBackground';
@@ -37,6 +39,103 @@ const noop = () => {};
 
 const slotsOverlap = (ax, ay, aw, ah, bx, by, bw, bh) =>
   ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+
+function parseHexColor(color) {
+  const raw = String(color || '').trim();
+  const m6 = /^#([0-9a-f]{6})$/i.exec(raw);
+  if (m6) {
+    const n = parseInt(m6[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const m3 = /^#([0-9a-f]{3})$/i.exec(raw);
+  if (m3) {
+    const s = m3[1];
+    return [parseInt(s[0] + s[0], 16), parseInt(s[1] + s[1], 16), parseInt(s[2] + s[2], 16)];
+  }
+  return null;
+}
+
+function relativeLuminance(r, g, b) {
+  const lin = (c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function rgbToHsl(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+  if (d !== 0) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case rn:
+        h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        break;
+      case gn:
+        h = (bn - rn) / d + 2;
+        break;
+      default:
+        h = (rn - gn) / d + 4;
+        break;
+    }
+    h /= 6;
+  }
+  return [h, s, l];
+}
+
+function hslToHex(h, s, l) {
+  const hue2rgb = (p, q, t) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  let r;
+  let g;
+  let b;
+  if (s === 0) {
+    r = l;
+    g = l;
+    b = l;
+  } else {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    r = hue2rgb(p, q, h + 1 / 3);
+    g = hue2rgb(p, q, h);
+    b = hue2rgb(p, q, h - 1 / 3);
+  }
+  const toHex = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function ensureReadableAccent(accent, isLightSurface) {
+  if (!isLightSurface) return accent;
+  const rgb = parseHexColor(accent);
+  if (!rgb) return accent;
+  if (relativeLuminance(rgb[0], rgb[1], rgb[2]) <= 0.22) return accent;
+  const [h, s, l0] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  let l = l0;
+  const richS = Math.min(1, s * 1.05);
+  let out = accent;
+  while (l > 0.14) {
+    l -= 0.03;
+    out = hslToHex(h, richS, l);
+    const c = parseHexColor(out);
+    if (c && relativeLuminance(c[0], c[1], c[2]) <= 0.20) break;
+  }
+  return out;
+}
 
 export function useWeather(cfg, enabled = true) {
   const [state, setState] = useState({ data: null, error: false, loading: true });
@@ -139,13 +238,13 @@ export function buildWidgetStyles(appTheme, uiScale) {
       ...surface(appTheme, classicUi ? 20 : shape.card),
       ...(C.isLiquidGlass && !hasBitmapTexture
         ? {
-            backgroundColor: isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.66)',
-            ...getLiquidGlassBorder(!isLight),
+            backgroundColor: isLight ? 'rgba(255,255,255,0.28)' : 'rgba(12,16,24,0.24)',
+            borderWidth: 0,
             shadowColor: isLight ? '#0F172A' : '#000000',
-            shadowOpacity: isLight ? 0.08 : 0.42,
-            shadowRadius: 14,
+            shadowOpacity: isLight ? 0.08 : 0.34,
+            shadowRadius: 16,
             shadowOffset: { width: 0, height: 6 },
-            elevation: 5,
+            elevation: 0,
           }
         : classicUi
           ? { borderWidth: 1, borderColor: C.hairline }
@@ -319,7 +418,13 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
   const appTheme = useTheme();
   const uiScale = useUiScale();
   const { C, RED, shape, isLight } = appTheme;
-  const effectiveAccent = (slot && slot.color) || appTheme.ACCENT;
+  const isLightSurface = Boolean(isLight || (C && C.isLight));
+  const hasBitmapTexture = Boolean(shape.pixel || shape.skin === 'spider' || isKit(shape.skin));
+  const rawAccent = (slot && slot.color) || appTheme.ACCENT;
+  const effectiveAccent = useMemo(
+    () => (C.isLiquidGlass && !hasBitmapTexture ? ensureReadableAccent(rawAccent, isLightSurface) : rawAccent),
+    [rawAccent, C.isLiquidGlass, hasBitmapTexture, isLightSurface]
+  );
   const widgetType = slot && slot.widgetType ? slot.widgetType : null;
   const cfg = slot && slot.widgetConfig && typeof slot.widgetConfig === 'object' ? slot.widgetConfig : {};
 
@@ -656,7 +761,21 @@ const DashWidget = React.memo(function DashWidget({
         {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
         {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
         {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
-        {showGlassSheen ? <GlassCardSheen radius={glassRadius} isDark={!isLight} /> : null}
+        {showGlassSheen ? (
+          <>
+            <BlurView
+              pointerEvents="none"
+              intensity={isLight ? 36 : 26}
+              tint={Platform.OS === 'ios' ? (isLight ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark') : isLight ? 'light' : 'dark'}
+              style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, overflow: 'hidden' }]}
+            />
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, backgroundColor: isLight ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.035)' }]}
+            />
+            <LiquidGlassOverlay radius={glassRadius} isDark={!isLight} variant="card" />
+          </>
+        ) : null}
         <View {...pan.panHandlers} pointerEvents={editing ? 'box-only' : 'auto'} style={{ flex: 1, padding: innerPad }}>
           {children}
         </View>
@@ -750,6 +869,7 @@ const Home = React.memo(function Home({
   const containerHeight = size.h;
   const isLand = containerWidth > containerHeight;
   const orientKey = isLand ? 'posLandscape' : 'posPortrait';
+  const topPad = isLand ? PAD : PAD + 22;
 
   const totalHalfCols = isLand
     ? containerWidth >= 1180
@@ -766,7 +886,7 @@ const Home = React.memo(function Home({
         : 4;
 
   const usableWidth = Math.max(120, containerWidth - PAD * 2);
-  const usableHeight = Math.max(120, containerHeight - PAD * 2);
+  const usableHeight = Math.max(120, containerHeight - topPad - PAD);
   const halfCellW = (usableWidth - (totalHalfCols - 1) * GAP) / totalHalfCols;
   const fitHalfH = usableHeight > 140 ? (usableHeight - 3 * GAP) / 4 : halfCellW;
   const halfCellH = isLand ? Math.min(halfCellW, Math.max(halfCellW * 0.78, fitHalfH)) : halfCellW;
@@ -774,7 +894,7 @@ const Home = React.memo(function Home({
   const slotToRect = useCallback(
     (gx, gy, gw, gh) => ({
       x: PAD + gx * (halfCellW + GAP),
-      y: PAD + gy * (halfCellH + GAP),
+      y: topPad + gy * (halfCellH + GAP),
       w: gw * halfCellW + (gw - 1) * GAP,
       h: gh * halfCellH + (gh - 1) * GAP,
       gx,
@@ -784,7 +904,7 @@ const Home = React.memo(function Home({
       wUnits: gw / 2,
       hUnits: gh / 2,
     }),
-    [PAD, GAP, halfCellW, halfCellH]
+    [PAD, topPad, GAP, halfCellW, halfCellH]
   );
 
   const savedPositions = settings.widgetPositions || (settings.widgets && settings.widgets.positions) || {};
@@ -814,11 +934,13 @@ const Home = React.memo(function Home({
     return rows;
   }, [maxHalfRows, autoArrange, ghost, editing]);
 
+  const miniVisible = isLand && hasTrack && !hidden.includes('media');
+  const miniBottomPad = miniVisible ? 82 : 0;
   const gridPixelH =
     effectiveHalfRows > 0
-      ? PAD * 2 + effectiveHalfRows * halfCellH + Math.max(0, effectiveHalfRows - 1) * GAP
-      : PAD * 2;
-  const extraBottom = editing ? 56 : gridPixelH > containerHeight + 2 ? 12 : 0;
+      ? topPad + PAD + effectiveHalfRows * halfCellH + Math.max(0, effectiveHalfRows - 1) * GAP
+      : topPad + PAD;
+  const extraBottom = editing ? 56 + miniBottomPad : gridPixelH + miniBottomPad > containerHeight + 2 ? 12 + miniBottomPad : miniBottomPad;
   const totalH = Math.max(containerHeight, Math.ceil(gridPixelH + extraBottom));
 
   const rectsRef = useRef(rects);
@@ -827,8 +949,8 @@ const Home = React.memo(function Home({
   slotsRef.current = slots;
   const localRef = useRef(local);
   localRef.current = local;
-  const gridMetaRef = useRef({ PAD, GAP, halfCellW, halfCellH, totalHalfCols, autoArrange, orientKey });
-  gridMetaRef.current = { PAD, GAP, halfCellW, halfCellH, totalHalfCols, autoArrange, orientKey };
+  const gridMetaRef = useRef({ PAD, topPad, GAP, halfCellW, halfCellH, totalHalfCols, autoArrange, orientKey });
+  gridMetaRef.current = { PAD, topPad, GAP, halfCellW, halfCellH, totalHalfCols, autoArrange, orientKey };
 
   const scrollRef = useRef(null);
   const viewRef = useRef(null);
@@ -935,7 +1057,7 @@ const Home = React.memo(function Home({
       const tlX = cx - curRect.w / 2;
       const tlY = cy - curRect.h / 2;
       const rawGx = Math.round((tlX - meta.PAD) / stepX);
-      const rawGy = Math.round((tlY - meta.PAD) / stepY);
+      const rawGy = Math.round((tlY - meta.topPad) / stepY);
       const clampedGx = Math.max(0, Math.min(meta.totalHalfCols - curSlot.gw, rawGx));
       const clampedGy = Math.max(0, rawGy);
 
@@ -1039,7 +1161,7 @@ const Home = React.memo(function Home({
       if (!meta.autoArrange && g) {
         targetRect = {
           x: meta.PAD + g.gx * (meta.halfCellW + meta.GAP),
-          y: meta.PAD + g.gy * (meta.halfCellH + meta.GAP),
+          y: meta.topPad + g.gy * (meta.halfCellH + meta.GAP),
           w: g.gw * meta.halfCellW + (g.gw - 1) * meta.GAP,
           h: g.gh * meta.halfCellH + (g.gh - 1) * meta.GAP,
         };
@@ -1254,13 +1376,18 @@ const Home = React.memo(function Home({
     );
   };
 
-  const themeBits = useMemo(() => ({ C, ACCENT, shape, isLight }), [C, ACCENT, shape, isLight]);
+  const isLightSurface = Boolean(isLight || (C && C.isLight));
+  const widgetAccent = useMemo(
+    () => (C.isLiquidGlass && !hasBitmapTexture ? ensureReadableAccent(ACCENT, isLightSurface) : ACCENT),
+    [ACCENT, C.isLiquidGlass, hasBitmapTexture, isLightSurface]
+  );
+  const themeBits = useMemo(() => ({ C, ACCENT: widgetAccent, shape, isLight }), [C, widgetAccent, shape, isLight]);
 
   const renderWidget = (id, r) =>
     renderLiveWidget(id, r, {
       st,
       C,
-      ACCENT,
+      ACCENT: widgetAccent,
       RED,
       shape,
       isLight,
@@ -1283,7 +1410,10 @@ const Home = React.memo(function Home({
       recents,
     });
 
-  const renderToolBtn = (label, icon, onPress, primary) => (
+  const renderToolBtn = (label, icon, onPress, primary) => {
+    const toolGlass = Boolean(C.isLiquidGlass && !primary && !hasBitmapTexture);
+    const primaryGlass = Boolean(C.isLiquidGlass && primary && !hasBitmapTexture);
+    return (
     <Pressable
       onPress={onPress}
       style={[
@@ -1295,14 +1425,41 @@ const Home = React.memo(function Home({
           height: 38,
           paddingHorizontal: 14,
         },
+        toolGlass && {
+          overflow: 'hidden',
+          borderWidth: 0,
+          backgroundColor: isLight ? 'rgba(255,255,255,0.28)' : 'rgba(12,16,24,0.24)',
+        },
+        primaryGlass && {
+          overflow: 'hidden',
+          borderWidth: 0,
+        },
       ]}
     >
+      {toolGlass ? (
+        <>
+          <BlurView
+            pointerEvents="none"
+            intensity={isLight ? 40 : 30}
+            tint={Platform.OS === 'ios' ? (isLight ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark') : isLight ? 'light' : 'dark'}
+            style={StyleSheet.absoluteFill}
+          />
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: isLight ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.04)' }]}
+          />
+          <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" />
+        </>
+      ) : primaryGlass ? (
+        <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" accentColor={ACCENT} active />
+      ) : null}
       {icon ? <Ionicons name={icon} size={15} color={primary ? C.onAccent : C.text} style={{ marginRight: 6 }} /> : null}
       <Text style={[eo.toolText, fontOf(shape), { color: primary ? C.onAccent : C.text, fontSize: 12.5 }]}>
         {label}
       </Text>
     </Pressable>
-  );
+    );
+  };
 
   const onLayout = useCallback((e) => {
     const nw = Math.round(e.nativeEvent.layout.width);
@@ -1346,7 +1503,7 @@ const Home = React.memo(function Home({
             scrollY.current = e.nativeEvent.contentOffset.y;
             if (dragUpdate.current) dragUpdate.current();
           }}
-          contentContainerStyle={{ height: totalH }}
+          contentContainerStyle={{ height: totalH, paddingBottom: miniBottomPad }}
         >
           {ghostFrame && (
             C.isLiquidGlass ? (

@@ -229,7 +229,8 @@ namespace SirinduzDeckStudio
 
         private void ApplyConfigToUi()
         {
-            LauncherView.SetServerInfo(_config.ServerPort, _localIp);
+            _apiClient.ServerDir = _config.ServerProjectPath;
+            LauncherView.SetServerInfo(_config.ServerPort, _localIp, _config.ServerProjectPath);
             LauncherView.SetDeveloperMode(_config.DeveloperMode);
             if (_processManager.IsExpoRunning && _config.DeveloperMode)
             {

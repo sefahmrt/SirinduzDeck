@@ -2,7 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Easing, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
-import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
+import {
+  LiquidGlassOverlay,
+  LiquidGlassCircleOverlay,
+  LiquidGlassDroplet,
+  getLiquidGlassBorder,
+} from './LiquidGlass';
 import { Ionicons } from '@expo/vector-icons';
 import { WORLD_CITIES } from '../data/settings';
 import { METRIC_MAP, readMetric, fmtUptime } from '../data/metrics';
@@ -70,7 +75,6 @@ const isDarkTheme = (C, isLight) => {
 
 export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, style, children }) {
   const glassWell = Boolean(isLiquidGlass);
-  const glintInset = Math.min(6, Math.max(3, Math.round(size * 0.14)));
   return (
     <View
       style={[
@@ -84,13 +88,8 @@ export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, 
           overflow: 'hidden',
         },
         glassWell && {
-          borderWidth: 1.25,
-          borderTopColor: 'rgba(255,255,255,0.72)',
-          borderLeftColor: withAlpha(color, 0.58),
-          borderRightColor: withAlpha(color, 0.34),
-          borderBottomColor: withAlpha(color, 0.52),
           shadowColor: color,
-          shadowOpacity: 0.5,
+          shadowOpacity: 0.45,
           shadowRadius: 10,
           shadowOffset: { width: 0, height: 3 },
           elevation: 5,
@@ -102,28 +101,13 @@ export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, 
         <>
           <LinearGradient
             pointerEvents="none"
-            colors={[withAlpha(color, 0.46), withAlpha(color, 0.16), withAlpha(color, 0.34)]}
+            colors={[withAlpha(color, 0.44), withAlpha(color, 0.14), withAlpha(color, 0.30)]}
             locations={[0, 0.52, 1]}
             start={{ x: 0.1, y: 0 }}
             end={{ x: 0.9, y: 1 }}
             style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
           />
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0.44)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']}
-            locations={[0, 0.44, 1]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.78)', 'rgba(255,255,255,0)']}
-            locations={[0, 0.5, 1]}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={{ position: 'absolute', top: 0, left: glintInset, right: glintInset, height: 1.5 }}
-          />
+          <LiquidGlassOverlay radius={radius} isDark variant="pill" accentColor={color} active />
         </>
       ) : null}
       {children}
@@ -386,33 +370,7 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
     const useCircle = !glassTile && shape.btn >= 0.45;
     const r = useCircle ? size / 2 : rad;
     const accentTint = primary ? ACCENT : null;
-    const fillColors = accentTint
-      ? dark
-        ? [withAlpha(accentTint, 0.46), withAlpha(accentTint, 0.24), 'rgba(14,20,34,0.44)', withAlpha(accentTint, 0.34)]
-        : ['rgba(255,255,255,0.92)', withAlpha(accentTint, 0.28), withAlpha(accentTint, 0.18), 'rgba(255,255,255,0.86)']
-      : dark
-        ? ['rgba(255,255,255,0.28)', 'rgba(180,205,235,0.13)', 'rgba(14,20,34,0.42)', 'rgba(255,255,255,0.20)']
-        : ['rgba(255,255,255,0.96)', 'rgba(232,240,252,0.72)', 'rgba(210,224,242,0.58)', 'rgba(255,255,255,0.88)'];
-    const sheenArc = dark
-      ? ['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0)']
-      : ['rgba(255,255,255,0.92)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)'];
-    const rim = dark
-      ? {
-          borderWidth: 1.25,
-          borderTopColor: accentTint ? 'rgba(255,255,255,0.74)' : 'rgba(255,255,255,0.62)',
-          borderLeftColor: accentTint ? withAlpha(accentTint, 0.56) : 'rgba(255,255,255,0.34)',
-          borderRightColor: accentTint ? withAlpha(accentTint, 0.30) : 'rgba(255,255,255,0.18)',
-          borderBottomColor: accentTint ? withAlpha(accentTint, 0.48) : 'rgba(255,255,255,0.34)',
-        }
-      : {
-          borderWidth: 1.25,
-          borderTopColor: '#FFFFFF',
-          borderLeftColor: 'rgba(255,255,255,0.90)',
-          borderRightColor: accentTint ? withAlpha(accentTint, 0.24) : 'rgba(15,23,42,0.12)',
-          borderBottomColor: accentTint ? withAlpha(accentTint, 0.32) : 'rgba(15,23,42,0.20)',
-        };
     const iconCol = primary ? (dark ? '#FFFFFF' : C.title) : color || C.title;
-    const inset = Math.max(4, Math.round(size * 0.14));
 
     return (
       <View style={{ alignItems: 'center', width: label ? '100%' : undefined }}>
@@ -424,7 +382,7 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
             height: size,
             borderRadius: r,
             shadowColor: accentTint || (dark ? '#000000' : '#0F172A'),
-            shadowOpacity: accentTint ? (dark ? 0.52 : 0.28) : dark ? 0.44 : 0.14,
+            shadowOpacity: accentTint ? (dark ? 0.46 : 0.24) : dark ? 0.36 : 0.14,
             shadowRadius: accentTint ? 12 : 8,
             shadowOffset: { width: 0, height: 4 },
             elevation: accentTint ? 6 : 4,
@@ -435,51 +393,36 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
           <View
             style={[
               StyleSheet.absoluteFill,
-              rim,
               {
                 borderRadius: r,
                 overflow: 'hidden',
                 justifyContent: 'center',
                 alignItems: 'center',
                 backgroundColor: accentTint
-                  ? withAlpha(accentTint, dark ? 0.24 : 0.18)
+                  ? withAlpha(accentTint, dark ? 0.28 : 0.20)
                   : dark
-                    ? 'rgba(20,28,44,0.34)'
-                    : 'rgba(255,255,255,0.58)',
+                    ? 'rgba(18,24,36,0.34)'
+                    : 'rgba(255,255,255,0.52)',
               },
             ]}
           >
-            <LinearGradient
-              pointerEvents="none"
-              colors={fillColors}
-              locations={[0, 0.34, 0.72, 1]}
-              start={{ x: 0.14, y: 0.06 }}
-              end={{ x: 0.86, y: 0.94 }}
-              style={StyleSheet.absoluteFill}
-            />
-            <LinearGradient
-              pointerEvents="none"
-              colors={sheenArc}
-              locations={[0, 0.55, 1]}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              style={{
-                position: 'absolute',
-                top: 1,
-                left: inset,
-                right: inset,
-                height: Math.round(size * 0.42),
-                borderRadius: r,
-              }}
-            />
-            <LinearGradient
-              pointerEvents="none"
-              colors={['rgba(255,255,255,0)', dark ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.96)', 'rgba(255,255,255,0)']}
-              locations={[0, 0.5, 1]}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={{ position: 'absolute', top: 0, left: inset, right: inset, height: 1.25 }}
-            />
+            {useCircle ? (
+              <LiquidGlassCircleOverlay
+                size={size}
+                isDark={dark}
+                primary={primary}
+                accentColor={accentTint || undefined}
+                active={Boolean(accentTint)}
+              />
+            ) : (
+              <LiquidGlassOverlay
+                radius={r}
+                isDark={dark}
+                variant="pill"
+                accentColor={accentTint || undefined}
+                active={Boolean(accentTint)}
+              />
+            )}
             {node || <Ionicons name={icon} size={Math.round(size * 0.46)} color={iconCol} />}
           </View>
         </Pressable>
@@ -1019,7 +962,7 @@ export const MoonWidget = React.memo(function MoonWidget({ w, h, st, C, isLight 
         }}
       >
         <MoonDisc size={d} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
-        <GlassCardSheen radius={d / 2} isDark={dark} />
+        <LiquidGlassCircleOverlay size={d} isDark={dark} />
       </View>
     ) : (
       <MoonDisc size={d} phase={mp.phase} lit={C.title} dark={C.subtleStrong} />
@@ -2168,9 +2111,6 @@ export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTra
       const fillColors = dark
         ? ['rgba(255,255,255,0.50)', 'rgba(255,255,255,0.82)', 'rgba(255,255,255,0.96)']
         : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.98)'];
-      const dropletSheen = dark
-        ? ['rgba(255,255,255,0.86)', 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0)']
-        : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)'];
       return (
         <View style={{ width: '100%', height: 16, justifyContent: 'center', marginTop, overflow: 'visible' }}>
           <View
@@ -2215,37 +2155,9 @@ export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTra
               marginLeft: -8,
               width: 16,
               height: 16,
-              borderRadius: 8,
-              shadowColor: dark ? '#000000' : '#0F172A',
-              shadowOpacity: dark ? 0.62 : 0.24,
-              shadowRadius: 6,
-              shadowOffset: { width: 0, height: 2 },
-              elevation: 5,
             }}
           >
-            <View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  borderRadius: 8,
-                  overflow: 'hidden',
-                  backgroundColor: dark ? 'rgba(186,204,228,0.48)' : 'rgba(255,255,255,0.88)',
-                  borderWidth: 1.25,
-                  borderTopColor: 'rgba(255,255,255,0.98)',
-                  borderLeftColor: 'rgba(255,255,255,0.78)',
-                  borderRightColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.16)',
-                  borderBottomColor: dark ? 'rgba(255,255,255,0.44)' : 'rgba(15,23,42,0.22)',
-                },
-              ]}
-            >
-              <LinearGradient
-                colors={dropletSheen}
-                locations={[0, 0.45, 1]}
-                start={{ x: 0.15, y: 0.05 }}
-                end={{ x: 0.85, y: 0.95 }}
-                style={StyleSheet.absoluteFill}
-              />
-            </View>
+            <LiquidGlassDroplet size={16} isDark={dark} />
           </View>
         </View>
       );

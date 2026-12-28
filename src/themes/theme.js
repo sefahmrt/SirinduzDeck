@@ -532,6 +532,7 @@ function enrichSurface(theme, classicUi = false, liquidGlass = false) {
   const tintRgb = theme.baseLineRgb || (isLight ? [15, 23, 42] : [255, 255, 255]);
 
   let surfaceOverrides = null;
+  const hasBitmapTexture = Boolean(theme.shape && (theme.shape.pixel || theme.shape.skin));
   if (isGlass) {
     const bgRgb = parseColorRgb(theme.C.bg) || (isLight ? [243, 245, 248] : [12, 16, 24]);
     const cardBase = parseColorRgb(theme.C.card) || bgRgb;
@@ -546,13 +547,22 @@ function enrichSurface(theme, classicUi = false, liquidGlass = false) {
         hairline: rgbaOf(tintRgb, 0.13),
         line: rgbaOf(tintRgb, 0.18),
       };
-    } else {
+    } else if (hasBitmapTexture) {
       surfaceOverrides = {
         card: rgbaOf(mixRgb(cardBase, [255, 255, 255], 0.09), 0.56),
         rail: rgbaOf(mixRgb(railBase, [255, 255, 255], 0.08), 0.62),
         key: rgbaOf(mixRgb(keyBase, [255, 255, 255], 0.11), 0.52),
         hairline: rgbaOf(tintRgb, 0.16),
         line: rgbaOf(tintRgb, 0.22),
+      };
+    } else {
+      const crystalSlate = [145, 175, 210];
+      surfaceOverrides = {
+        card: rgbaOf(mixRgb(cardBase, crystalSlate, 0.28), 0.44),
+        rail: rgbaOf(mixRgb(railBase, crystalSlate, 0.26), 0.46),
+        key: rgbaOf(mixRgb(keyBase, crystalSlate, 0.32), 0.42),
+        hairline: rgbaOf(tintRgb, 0.13),
+        line: rgbaOf(tintRgb, 0.17),
       };
     }
   }

@@ -16,7 +16,7 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
 import { Pressable } from '../components/Press';
-import { LiquidGlass, GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
+import { LiquidGlass, LiquidGlassOverlay, GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
 import { GlassIconWell } from '../components/widgets';
 import { useTheme, surface, fontOf } from '../themes/theme';
 import { DECK_GRID_PRESETS, WIDGET_MAP } from '../data/settings';
@@ -64,9 +64,10 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
   renderWidgetSlot,
 }) {
   const { C, ACCENT, RED, shape, classicUi, isLight } = theme;
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
-  const showSheen = glassOn && !shape.pixel;
+  const showSheen = glassOn;
   const font = fontOf(shape);
   const isWidget = slot.kind === 'widget';
   const widgetMeta = isWidget && slot.widgetType ? WIDGET_MAP[slot.widgetType] : null;
@@ -103,8 +104,8 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
   const glassTint = pressed
     ? withAlpha(slotColor, isDark ? 0.28 : 0.22)
     : isDark
-      ? 'rgba(18,24,38,0.52)'
-      : 'rgba(255,255,255,0.64)';
+      ? 'rgba(14,18,28,0.28)'
+      : 'rgba(255,255,255,0.34)';
 
   const editOverlays = editing ? (
     <>
@@ -270,10 +271,13 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
     return (
       <LiquidGlass
         radius={tileRadius}
+        variant="card"
         isDark={isDark}
         isInteractive={!editing && !isWidget}
         tintColor={glassTint}
         rim={showSheen}
+        accentColor={isHovered ? ACCENT : undefined}
+        active={isHovered}
         style={[
           StyleSheet.absoluteFill,
           isHovered && {
@@ -283,13 +287,6 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
             shadowOffset: { width: 0, height: 0 },
             elevation: 8,
           },
-        ]}
-        contentStyle={[
-          getLiquidGlassBorder(
-            isDark,
-            isHovered ? ACCENT : withAlpha(slotColor, isDark ? 0.34 : 0.22)
-          ),
-          isHovered && { borderColor: ACCENT, borderWidth: 1.75 },
         ]}
       >
         {innerContent}
@@ -745,9 +742,10 @@ const DeckPageSettingsModal = React.memo(function DeckPageSettingsModal({
   const theme = useTheme();
   const r = useResponsive();
   const { C, ACCENT, RED, shape, classicUi, isLight } = theme;
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
-  const showSheen = glassOn && !shape.pixel;
+  const showSheen = glassOn;
   const font = fontOf(shape);
 
   const [name, setName] = useState('');
@@ -1585,10 +1583,10 @@ const DeckScreen = React.memo(function DeckScreen({
 
   const topPillBg = glassOn
     ? isDark
-      ? 'rgba(255,255,255,0.10)'
-      : 'rgba(255,255,255,0.66)'
+      ? 'rgba(14,18,28,0.32)'
+      : 'rgba(255,255,255,0.34)'
     : C.subtle;
-  const topPillBorder = glassOn ? getLiquidGlassBorder(isDark) : { borderWidth: 1, borderColor: C.hairline };
+  const topPillBorder = glassOn ? { borderWidth: 0, overflow: 'hidden' } : { borderWidth: 1, borderColor: C.hairline };
 
   const chromeEditScale = useMemo(
     () =>
@@ -1662,6 +1660,7 @@ const DeckScreen = React.memo(function DeckScreen({
                 },
               ]}
             >
+              {glassOn && !shape.pixel ? <LiquidGlassOverlay radius={999} isDark={isDark} variant="pill" /> : null}
               <Text
                 style={[
                   ds.pageName,
@@ -1688,6 +1687,7 @@ const DeckScreen = React.memo(function DeckScreen({
                   topPillBorder,
                 ]}
               >
+                {glassOn && !shape.pixel ? <LiquidGlassOverlay radius={999} isDark={isDark} variant="pill" /> : null}
                 <Ionicons name="add" size={15} color={C.text} />
                 <Text style={[ds.actionPillText, font, { color: C.text }]}>Sayfa</Text>
               </Pressable>
@@ -1699,11 +1699,14 @@ const DeckScreen = React.memo(function DeckScreen({
                   ds.actionPill,
                   {
                     backgroundColor: ACCENT,
-                    borderWidth: glassOn ? 1.25 : 0,
-                    borderColor: glassOn ? 'rgba(255,255,255,0.45)' : 'transparent',
+                    borderWidth: 0,
+                    overflow: glassOn ? 'hidden' : 'visible',
                   },
                 ]}
               >
+                {glassOn && !shape.pixel ? (
+                  <LiquidGlassOverlay radius={999} isDark={isDark} variant="pill" accentColor={ACCENT} active />
+                ) : null}
                 <Ionicons name="checkmark" size={14} color={C.onAccent} />
                 <Text style={[ds.actionPillText, font, { color: C.onAccent }]}>Bitti</Text>
               </Pressable>
@@ -1716,6 +1719,7 @@ const DeckScreen = React.memo(function DeckScreen({
                 onPress={() => setPageModal('edit')}
                 style={[ds.metaChip, { backgroundColor: topPillBg }, topPillBorder]}
               >
+                {glassOn && !shape.pixel ? <LiquidGlassOverlay radius={999} isDark={isDark} variant="pill" /> : null}
                 <Ionicons name="grid-outline" size={13} color={ACCENT} />
                 <Text style={[ds.metaChipText, font, { color: C.text }]}>
                   Izgara {activePage.cols}×{activePage.rows}
@@ -1733,13 +1737,11 @@ const DeckScreen = React.memo(function DeckScreen({
           ) : null}
         </>
       ) : (
-        <>
-          <View style={[ds.topBarMinimal, { paddingHorizontal: panePadH }]}>
-            {typeof onToggleChrome === 'function' ? (
-              <Pressable style={StyleSheet.absoluteFill} onPress={onToggleChrome} />
-            ) : null}
-            {safePages.length > 0 ? renderPageDots() : null}
-          </View>
+        <View style={[ds.topBarMinimal, { paddingHorizontal: panePadH, minHeight: isPortrait ? 44 : 38 }]}>
+          {typeof onToggleChrome === 'function' ? (
+            <Pressable style={StyleSheet.absoluteFill} onPress={onToggleChrome} />
+          ) : null}
+          {safePages.length > 0 ? renderPageDots() : null}
 
           <Animated.View
             pointerEvents={chromeVisible ? 'auto' : 'none'}
@@ -1761,11 +1763,12 @@ const DeckScreen = React.memo(function DeckScreen({
                 topPillBorder,
               ]}
             >
+              {glassOn && !shape.pixel ? <LiquidGlassOverlay radius={999} isDark={isDark} variant="pill" /> : null}
               <Ionicons name="create-outline" size={14} color={C.text} />
               <Text style={[ds.actionPillText, font, { color: C.text }]}>Düzenle</Text>
             </Pressable>
           </Animated.View>
-        </>
+        </View>
       )}
 
       <View onLayout={handlePagerLayout} style={ds.gridStage}>
@@ -1857,11 +1860,13 @@ const ds = StyleSheet.create({
     justifyContent: 'center',
     paddingTop: 4,
     paddingBottom: 6,
-    minHeight: 16,
+    minHeight: 40,
+    position: 'relative',
   },
   floatingEditWrap: {
     position: 'absolute',
     top: 0,
+    bottom: 0,
     zIndex: 20,
     justifyContent: 'center',
   },

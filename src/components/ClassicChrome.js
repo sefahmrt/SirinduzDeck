@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable } from './Press';
-import { LiquidGlass, GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
+import { LiquidGlass, LiquidGlassOverlay } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
 
@@ -41,10 +40,11 @@ const BOTTOM_TABS = [
 export const ClassicHeader = React.memo(function ClassicHeader({
   connected, showBack, onBack, onSearch, searchActive, isHome, hideHomeDot, isMedia, isDeck, isMouse, onOpenList,
 }) {
-  const { C, ACCENT, RED, isLight } = useTheme();
+  const { C, ACCENT, RED, isLight, shape } = useTheme();
   const r = useResponsive();
   const compact = r.isShortLandscape || r.isCompact;
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const dotColor = connected ? C.green : RED;
   const dotGlow = connected ? 'rgba(48,209,88,0.28)' : 'rgba(255,69,58,0.28)';
 
@@ -100,8 +100,12 @@ export const ClassicHeader = React.memo(function ClassicHeader({
         ) : glassOn ? (
           <LiquidGlass
             radius={999}
+            variant="pill"
             isInteractive
             isDark={!isLight}
+            intensity={isLight ? 36 : 26}
+            tintColor={isLight ? 'rgba(255,255,255,0.28)' : 'rgba(12,16,24,0.24)'}
+            highlightTint={isLight ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.035)'}
             style={[cs.listPillGlass, isLight ? cs.lightPillShadow : cs.darkPillShadow]}
             contentStyle={cs.listPillGlassInner}
           >
@@ -112,8 +116,15 @@ export const ClassicHeader = React.memo(function ClassicHeader({
               accessibilityLabel="Çalma listesi"
               style={cs.listPillPress}
             >
-              <Ionicons name="list" size={16} color={C.title} />
-              <Text style={[cs.listPillText, { color: C.title }]} numberOfLines={1}>
+              <Ionicons name="list" size={16} color={isLight ? '#0F172A' : '#FFFFFF'} />
+              <Text
+                style={[
+                  cs.listPillText,
+                  { color: isLight ? '#0F172A' : '#FFFFFF' },
+                  !isLight && cs.glassTextShadow,
+                ]}
+                numberOfLines={1}
+              >
                 Liste
               </Text>
             </Pressable>
@@ -179,6 +190,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
           glassOn ? (
             <LiquidGlass
               radius={999}
+              variant="pill"
               isInteractive
               isDark={!isLight}
               style={[cs.backBtnGlass, isLight ? cs.lightPillShadow : cs.darkPillShadow]}
@@ -218,6 +230,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
         {glassOn ? (
           <LiquidGlass
             radius={999}
+            variant="pill"
             isDark={!isLight}
             style={[cs.statusPillGlass, isLight ? cs.lightPillShadow : cs.darkPillShadow]}
             contentStyle={cs.statusPillGlassInner}
@@ -243,13 +256,14 @@ export const ClassicHeader = React.memo(function ClassicHeader({
           glassOn ? (
             <LiquidGlass
               radius={999}
+              variant="pill"
               isInteractive
               isDark={!isLight}
-              tintColor={searchActive ? C.accentSoft : undefined}
+              accentColor={searchActive ? ACCENT : undefined}
+              active={Boolean(searchActive)}
               style={[
                 cs.searchIconGlass,
                 isLight ? cs.lightPillShadow : cs.darkPillShadow,
-                searchActive && { borderColor: ACCENT },
               ]}
               contentStyle={cs.glassCenter}
             >
@@ -288,7 +302,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
 });
 
 export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey, onSelect }) {
-  const { C, ACCENT, isLight } = useTheme();
+  const { C, ACCENT, isLight, shape } = useTheme();
   const r = useResponsive();
   const isControlRoute = !PRIMARY_KEYS.includes(activeKey);
   const activeIndex = useMemo(() => {
@@ -440,28 +454,10 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     extrapolate: 'clamp',
   });
 
-  const glassOn = Boolean(C.isLiquidGlass);
-  const dockBezelColors = isLight
-    ? ['rgba(255,255,255,0.95)', 'rgba(255,255,255,0.42)', 'rgba(15,23,42,0.08)', 'rgba(255,255,255,0.78)']
-    : ['rgba(255,255,255,0.42)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0.34)'];
-  const dockInnerTopSheen = isLight
-    ? ['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0)'];
-  const dockInnerBottomSheen = isLight
-    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.34)']
-    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.11)'];
-  const pillRimColors = isLight
-    ? ['rgba(255,255,255,1)', 'rgba(255,255,255,0.52)', 'rgba(15,23,42,0.08)', 'rgba(255,255,255,0.88)']
-    : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0.45)'];
-  const pillBodyColors = isLight
-    ? ['rgba(255,255,255,0.82)', 'rgba(255,255,255,0.48)', 'rgba(255,255,255,0.68)']
-    : ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0.10)'];
-  const pillDomeTopColors = isLight
-    ? ['rgba(255,255,255,0.64)', 'rgba(255,255,255,0.16)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0.24)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0)'];
-  const pillDomeBottomColors = isLight
-    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.44)']
-    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.03)', 'rgba(255,255,255,0.14)'];
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
+  const pillFrostedBase = isLight ? 'rgba(255,255,255,0.42)' : 'rgba(165,195,230,0.16)';
+  const pillInteriorTint = withAlpha(ACCENT, isLight ? 0.12 : 0.14);
 
   const pillSurfaceStyle = {
     backgroundColor: C.accentSoft,
@@ -470,11 +466,11 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
 
   const pillGlowStyle = glassOn
     ? {
-        shadowColor: isLight ? '#0F172A' : '#000000',
-        shadowOpacity: isLight ? 0.12 : 0.34,
-        shadowRadius: isLight ? 8 : 10,
-        shadowOffset: { width: 0, height: 3 },
-        elevation: 5,
+        shadowColor: ACCENT,
+        shadowOpacity: isLight ? 0.14 : 0.24,
+        shadowRadius: isLight ? 7 : 10,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 4,
       }
     : null;
 
@@ -497,50 +493,19 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
           ]}
         >
           {glassOn ? (
-            <LinearGradient
-              pointerEvents="none"
-              colors={pillRimColors}
-              locations={[0, 0.34, 0.68, 1]}
-              start={{ x: 0.08, y: 0 }}
-              end={{ x: 0.92, y: 1 }}
-              style={cs.bottomActivePillBezel}
-            >
-              <View style={cs.bottomActivePillGlassBody}>
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={pillBodyColors}
-                  locations={[0, 0.5, 1]}
-                  start={{ x: 0.1, y: 0 }}
-                  end={{ x: 0.9, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-                <View
-                  pointerEvents="none"
-                  style={[
-                    StyleSheet.absoluteFill,
-                    { backgroundColor: withAlpha(ACCENT, isLight ? 0.06 : 0.07) },
-                  ]}
-                />
-                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={pillDomeTopColors}
-                    locations={[0, 0.24, 0.52]}
-                    start={{ x: 0.04, y: 0 }}
-                    end={{ x: 0.44, y: 0.56 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={pillDomeBottomColors}
-                    locations={[0.52, 0.78, 1]}
-                    start={{ x: 0.56, y: 0.46 }}
-                    end={{ x: 0.96, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-                </Animated.View>
-              </View>
-            </LinearGradient>
+            <View style={cs.bottomActivePillGlassBody}>
+              <View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { backgroundColor: pillFrostedBase }]}
+              />
+              <View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { backgroundColor: pillInteriorTint }]}
+              />
+              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
+                <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" accentColor={ACCENT} active />
+              </Animated.View>
+            </View>
           ) : (
             <View style={[cs.bottomActivePillInner, pillSurfaceStyle]} />
           )}
@@ -618,42 +583,19 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         isLight ? cs.lightGlassDockShadow : cs.darkGlassDockShadow,
       ]}
     >
-      <LinearGradient
-        colors={dockBezelColors}
-        locations={[0, 0.34, 0.68, 1]}
-        start={{ x: 0.06, y: 0 }}
-        end={{ x: 0.94, y: 1 }}
-        style={cs.bottomBarGlassBezel}
+      <LiquidGlass
+        radius={999}
+        variant="capsule"
+        isInteractive
+        isDark={!isLight}
+        intensity={isLight ? 38 : 34}
+        tintColor={isLight ? 'rgba(255,255,255,0.28)' : 'rgba(18,26,40,0.42)'}
+        highlightTint={isLight ? 'rgba(255,255,255,0.10)' : 'rgba(145,175,210,0.13)'}
+        style={cs.bottomBarGlassSurface}
+        contentStyle={cs.bottomBarGlassInner}
       >
-        <LiquidGlass
-          radius={999}
-          isInteractive
-          isDark={!isLight}
-          rim={false}
-          intensity={isLight ? 68 : 58}
-          tintColor={isLight ? 'rgba(255,255,255,0.42)' : 'rgba(18,24,38,0.24)'}
-          style={cs.bottomBarGlassSurface}
-          contentStyle={cs.bottomBarGlassInner}
-        >
-          <LinearGradient
-            pointerEvents="none"
-            colors={dockInnerTopSheen}
-            locations={[0, 0.36, 0.72]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0.55, y: 0.95 }}
-            style={[StyleSheet.absoluteFill, cs.pillRadius]}
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={dockInnerBottomSheen}
-            locations={[0.35, 0.72, 1]}
-            start={{ x: 0.45, y: 0.05 }}
-            end={{ x: 1, y: 1 }}
-            style={[StyleSheet.absoluteFill, cs.pillRadius]}
-          />
-          {trackContent}
-        </LiquidGlass>
-      </LinearGradient>
+        {trackContent}
+      </LiquidGlass>
     </View>
   );
 });
@@ -670,7 +612,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   activeDeckPageId,
   onSelectDeckPage,
 }) {
-  const { C, ACCENT, RED, isLight } = useTheme();
+  const { C, ACCENT, RED, isLight, shape } = useTheme();
   const r = useResponsive();
   const tightH = r.isShortLandscape || r.height <= 430;
   const sideW = railLabels ? 202 : 76;
@@ -868,25 +810,13 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     extrapolate: 'clamp',
   });
 
-  const glassOn = Boolean(C.isLiquidGlass);
-  const sidePillColors = isLight
-    ? ['rgba(255,255,255,0.94)', withAlpha(ACCENT, 0.14), 'rgba(255,255,255,0.68)']
-    : ['rgba(255,255,255,0.28)', withAlpha(ACCENT, 0.18), 'rgba(255,255,255,0.16)'];
-  const sideTopGlint = isLight
-    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,1)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.84)', 'rgba(255,255,255,0.32)', 'rgba(255,255,255,0)'];
-  const sideBottomGlint = isLight
-    ? ['rgba(255,255,255,0)', 'rgba(255,255,255,0.75)', 'rgba(255,255,255,0)']
-    : ['rgba(255,255,255,0)', 'rgba(255,255,255,0.38)', 'rgba(255,255,255,0)'];
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
 
   const sidePillSurface = glassOn
     ? {
-        backgroundColor: isLight ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.12)',
-        borderWidth: 1.5,
-        borderTopColor: isLight ? 'rgba(255,255,255,1)' : 'rgba(255,255,255,0.72)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.44)',
-        borderRightColor: isLight ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.22)',
-        borderBottomColor: isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.34)',
+        backgroundColor: withAlpha(ACCENT, isLight ? 0.16 : 0.22),
+        borderWidth: 0,
       }
     : {
         backgroundColor: C.accentSoft,
@@ -895,8 +825,8 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
 
   const sidePillGlow = glassOn
     ? {
-        shadowColor: isLight ? ACCENT : '#FFFFFF',
-        shadowOpacity: isLight ? 0.16 : 0.22,
+        shadowColor: ACCENT,
+        shadowOpacity: isLight ? 0.16 : 0.34,
         shadowRadius: 10,
         shadowOffset: { width: 0, height: 2 },
         elevation: 4,
@@ -1043,30 +973,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
               <View style={[cs.sideActivePillInner, sidePillSurface]}>
                 {glassOn ? (
                   <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={sidePillColors}
-                      locations={[0, 0.48, 1]}
-                      start={{ x: 0.12, y: 0 }}
-                      end={{ x: 0.88, y: 1 }}
-                      style={StyleSheet.absoluteFill}
-                    />
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={sideTopGlint}
-                      locations={isLight ? [0, 0.5, 1] : [0, 0.35, 0.68, 1]}
-                      start={{ x: 0, y: 0.5 }}
-                      end={{ x: 1, y: 0.5 }}
-                      style={cs.sidePillTopGlint}
-                    />
-                    <LinearGradient
-                      pointerEvents="none"
-                      colors={sideBottomGlint}
-                      locations={[0, 0.5, 1]}
-                      start={{ x: 0, y: 0.5 }}
-                      end={{ x: 1, y: 0.5 }}
-                      style={cs.sidePillBottomGlint}
-                    />
+                    <LiquidGlassOverlay radius={16} isDark={!isLight} variant="lens" accentColor={ACCENT} active />
                   </Animated.View>
                 ) : null}
               </View>
@@ -1142,10 +1049,12 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
 
   return (
     <LiquidGlass
-      radius={28}
+      radius={26}
+      variant="capsule"
       isDark={!isLight}
-      intensity={isLight ? 78 : 72}
-      tintColor={isLight ? 'rgba(255,255,255,0.52)' : 'rgba(12,18,30,0.40)'}
+      intensity={isLight ? 38 : 26}
+      tintColor={isLight ? 'rgba(255,255,255,0.28)' : 'rgba(12,16,24,0.26)'}
+      highlightTint={isLight ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.035)'}
       style={[
         cs.sidebar,
         tightH && cs.sidebarTight,
@@ -1162,8 +1071,9 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
 export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
   categories, activeKey, onSelect, onNewTab,
 }) {
-  const { C, ACCENT, isLight } = useTheme();
-  const glassOn = Boolean(C.isLiquidGlass);
+  const { C, ACCENT, isLight, shape } = useTheme();
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const items = useMemo(
     () => [
       { key: 'controls_hub', title: 'Tümü', icon: 'apps-outline' },
@@ -1172,18 +1082,6 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
     ],
     [categories]
   );
-
-  const inactiveGlassBorder = glassOn ? getLiquidGlassBorder(!isLight) : null;
-
-  const activeGlassBorder = glassOn
-    ? {
-        borderWidth: 1.5,
-        borderTopColor: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.88)',
-        borderLeftColor: isLight ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.58)',
-        borderRightColor: withAlpha(ACCENT, 0.85),
-        borderBottomColor: isLight ? withAlpha(ACCENT, 0.72) : 'rgba(255,255,255,0.42)',
-      }
-    : null;
 
   const keyExtractor = useCallback((item) => item.key, []);
   const renderItem = useCallback(
@@ -1204,36 +1102,25 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
             ],
             {
               backgroundColor: active
-                ? ACCENT
+                ? glassOn
+                  ? withAlpha(ACCENT, isLight ? 0.82 : 0.72)
+                  : ACCENT
                 : glassOn
-                  ? (isLight ? 'rgba(255,255,255,0.54)' : 'rgba(22,27,36,0.62)')
+                  ? (isLight ? 'rgba(255,255,255,0.34)' : 'rgba(14,18,28,0.34)')
                   : C.card,
               borderColor: active ? ACCENT : C.hairline,
             },
-            glassOn ? (active ? activeGlassBorder : inactiveGlassBorder) : null,
+            glassOn && { borderWidth: 0 },
           ]}
         >
-          {glassOn && active ? (
-            <>
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0)']}
-                locations={[0, 0.48, 1]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.88)', 'rgba(255,255,255,0)']}
-                locations={[0, 0.5, 1]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={{ position: 'absolute', top: 0, left: 10, right: 10, height: 1.5 }}
-              />
-            </>
-          ) : glassOn ? (
-            <GlassCardSheen radius={999} isDark={!isLight} />
+          {glassOn ? (
+            <LiquidGlassOverlay
+              radius={999}
+              isDark={!isLight}
+              variant="pill"
+              accentColor={active ? ACCENT : undefined}
+              active={active}
+            />
           ) : null}
           {isNew ? (
             <Ionicons name="add" size={18} color={ACCENT} />
@@ -1254,7 +1141,7 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
         </Pressable>
       );
     },
-    [activeKey, ACCENT, C, glassOn, isLight, activeGlassBorder, inactiveGlassBorder, onNewTab, onSelect]
+    [activeKey, ACCENT, C, glassOn, isLight, onNewTab, onSelect]
   );
 
   return (
@@ -1276,7 +1163,7 @@ export const ClassicCategoryStrip = React.memo(function ClassicCategoryStrip({
 export const ClassicControlsHub = React.memo(function ClassicControlsHub({
   categories, onSelect, onSearch, onNewTab,
 }) {
-  const { C, ACCENT, isLight } = useTheme();
+  const { C, ACCENT, isLight, shape } = useTheme();
   const r = useResponsive();
   const builtIn = useMemo(() => categories.filter((c) => !c.custom), [categories]);
   const custom = useMemo(() => categories.filter((c) => c.custom), [categories]);
@@ -1285,8 +1172,8 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
   const pad = r.isCompact ? 14 : 16;
   const cardW = Math.floor((Math.max(r.width, 280) - pad * 2 - gap * (cols - 1)) / cols);
 
-  const glassOn = Boolean(C.isLiquidGlass);
-  const hubGlassBorder = glassOn ? getLiquidGlassBorder(!isLight) : null;
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
 
   const renderCard = (cat) => (
     <Pressable
@@ -1297,14 +1184,14 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
         isLight ? cs.lightCardShadow : glassOn ? cs.darkGlassCardShadow : null,
         {
           width: cardW,
-          backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)') : C.card,
+          backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.34)' : 'rgba(14,18,28,0.34)') : C.card,
           borderColor: C.hairline,
+          borderWidth: glassOn ? 0 : 1,
           opacity: pressed ? 0.78 : 1,
         },
-        hubGlassBorder,
       ]}
     >
-      {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+      {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
       <View style={cs.hubCardTop}>
         <Ionicons name={cat.icon} size={24} color={cat.custom ? ACCENT : C.title} />
       </View>
@@ -1345,13 +1232,13 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
           glassOn && cs.glassOverflow,
           glassOn ? (isLight ? cs.lightPillShadow : cs.darkPillShadow) : null,
           {
-            backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.56)' : 'rgba(20,25,34,0.66)') : C.card,
+            backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.34)' : 'rgba(14,18,28,0.34)') : C.card,
             borderColor: C.hairline,
+            borderWidth: glassOn ? 0 : 1,
           },
-          hubGlassBorder,
         ]}
       >
-        {glassOn ? <GlassCardSheen radius={999} isDark={!isLight} /> : null}
+        {glassOn ? <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" /> : null}
         <Ionicons name="search-outline" size={18} color={C.sub} />
         <Text style={[cs.hubSearchText, { color: C.dim, fontSize: r.fs(14.5, 13.5, 15.5) }]} numberOfLines={1}>
           Tüm komutlarda ara…
@@ -1378,13 +1265,13 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
             glassOn && cs.glassOverflow,
             isLight ? cs.lightCardShadow : glassOn ? cs.darkGlassCardShadow : null,
             {
-              backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.58)' : 'rgba(18,22,30,0.68)') : C.card,
+              backgroundColor: glassOn ? (isLight ? 'rgba(255,255,255,0.34)' : 'rgba(14,18,28,0.34)') : C.card,
               borderColor: C.hairline,
+              borderWidth: glassOn ? 0 : 1,
             },
-            hubGlassBorder,
           ]}
         >
-          {glassOn ? <GlassCardSheen radius={20} isDark={!isLight} /> : null}
+          {glassOn ? <LiquidGlassOverlay radius={20} isDark={!isLight} variant="card" /> : null}
           <View style={[cs.hubIconBox, { backgroundColor: C.accentSoft }]}>
             <Ionicons name="add-outline" size={21} color={ACCENT} />
           </View>
@@ -1470,6 +1357,25 @@ const cs = StyleSheet.create({
   listPillGlassInner: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  listPillGlassBorderDark: {
+    borderWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.35)',
+    borderLeftColor: 'rgba(255,255,255,0.22)',
+    borderRightColor: 'rgba(255,255,255,0.14)',
+    borderBottomColor: 'rgba(255,255,255,0.12)',
+  },
+  listPillGlassBorderLight: {
+    borderWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.92)',
+    borderLeftColor: 'rgba(255,255,255,0.72)',
+    borderRightColor: 'rgba(15,23,42,0.12)',
+    borderBottomColor: 'rgba(15,23,42,0.16)',
+  },
+  glassTextShadow: {
+    textShadowColor: 'rgba(0,0,0,0.38)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   listPillPress: {
     flexDirection: 'row',
@@ -1601,7 +1507,7 @@ const cs = StyleSheet.create({
     borderWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 5,
   },
   pillRadius: {
@@ -1631,7 +1537,7 @@ const cs = StyleSheet.create({
   bottomActivePillBezel: {
     flex: 1,
     borderRadius: 999,
-    padding: 1.5,
+    padding: 1.25,
   },
   bottomActivePillGlassBody: {
     flex: 1,
