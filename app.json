@@ -37,9 +37,6 @@
       ],
       "expo-sharing"
     ],
-    "experiments": {
-      "baseUrl": "/SirinduzDeck"
-    },
     "extra": {
       "eas": {
         "projectId": "a72324ff-a21c-4f6c-94b6-5acd8cf31eb3"
