@@ -184,7 +184,7 @@ namespace SirinduzDeckStudio
             {
                 await _processManager.SyncExternalStatesAsync(_config.ServerPort, forceNotify: true);
                 if (IsDisposed) return;
-                if (_config.AutoStartServer && !_processManager.IsServerRunning)
+                if (_config.AutoStartServer && _processManager.ServerState == ServiceState.Stopped)
                 {
                     await _processManager.StartServerAsync(_config.ServerProjectPath, _config.ServerPort);
                 }
@@ -227,7 +227,7 @@ namespace SirinduzDeckStudio
             {
                 try
                 {
-                    if (LauncherView.IsServerRunning) await _processManager.StopServerAsync();
+                    if (_processManager.ServerState != ServiceState.Stopped) await _processManager.StopServerAsync();
                     else await _processManager.StartServerAsync(_config.ServerProjectPath, _config.ServerPort);
                 }
                 catch (Exception ex)
@@ -257,12 +257,12 @@ namespace SirinduzDeckStudio
                     LogUiError("expo", "Expo yeniden başlatılırken hata oluştu", ex);
                 }
             };
-            LauncherView.ExpoStartRequested += clearCache =>
+            LauncherView.ExpoStartRequested += async clearCache =>
             {
                 try
                 {
-                    if (LauncherView.IsExpoRunning) _processManager.StopExpo();
-                    else _processManager.StartExpo(_config.MobileProjectPath, clearCache);
+                    if (_processManager.ExpoState != ServiceState.Stopped) await _processManager.StopExpoAsync();
+                    else await _processManager.StartExpoAsync(_config.MobileProjectPath, clearCache);
                 }
                 catch (Exception ex)
                 {
@@ -306,16 +306,22 @@ namespace SirinduzDeckStudio
                 LauncherView.AppendLog(tab, line, color);
             });
 
-            _processManager.StatusChanged += (tab, running) => RunOnUi(() =>
+            _processManager.StatusChanged += (tab, state) => RunOnUi(() =>
             {
+                Color amberColor = Color.FromArgb(245, 158, 11);
                 if (tab == "server")
                 {
-                    LauncherView.SetServerRunning(running);
-                    if (running)
+                    LauncherView.SetServerState(state);
+                    if (state == ServiceState.Running)
                     {
                         lblQuickServerStatus.Text = "●  Sunucu: Çalışıyor";
                         lblQuickServerStatus.ForeColor = Theme.PillGreenText;
                         _ = DelayedRefreshDevicesAsync();
+                    }
+                    else if (state == ServiceState.Starting)
+                    {
+                        lblQuickServerStatus.Text = "●  Sunucu: Başlatılıyor...";
+                        lblQuickServerStatus.ForeColor = amberColor;
                     }
                     else if (_processManager.HasServerPortConflict)
                     {
@@ -332,12 +338,20 @@ namespace SirinduzDeckStudio
                 }
                 else
                 {
-                    LauncherView.SetExpoRunning(running);
-                    if (running)
+                    LauncherView.SetExpoState(state);
+                    if (state == ServiceState.Running)
                     {
-                        LauncherView.UpdateConnectionQr($"exp://{_localIp}:8081");
+                        if (string.IsNullOrWhiteSpace(LauncherView.CurrentQrUrl))
+                        {
+                            LauncherView.UpdateConnectionQr($"exp://{_localIp}:{_processManager.ActiveExpoPort}");
+                        }
                         lblQuickExpoStatus.Text = "●  Expo: Çalışıyor";
                         lblQuickExpoStatus.ForeColor = Theme.PillGreenText;
+                    }
+                    else if (state == ServiceState.Starting)
+                    {
+                        lblQuickExpoStatus.Text = "●  Expo: Başlatılıyor...";
+                        lblQuickExpoStatus.ForeColor = amberColor;
                     }
                     else if (_processManager.HasExpoPortConflict)
                     {
@@ -376,9 +390,9 @@ namespace SirinduzDeckStudio
             _apiClient.ServerDir = _config.ServerProjectPath;
             LauncherView.SetServerInfo(_config.ServerPort, _localIp, _config.ServerProjectPath);
             LauncherView.SetDeveloperMode(_config.DeveloperMode);
-            if (_processManager.IsExpoRunning && _config.DeveloperMode)
+            if (_processManager.IsExpoRunning && _config.DeveloperMode && string.IsNullOrWhiteSpace(LauncherView.CurrentQrUrl))
             {
-                LauncherView.UpdateConnectionQr($"exp://{_localIp}:8081");
+                LauncherView.UpdateConnectionQr($"exp://{_localIp}:{_processManager.ActiveExpoPort}");
             }
         }
 

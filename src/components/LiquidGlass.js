@@ -1,6 +1,7 @@
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import Svg, {
   Circle,
   ClipPath,
@@ -8,11 +9,12 @@ import Svg, {
   Ellipse,
   G,
   LinearGradient as SvgLinearGradient,
+  Path,
   RadialGradient as SvgRadialGradient,
   Rect,
   Stop,
 } from 'react-native-svg';
-import { useTheme } from '../themes/theme';
+import { GLASS, useTheme } from '../themes/theme';
 
 let NativeGlassView = null;
 let checkLiquidGlassAvailable = null;
@@ -168,9 +170,9 @@ export function getDiagonalFresnelRimColors(isDark = true, emphasized = false, a
 const VARIANT_SPEC = {
   card: {
     rimWidth: 1.05,
-    tlRim: 0.50,
-    midRim: 0.085,
-    brRim: 0.30,
+    tlRim: 0.62,
+    midRim: 0.17,
+    brRim: 0.44,
     topDepth: 10,
     bottomDepth: 8,
     sideDepth: 7,
@@ -179,15 +181,14 @@ const VARIANT_SPEC = {
     sideOp: 0.055,
     tlCornerOp: 0.08,
     brCornerOp: 0.058,
-    tlGlint: 0.64,
-    brGlint: 0.42,
-    sideGlint: true,
+    tlGlint: 0.74,
+    brGlint: 0.44,
   },
   capsule: {
     rimWidth: 1.1,
-    tlRim: 0.54,
-    midRim: 0.10,
-    brRim: 0.33,
+    tlRim: 0.66,
+    midRim: 0.20,
+    brRim: 0.48,
     topDepth: 10,
     bottomDepth: 8,
     sideDepth: 7,
@@ -196,15 +197,14 @@ const VARIANT_SPEC = {
     sideOp: 0.058,
     tlCornerOp: 0.085,
     brCornerOp: 0.062,
-    tlGlint: 0.68,
-    brGlint: 0.45,
-    sideGlint: false,
+    tlGlint: 0.76,
+    brGlint: 0.46,
   },
   lens: {
     rimWidth: 1.05,
-    tlRim: 0.52,
-    midRim: 0.09,
-    brRim: 0.30,
+    tlRim: 0.64,
+    midRim: 0.18,
+    brRim: 0.44,
     topDepth: 9,
     bottomDepth: 7,
     sideDepth: 7,
@@ -213,15 +213,14 @@ const VARIANT_SPEC = {
     sideOp: 0.052,
     tlCornerOp: 0.078,
     brCornerOp: 0.056,
-    tlGlint: 0.58,
-    brGlint: 0.38,
-    sideGlint: false,
+    tlGlint: 0.70,
+    brGlint: 0.42,
   },
   pill: {
     rimWidth: 1.0,
-    tlRim: 0.48,
-    midRim: 0.085,
-    brRim: 0.29,
+    tlRim: 0.60,
+    midRim: 0.17,
+    brRim: 0.42,
     topDepth: 8,
     bottomDepth: 7,
     sideDepth: 7,
@@ -230,9 +229,8 @@ const VARIANT_SPEC = {
     sideOp: 0.05,
     tlCornerOp: 0.072,
     brCornerOp: 0.052,
-    tlGlint: 0.58,
-    brGlint: 0.38,
-    sideGlint: false,
+    tlGlint: 0.70,
+    brGlint: 0.42,
   },
 };
 
@@ -283,21 +281,19 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
     const brCornerRx = Math.min(w * 0.26, Math.max(r * 1.1, 18));
     const brCornerRy = Math.min(h * 0.32, Math.max(r * 1.05, 16));
 
-    const cornerSpan = Math.min(r, w * 0.26);
-    const tlCx = Math.min(w * 0.28, Math.max(cornerSpan * 0.92, 18));
-    const tlCy = rimW * 0.85;
-    const tlRx = Math.min(w * 0.16, Math.max(12, cornerSpan * 0.95));
-    const tlRy = variant === 'capsule' ? 1.35 : 1.2;
+    const bevelOffset = 2.5;
+    const bevelRectW = Math.max(0, w - bevelOffset * 2);
+    const bevelRectH = Math.max(0, h - bevelOffset * 2);
+    const bevelR = Math.max(0, r - bevelOffset);
+    const showInnerBevel = bevelRectW > 4 && bevelRectH > 4;
 
-    const brCx = w - Math.min(w * 0.26, Math.max(cornerSpan * 0.92, 18));
-    const brCy = h - rimW * 0.85;
-    const brRx = Math.min(w * 0.14, Math.max(10, cornerSpan * 0.82));
-    const brRy = variant === 'capsule' ? 1.2 : 1.05;
-
-    const showSideGlint = spec.sideGlint && h >= 56;
-    const straightH = Math.max(10, h - Math.min(r, h * 0.28) * 2);
-    const leftCy = Math.min(h * 0.30, Math.max(Math.min(r, h * 0.28) + straightH * 0.14, h * 0.20));
-    const leftRy = Math.min(h * 0.16, Math.max(8, straightH * 0.20));
+    const arcInset = 2.75;
+    const ar = Math.max(2, r - arcInset);
+    const tailX = Math.min(8, Math.max(0, (w - 2 * r) * 0.12));
+    const tailY = Math.min(8, Math.max(0, (h - 2 * r) * 0.12));
+    const showCornerArcs = w > arcInset * 2 + 4 && h > arcInset * 2 + 4 && ar >= 2;
+    const tlPathD = `M ${arcInset} ${r + tailY} L ${arcInset} ${r} A ${ar} ${ar} 0 0 1 ${r} ${arcInset} L ${r + tailX} ${arcInset}`;
+    const brPathD = `M ${w - arcInset} ${h - r - tailY} L ${w - arcInset} ${h - r} A ${ar} ${ar} 0 0 1 ${w - r} ${h - arcInset} L ${w - r - tailX} ${h - arcInset}`;
 
     const accentHex = accentRgb ? rgbToHex(accentRgb) : null;
     const accentLightHex = accentRgb
@@ -307,6 +303,7 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
 
     const clipId = `clp_${uid}`;
     const rimGradId = `rim_${uid}`;
+    const innerBevelId = `ibv_${uid}`;
     const surfaceSheenId = `shn_${uid}`;
     const topWashId = `twsh_${uid}`;
     const bottomWashId = `bwsh_${uid}`;
@@ -316,13 +313,12 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
     const brCornerId = `cbr_${uid}`;
     const tlGlintId = `gtl_${uid}`;
     const brGlintId = `gbr_${uid}`;
-    const leftGlintId = `glf_${uid}`;
     const causticId = `cst_${uid}`;
     const accentGlowId = `agl_${uid}`;
 
-    const tlRimOp = isDark ? spec.tlRim : Math.min(0.68, spec.tlRim * 1.12);
-    const midRimOp = isDark ? spec.midRim : 0.12;
-    const brRimOp = isDark ? spec.brRim : Math.min(0.46, spec.brRim * 1.15);
+    const tlRimOp = isDark ? spec.tlRim : Math.min(0.76, spec.tlRim * 1.1);
+    const midRimOp = isDark ? spec.midRim : Math.min(0.24, spec.midRim * 1.15);
+    const brRimOp = isDark ? spec.brRim : Math.min(0.56, spec.brRim * 1.12);
 
     const topOp = isDark ? spec.topOp : spec.topOp * 0.88;
     const bottomOp = isDark ? spec.bottomOp : spec.bottomOp * 0.84;
@@ -330,23 +326,25 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
     const tlCornerOp = isDark ? spec.tlCornerOp : spec.tlCornerOp * 0.84;
     const brCornerOp = isDark ? spec.brCornerOp : spec.brCornerOp * 0.84;
 
-    const tlGlintOp = isDark ? spec.tlGlint : Math.min(0.72, spec.tlGlint * 1.04);
-    const brGlintOp = isDark ? spec.brGlint : Math.min(0.52, spec.brGlint * 1.04);
+    const tlGlintOp = isDark ? spec.tlGlint : Math.min(0.80, spec.tlGlint * 1.04);
+    const brGlintOp = isDark ? spec.brGlint : Math.min(0.54, spec.brGlint * 1.04);
+    const tlArcPeak = isAccentActive ? Math.min(0.82, tlGlintOp * 1.08) : tlGlintOp;
+    const brArcPeak = isAccentActive ? Math.min(0.54, brGlintOp * 1.1) : brGlintOp;
 
     const rimStops = accentRgb
       ? [
-          { offset: '0%', stopColor: '#FFFFFF', stopOpacity: isDark ? 0.56 : 0.64 },
-          { offset: '18%', stopColor: accentLightHex, stopOpacity: isDark ? 0.30 : 0.34 },
-          { offset: '50%', stopColor: accentHex, stopOpacity: isDark ? 0.12 : 0.16 },
-          { offset: '82%', stopColor: accentLightHex, stopOpacity: isDark ? 0.26 : 0.30 },
-          { offset: '100%', stopColor: accentLightHex, stopOpacity: isDark ? 0.42 : 0.46 },
+          { offset: '0%', stopColor: '#FFFFFF', stopOpacity: isDark ? 0.64 : 0.72 },
+          { offset: '18%', stopColor: accentLightHex, stopOpacity: isDark ? 0.34 : 0.38 },
+          { offset: '50%', stopColor: accentHex, stopOpacity: isDark ? 0.18 : 0.22 },
+          { offset: '82%', stopColor: accentLightHex, stopOpacity: isDark ? 0.30 : 0.34 },
+          { offset: '100%', stopColor: accentLightHex, stopOpacity: isDark ? 0.48 : 0.54 },
         ]
       : [
           { offset: '0%', stopColor: '#FFFFFF', stopOpacity: tlRimOp },
-          { offset: '14%', stopColor: '#FFFFFF', stopOpacity: isDark ? 0.18 : 0.24 },
+          { offset: '14%', stopColor: '#FFFFFF', stopOpacity: Math.max(midRimOp + 0.08, isDark ? 0.28 : 0.34) },
           { offset: '38%', stopColor: '#FFFFFF', stopOpacity: midRimOp },
           { offset: '64%', stopColor: '#FFFFFF', stopOpacity: midRimOp },
-          { offset: '86%', stopColor: '#FFFFFF', stopOpacity: isDark ? 0.16 : 0.22 },
+          { offset: '86%', stopColor: '#FFFFFF', stopOpacity: Math.max(midRimOp + 0.05, isDark ? 0.24 : 0.30) },
           { offset: '100%', stopColor: '#FFFFFF', stopOpacity: brRimOp },
         ];
 
@@ -428,45 +426,29 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
             <Stop offset="100%" stopColor={washTintHex} stopOpacity={0} />
           </SvgRadialGradient>
 
-          <SvgRadialGradient id={tlGlintId} cx="50%" cy="50%" rx="50%" ry="50%" fx="50%" fy="50%">
-            <Stop
-              offset="0%"
-              stopColor="#FFFFFF"
-              stopOpacity={isAccentActive ? Math.min(0.68, tlGlintOp * 1.1) : tlGlintOp}
-            />
-            <Stop
-              offset="35%"
-              stopColor="#FFFFFF"
-              stopOpacity={isAccentActive ? Math.min(0.22, tlGlintOp * 0.30) : tlGlintOp * 0.28}
-            />
+          <SvgLinearGradient id={innerBevelId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.09 : 0.12} />
+            <Stop offset="28%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.025 : 0.035} />
+            <Stop offset="50%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="74%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={isDark ? 0.018 : 0.025} />
+            <Stop offset="100%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={isDark ? 0.06 : 0.08} />
+          </SvgLinearGradient>
+
+          <SvgLinearGradient id={tlGlintId} x1="0%" y1="100%" x2="100%" y2="0%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop offset="24%" stopColor="#FFFFFF" stopOpacity={tlArcPeak * 0.48} />
+            <Stop offset="50%" stopColor="#FFFFFF" stopOpacity={tlArcPeak} />
+            <Stop offset="76%" stopColor="#FFFFFF" stopOpacity={tlArcPeak * 0.48} />
             <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
-          </SvgRadialGradient>
+          </SvgLinearGradient>
 
-          <SvgRadialGradient id={brGlintId} cx="50%" cy="50%" rx="50%" ry="50%" fx="50%" fy="50%">
-            <Stop
-              offset="0%"
-              stopColor={accentRgb ? accentLightHex : '#FFFFFF'}
-              stopOpacity={isAccentActive ? Math.min(0.46, brGlintOp * 1.1) : brGlintOp}
-            />
-            <Stop
-              offset="38%"
-              stopColor={accentRgb ? accentLightHex : '#FFFFFF'}
-              stopOpacity={isAccentActive ? Math.min(0.15, brGlintOp * 0.28) : brGlintOp * 0.26}
-            />
-            <Stop
-              offset="100%"
-              stopColor={accentRgb ? accentLightHex : '#FFFFFF'}
-              stopOpacity={0}
-            />
-          </SvgRadialGradient>
-
-          {showSideGlint ? (
-            <SvgRadialGradient id={leftGlintId} cx="50%" cy="50%" rx="50%" ry="50%" fx="50%" fy="50%">
-              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.38 : 0.46} />
-              <Stop offset="40%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.12 : 0.16} />
-              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
-            </SvgRadialGradient>
-          ) : null}
+          <SvgLinearGradient id={brGlintId} x1="100%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={0} />
+            <Stop offset="24%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={brArcPeak * 0.48} />
+            <Stop offset="50%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={brArcPeak} />
+            <Stop offset="76%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={brArcPeak * 0.48} />
+            <Stop offset="100%" stopColor={accentRgb ? accentLightHex : '#FFFFFF'} stopOpacity={0} />
+          </SvgLinearGradient>
 
           {accentRgb ? (
             <SvgRadialGradient id={causticId} cx="50%" cy="50%" rx="50%" ry="50%" fx="50%" fy="50%">
@@ -532,6 +514,20 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
           />
         ) : null}
 
+        {showInnerBevel ? (
+          <Rect
+            x={bevelOffset}
+            y={bevelOffset}
+            width={bevelRectW}
+            height={bevelRectH}
+            rx={bevelR}
+            ry={bevelR}
+            fill="none"
+            stroke={`url(#${innerBevelId})`}
+            strokeWidth={2}
+          />
+        ) : null}
+
         <Rect
           x={rimHalf}
           y={rimHalf}
@@ -544,11 +540,23 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
           strokeWidth={rimW}
         />
 
-        <Ellipse cx={tlCx} cy={tlCy} rx={tlRx} ry={tlRy} fill={`url(#${tlGlintId})`} />
-        <Ellipse cx={brCx} cy={brCy} rx={brRx} ry={brRy} fill={`url(#${brGlintId})`} />
-
-        {showSideGlint ? (
-          <Ellipse cx={rimW * 0.85} cy={leftCy} rx={1.1} ry={leftRy} fill={`url(#${leftGlintId})`} />
+        {showCornerArcs ? (
+          <Path
+            d={tlPathD}
+            fill="none"
+            stroke={`url(#${tlGlintId})`}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+          />
+        ) : null}
+        {showCornerArcs ? (
+          <Path
+            d={brPathD}
+            fill="none"
+            stroke={`url(#${brGlintId})`}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+          />
         ) : null}
       </Svg>
     );
@@ -934,12 +942,14 @@ export const LiquidGlassCircleOverlay = React.memo(function LiquidGlassCircleOve
 export const LiquidGlassDroplet = React.memo(function LiquidGlassDroplet({
   size = 22,
   isDark = true,
+  vertical = false,
   accentColor,
   active,
   style,
 }) {
+  const rawId = useId();
+  const uid = useMemo(() => rawId.replace(/[^a-zA-Z0-9_-]/g, ''), [rawId]);
   const radius = size / 2;
-  const blurTint = getBlurTint(isDark);
   const isAccentActive = active === true || (active === undefined && Boolean(accentColor));
   const accentRgb = useMemo(
     () => (isAccentActive ? parseColorToRgb(accentColor) || DEFAULT_ACCENT_RGB : null),
@@ -947,10 +957,14 @@ export const LiquidGlassDroplet = React.memo(function LiquidGlassDroplet({
   );
 
   const coreFill = accentRgb
-    ? rgbaStr(accentRgb, isDark ? 0.26 : 0.20)
-    : isDark
-      ? 'rgba(14,18,28,0.16)'
-      : 'rgba(255,255,255,0.20)';
+    ? rgbaStr(accentRgb, isDark ? 0.16 : 0.14)
+    : 'rgba(255,255,255,0.06)';
+
+  const clipId = `drclp_${uid}`;
+  const magGradId = `drmag_${uid}`;
+  const magThick = Math.round(size * 0.73);
+  const magOffset = (size - magThick) / 2;
+  const rimR = Math.max(1, radius - 0.75);
 
   return (
     <View
@@ -977,12 +991,92 @@ export const LiquidGlassDroplet = React.memo(function LiquidGlassDroplet({
           backgroundColor: coreFill,
         }}
       >
-        <BlurView
-          intensity={isDark ? 18 : 24}
-          tint={blurTint}
-          style={StyleSheet.absoluteFill}
+        <Svg
           pointerEvents="none"
-        />
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          style={StyleSheet.absoluteFill}
+        >
+          <Defs>
+            <ClipPath id={clipId}>
+              <Circle cx={radius} cy={radius} r={Math.max(1, radius - 0.8)} />
+            </ClipPath>
+            <SvgLinearGradient
+              id={magGradId}
+              x1={vertical ? '50%' : '0%'}
+              y1={vertical ? '100%' : '50%'}
+              x2={vertical ? '50%' : '100%'}
+              y2={vertical ? '0%' : '50%'}
+            >
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.42 : 0.52} />
+              <Stop offset="62%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.70 : 0.78} />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.88 : 0.92} />
+            </SvgLinearGradient>
+          </Defs>
+          <G clipPath={`url(#${clipId})`}>
+            {vertical ? (
+              <Rect
+                x={magOffset}
+                y={size * 0.46}
+                width={magThick}
+                height={size * 0.54 + magThick / 2}
+                rx={magThick / 2}
+                ry={magThick / 2}
+                fill={`url(#${magGradId})`}
+              />
+            ) : (
+              <Rect
+                x={-magThick / 2}
+                y={magOffset}
+                width={size * 0.54 + magThick / 2}
+                height={magThick}
+                rx={magThick / 2}
+                ry={magThick / 2}
+                fill={`url(#${magGradId})`}
+              />
+            )}
+            {vertical ? (
+              <Rect
+                x={magOffset + 1.2}
+                y={size * 0.50}
+                width={1.4}
+                height={size * 0.46}
+                rx={0.7}
+                fill="#FFFFFF"
+                fillOpacity={isDark ? 0.42 : 0.56}
+              />
+            ) : (
+              <Rect
+                x={1}
+                y={magOffset + 1.2}
+                width={size * 0.48}
+                height={1.4}
+                rx={0.7}
+                fill="#FFFFFF"
+                fillOpacity={isDark ? 0.42 : 0.56}
+              />
+            )}
+          </G>
+          <Circle
+            cx={radius - 0.5}
+            cy={radius - 0.5}
+            r={rimR}
+            fill="none"
+            stroke="#67E8F9"
+            strokeOpacity={0.12}
+            strokeWidth={1.1}
+          />
+          <Circle
+            cx={radius + 0.5}
+            cy={radius + 0.5}
+            r={rimR}
+            fill="none"
+            stroke="#F472B6"
+            strokeOpacity={0.12}
+            strokeWidth={1.1}
+          />
+        </Svg>
         <LiquidGlassCircleOverlay
           size={size}
           isDark={isDark}
@@ -1023,9 +1117,15 @@ export const LiquidGlass = React.memo(function LiquidGlass({
     [isAccentActive, effectiveAccentColor]
   );
 
+  const glassPreset =
+    variant === 'capsule'
+      ? GLASS.dock
+      : variant === 'pill' || variant === 'lens'
+        ? GLASS.control
+        : GLASS.card;
   const blurTint = getBlurTint(isDark);
   const resolvedIntensity =
-    typeof intensity === 'number' ? intensity : isDark ? 36 : 38;
+    typeof intensity === 'number' ? intensity : isDark ? glassPreset.blur : 38;
 
   const accentOuterShadow = useMemo(() => {
     if (!accentRgb) return null;
@@ -1038,20 +1138,20 @@ export const LiquidGlass = React.memo(function LiquidGlass({
     };
   }, [accentRgb, isDark]);
 
+  const useDarkPresetGradient = isDark && !tintColor && !accentRgb;
+
   const coreFill = useMemo(() => {
     if (tintColor) return tintColor;
     if (accentRgb) {
       return rgbaStr(accentRgb, isDark ? 0.24 : 0.20);
     }
-    return isDark ? 'rgba(18,26,40,0.40)' : 'rgba(255,255,255,0.34)';
-  }, [tintColor, accentRgb, isDark]);
+    return isDark ? glassPreset.tintColor : 'rgba(255,255,255,0.34)';
+  }, [tintColor, accentRgb, isDark, glassPreset]);
 
   const resolvedHighlightTint =
     highlightTint !== undefined
       ? highlightTint
-      : isDark && !accentRgb
-        ? 'rgba(145,175,210,0.12)'
-        : null;
+      : null;
 
   if (translucent) {
     return (
@@ -1063,10 +1163,21 @@ export const LiquidGlass = React.memo(function LiquidGlass({
             tint={blurTint}
             style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
           />
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { backgroundColor: coreFill, borderRadius: radius }]}
-          />
+          {useDarkPresetGradient ? (
+            <LinearGradient
+              pointerEvents="none"
+              colors={glassPreset.fillColors}
+              locations={glassPreset.fillLocations}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+            />
+          ) : (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: coreFill, borderRadius: radius }]}
+            />
+          )}
           {resolvedHighlightTint ? (
             <View
               pointerEvents="none"

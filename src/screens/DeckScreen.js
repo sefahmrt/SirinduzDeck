@@ -17,8 +17,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
 import { Pressable } from '../components/Press';
 import { LiquidGlass, LiquidGlassOverlay, GlassCardSheen, getLiquidGlassBorder } from '../components/LiquidGlass';
-import { GlassIconWell } from '../components/widgets';
-import { useTheme, surface, fontOf } from '../themes/theme';
+import { useGlassPress, GlassPressLight } from '../components/useGlassPress';
+import { GlassIconWell, mixGlassIconColor } from '../components/widgets';
+import { useTheme, surface, fontOf, GLASS } from '../themes/theme';
 import { DECK_GRID_PRESETS, WIDGET_MAP } from '../data/settings';
 import { useResponsive } from '../utils/responsive';
 
@@ -101,10 +102,12 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
       : null;
 
   const matteBg = classicUi ? C.card : C.key;
-  const glassTint = pressed
-    ? withAlpha(slotColor, isDark ? 0.28 : 0.22)
-    : isDark
-      ? 'rgba(14,18,28,0.28)'
+  const glassTint = isDark
+    ? pressed && editing
+      ? withAlpha(slotColor, 0.24)
+      : undefined
+    : pressed
+      ? withAlpha(slotColor, 0.22)
       : 'rgba(255,255,255,0.34)';
 
   const editOverlays = editing ? (
@@ -196,7 +199,7 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
               icon={displayIcon}
               iconSet={slot.iconSet}
               size={iconSize}
-              color={glassOn && isDark ? '#F8FAFC' : slotColor}
+              color={glassOn && isDark ? mixGlassIconColor(slotColor, 0.25) : slotColor}
             />
           </GlassIconWell>
 
@@ -280,6 +283,7 @@ const SlotVisualContent = React.memo(function SlotVisualContent({
         active={isHovered}
         style={[
           StyleSheet.absoluteFill,
+          isDark && !isHovered && GLASS.card.shadow,
           isHovered && {
             shadowColor: ACCENT,
             shadowOpacity: 0.55,
@@ -319,10 +323,23 @@ const DeckNormalSlotTile = React.memo(function DeckNormalSlotTile({
   top,
   tileRadius,
   theme,
+  hapticsEnabled = true,
   onExecuteSlot,
   renderWidgetSlot,
 }) {
   const isWidget = slot.kind === 'widget';
+  const hasBitmapTexture = Boolean(theme.shape && (theme.shape.pixel || theme.shape.skin));
+  const glassOn = Boolean(theme.C.isLiquidGlass && !hasBitmapTexture);
+  const isDark = !theme.isLight;
+  const glassPress = useGlassPress({
+    enabled: glassOn && !isWidget,
+    scaleX: 0.97,
+    scaleY: 0.96,
+    peakLight: 0.55,
+    haptic: 'soft',
+    hapticsEnabled,
+    hapticOnPressOnly: true,
+  });
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const [pressed, setPressed] = useState(false);
   const delayRef = useRef(null);
@@ -342,46 +359,60 @@ const DeckNormalSlotTile = React.memo(function DeckNormalSlotTile({
 
   useEffect(() => () => clearRepeatTimers(), [clearRepeatTimers]);
 
-  const handlePressIn = useCallback(() => {
-    setPressed(true);
-    didRepeatRef.current = false;
-    Animated.spring(scaleAnim, {
-      toValue: 0.95,
-      friction: 7,
-      tension: 220,
-      useNativeDriver: true,
-    }).start();
+  const handlePressIn = useCallback(
+    (evt) => {
+      didRepeatRef.current = false;
+      if (glassOn) {
+        glassPress.pressIn(evt);
+      } else {
+        setPressed(true);
+        Animated.spring(scaleAnim, {
+          toValue: 0.95,
+          friction: 7,
+          tension: 220,
+          useNativeDriver: true,
+        }).start();
+      }
 
-    if (slot.repeat && onExecuteSlot) {
-      clearRepeatTimers();
-      delayRef.current = setTimeout(() => {
-        didRepeatRef.current = true;
-        onExecuteSlot(slot);
-        intervalRef.current = setInterval(() => {
+      if (slot.repeat && onExecuteSlot) {
+        clearRepeatTimers();
+        delayRef.current = setTimeout(() => {
+          didRepeatRef.current = true;
           onExecuteSlot(slot);
-        }, 125);
-      }, 360);
-    }
-  }, [clearRepeatTimers, onExecuteSlot, scaleAnim, slot]);
+          intervalRef.current = setInterval(() => {
+            onExecuteSlot(slot);
+          }, 125);
+        }, 360);
+      }
+    },
+    [clearRepeatTimers, glassOn, glassPress, onExecuteSlot, scaleAnim, slot]
+  );
 
   const handlePressOut = useCallback(() => {
-    setPressed(false);
     clearRepeatTimers();
-    Animated.spring(scaleAnim, {
-      toValue: 1,
-      friction: 6,
-      tension: 180,
-      useNativeDriver: true,
-    }).start();
-  }, [clearRepeatTimers, scaleAnim]);
+    if (glassOn) {
+      glassPress.pressOut();
+    } else {
+      setPressed(false);
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        friction: 6,
+        tension: 180,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [clearRepeatTimers, glassOn, glassPress, scaleAnim]);
 
   const handlePress = useCallback(() => {
     if (didRepeatRef.current) {
       didRepeatRef.current = false;
       return;
     }
+    if (glassOn) {
+      glassPress.triggerPressHaptic();
+    }
     if (onExecuteSlot) onExecuteSlot(slot);
-  }, [onExecuteSlot, slot]);
+  }, [glassOn, glassPress, onExecuteSlot, slot]);
 
   if (isWidget) {
     return (
@@ -420,8 +451,8 @@ const DeckNormalSlotTile = React.memo(function DeckNormalSlotTile({
           top,
           width: cellSize,
           height: cellSize,
-          transform: [{ scale: scaleAnim }],
         },
+        glassOn ? glassPress.animatedStyle : { transform: [{ scale: scaleAnim }] },
       ]}
     >
       <Pressable
@@ -435,10 +466,18 @@ const DeckNormalSlotTile = React.memo(function DeckNormalSlotTile({
           cellSize={cellSize}
           tileRadius={tileRadius}
           theme={theme}
-          pressed={pressed}
+          pressed={glassOn ? false : pressed}
           editing={false}
           isHovered={false}
         />
+        {glassOn ? (
+          <GlassPressLight
+            {...glassPress.lightProps}
+            radius={tileRadius}
+            diameter={Math.round(Math.max(100, Math.min(200, cellSize * 1.15)))}
+            isDark={isDark}
+          />
+        ) : null}
       </Pressable>
     </Animated.View>
   );
@@ -461,7 +500,8 @@ const DeckEditSlotTile = React.memo(function DeckEditSlotTile({
   onDragEnd,
   renderWidgetSlot,
 }) {
-  const glassOn = Boolean(theme.C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(theme.shape && (theme.shape.pixel || theme.shape.skin));
+  const glassOn = Boolean(theme.C.isLiquidGlass && !hasBitmapTexture);
   const dragX = useRef(new Animated.Value(0)).current;
   const dragY = useRef(new Animated.Value(0)).current;
   const liftScale = useRef(new Animated.Value(1)).current;
@@ -633,12 +673,14 @@ const DeckEmptySlot = React.memo(function DeckEmptySlot({
   top,
   tileRadius,
   theme,
+  hapticsEnabled = true,
   editing,
   isHovered,
   onPressEmpty,
 }) {
-  const { C, ACCENT, isLight } = theme;
-  const glassOn = Boolean(C.isLiquidGlass);
+  const { C, ACCENT, shape, isLight } = theme;
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
 
   const handlePress = useCallback(() => {
@@ -1087,6 +1129,7 @@ const DeckPagePane = React.memo(function DeckPagePane({
   isPortrait,
   isCompact,
   theme,
+  hapticsEnabled = true,
   editing,
   masked,
   dragIndex,
@@ -1140,6 +1183,7 @@ const DeckPagePane = React.memo(function DeckPagePane({
                   top={top}
                   tileRadius={metrics.tileRadius}
                   theme={theme}
+                  hapticsEnabled={hapticsEnabled}
                   editing={editing}
                   isHovered={isHovered}
                   onPressEmpty={onOpenPickerEmpty}
@@ -1179,6 +1223,7 @@ const DeckPagePane = React.memo(function DeckPagePane({
                 top={top}
                 tileRadius={metrics.tileRadius}
                 theme={theme}
+                hapticsEnabled={hapticsEnabled}
                 onExecuteSlot={onExecuteSlot}
                 renderWidgetSlot={renderWidgetSlot}
               />
@@ -1203,11 +1248,13 @@ const DeckScreen = React.memo(function DeckScreen({
   onToggleChrome,
   onModalOpenChange,
   renderWidgetSlot,
+  hapticsEnabled = true,
 }) {
   const theme = useTheme();
   const r = useResponsive();
   const { C, ACCENT, shape, isLight } = theme;
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
   const font = fontOf(shape);
 
@@ -1583,7 +1630,7 @@ const DeckScreen = React.memo(function DeckScreen({
 
   const topPillBg = glassOn
     ? isDark
-      ? 'rgba(14,18,28,0.32)'
+      ? GLASS.control.tintColor
       : 'rgba(255,255,255,0.34)'
     : C.subtle;
   const topPillBorder = glassOn ? { borderWidth: 0, overflow: 'hidden' } : { borderWidth: 1, borderColor: C.hairline };
@@ -1812,6 +1859,7 @@ const DeckScreen = React.memo(function DeckScreen({
                   isPortrait={gridPortrait}
                   isCompact={r.isCompact}
                   theme={theme}
+                  hapticsEnabled={hapticsEnabled}
                   editing={editing}
                   masked={isMasked}
                   dragIndex={isCurrent ? dragIndex : null}

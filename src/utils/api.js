@@ -101,6 +101,7 @@ export async function fetchJson(path, options = {}) {
     if (Object.keys(headers).length > 0) {
       fetchOpts.headers = headers;
     }
+    const reqStart = Date.now();
     const res = await fetch(buildApiUrl(path), fetchOpts);
     const verHeader = res.headers && typeof res.headers.get === 'function' ? res.headers.get('x-profile-updated-at') : null;
     if (verHeader) {
@@ -110,6 +111,9 @@ export async function fetchJson(path, options = {}) {
       }
     }
     const data = await res.json().catch(() => null);
+    const reqEnd = Date.now();
+    const rttMs = Math.max(0, reqEnd - reqStart);
+    const midpointAt = Math.round((reqStart + reqEnd) / 2);
     if (res.status === 401) {
       return {
         ok: false,
@@ -121,9 +125,11 @@ export async function fetchJson(path, options = {}) {
           message: TOKEN_ERROR_MESSAGE,
           error: TOKEN_ERROR_MESSAGE,
         },
+        rttMs,
+        midpointAt,
       };
     }
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, rttMs, midpointAt };
   } catch (e) {
     if (timedOut) {
       const err = new Error('Bağlantı zaman aşımına uğradı');
@@ -568,6 +574,29 @@ export function setAppAudio(options = {}) {
   if (body.volume === undefined && body.muted === undefined) return Promise.resolve({ ok: false, message: 'Geçersiz parametre' });
   const channel = options.id || options.processName || 'app';
   return _coalescedPost(channel, '/audio/mixer/app', body, 3000);
+}
+
+export async function getSpotifyVolume(timeout = 3000) {
+  try {
+    const { ok, data } = await fetchJson('/spotify/volume', { timeout });
+    if (ok && data && data.ok && typeof data.volume === 'number' && Number.isFinite(data.volume)) {
+      return {
+        ok: true,
+        volume: Math.max(0, Math.min(100, Math.round(data.volume))),
+        source: data.source || 'spotify',
+      };
+    }
+    return { ok: false, volume: null, source: null };
+  } catch (_e) {
+    return { ok: false, volume: null, source: null };
+  }
+}
+
+export function setSpotifyVolume(volume, timeout = 3000) {
+  const num = Number(volume);
+  if (!Number.isFinite(num)) return Promise.resolve({ ok: false, message: 'Geçersiz ses değeri' });
+  const clamped = Math.max(0, Math.min(100, Math.round(num)));
+  return _coalescedPost('spotify_volume', '/spotify/volume', { volume: clamped }, timeout);
 }
 
 export async function registerDevice(info = {}, timeout = 4000) {

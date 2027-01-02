@@ -10,10 +10,11 @@ import {
 } from 'react-native';
 import { Pressable } from '../components/Press';
 import { LiquidGlassOverlay } from '../components/LiquidGlass';
+import { useGlassPress, GlassPressLight } from '../components/useGlassPress';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import { useTheme, surface, fontOf } from '../themes/theme';
+import { useTheme, surface, fontOf, GLASS } from '../themes/theme';
 import { PixelTexture } from '../themes/PixelBackground';
 import { SpiderTexture } from '../themes/SpiderBackground';
 import { SkinTexture, isKit } from '../themes/SkinKit';
@@ -237,15 +238,22 @@ export function buildWidgetStyles(appTheme, uiScale) {
       backgroundColor: C.card,
       ...surface(appTheme, classicUi ? 20 : shape.card),
       ...(C.isLiquidGlass && !hasBitmapTexture
-        ? {
-            backgroundColor: isLight ? 'rgba(255,255,255,0.28)' : 'rgba(12,16,24,0.24)',
-            borderWidth: 0,
-            shadowColor: isLight ? '#0F172A' : '#000000',
-            shadowOpacity: isLight ? 0.08 : 0.34,
-            shadowRadius: 16,
-            shadowOffset: { width: 0, height: 6 },
-            elevation: 0,
-          }
+        ? isLight
+          ? {
+              backgroundColor: 'rgba(255,255,255,0.28)',
+              borderWidth: 0,
+              shadowColor: '#0F172A',
+              shadowOpacity: 0.08,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 6 },
+              elevation: 0,
+            }
+          : {
+              backgroundColor: GLASS.card.tintColor,
+              borderWidth: 0,
+              ...GLASS.card.shadow,
+              elevation: 0,
+            }
         : classicUi
           ? { borderWidth: 1, borderColor: C.hairline }
           : null),
@@ -310,6 +318,8 @@ export function renderLiveWidget(id, r, ctx) {
     renderIcon,
     recents,
     shortcutCfgOverride,
+    cardHandlesGlassPress,
+    hapticsEnabled,
   } = ctx;
 
   const base = {
@@ -326,6 +336,8 @@ export function renderLiveWidget(id, r, ctx) {
     cardHeight: r.h,
     wUnits: r.wUnits,
     hUnits: r.hUnits,
+    cardHandlesGlassPress: Boolean(cardHandlesGlassPress),
+    hapticsEnabled: hapticsEnabled !== false,
   };
   if (isShortcutWidget(id)) {
     const cfg =
@@ -470,9 +482,10 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
   const cellScale = Math.max(0.76, Math.min(1, safeCell / 128)) * uiScale;
 
   const st = useMemo(() => buildWidgetStyles(appTheme, cellScale), [appTheme, cellScale]);
+  const hapticsEnabled = settings && settings.ui ? settings.ui.haptics !== false : true;
   const themeBits = useMemo(
-    () => ({ C, ACCENT: effectiveAccent, shape, isLight }),
-    [C, effectiveAccent, shape, isLight]
+    () => ({ C, ACCENT: effectiveAccent, shape, isLight, hapticsEnabled }),
+    [C, effectiveAccent, shape, isLight, hapticsEnabled]
   );
 
   if (!widgetType || !widgetDef(widgetType)) return null;
@@ -506,6 +519,8 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
       renderIcon,
       recents,
       shortcutCfgOverride: widgetType === 'shortcut' ? effectiveSettings.shortcut : undefined,
+      cardHandlesGlassPress: false,
+      hapticsEnabled,
     }
   );
 
@@ -518,13 +533,35 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
 
 const DashWidget = React.memo(function DashWidget({
   id, rect, dragging, locked, haptics, scrollGet, registerUpdate,
-  onDragStart, onDragMove, onDragEnd, cardStyle, editing, overlay, children,
+  onDragStart, onDragMove, onDragEnd, cardStyle, editing, tappable, overlay, children,
 }) {
   const { C, shape: pxShape, classicUi: isClassic, isLight } = useTheme();
   const isLiquidGlass = Boolean(C.isLiquidGlass);
   const hasBitmapTexture = Boolean(pxShape.pixel || pxShape.skin === 'spider' || isKit(pxShape.skin));
   const showGlassSheen = Boolean(isLiquidGlass && !hasBitmapTexture);
+  const tapGlassEnabled = Boolean(showGlassSheen && tappable && !editing);
   const glassRadius = pxShape.pixel ? 0 : isClassic ? 20 : pxShape.card;
+  const glassPress = useGlassPress({
+    enabled: tapGlassEnabled,
+    scaleX: 0.97,
+    scaleY: 0.96,
+    peakLight: 0.55,
+    haptic: 'soft',
+    hapticsEnabled: Boolean(haptics),
+    hapticOnPressOnly: true,
+  });
+  const tapStateRef = useRef({ active: false, startX: 0, startY: 0, moved: false });
+  const resetTapPress = useCallback(() => {
+    tapStateRef.current.active = false;
+    tapStateRef.current.moved = true;
+    glassPress.pressOut();
+    glassPress.sx.stopAnimation();
+    glassPress.sy.stopAnimation();
+    glassPress.light.stopAnimation();
+    glassPress.sx.setValue(1);
+    glassPress.sy.setValue(1);
+    glassPress.light.setValue(0);
+  }, [glassPress]);
   const pos = useRef(new Animated.ValueXY({ x: rect.x, y: rect.y })).current;
   const scale = useRef(new Animated.Value(1)).current;
   const liftAnim = useRef(new Animated.Value(0)).current;
@@ -551,7 +588,58 @@ const DashWidget = React.memo(function DashWidget({
   const rectRef = useRef(rect);
   rectRef.current = rect;
   const cb = useRef({});
-  cb.current = { onDragStart, onDragMove, onDragEnd, locked, haptics, scrollGet, registerUpdate, editing, isLiquidGlass };
+  cb.current = { onDragStart, onDragMove, onDragEnd, locked, haptics, scrollGet, registerUpdate, editing, isLiquidGlass, resetTapPress };
+
+  useEffect(() => {
+    if (!tapGlassEnabled) resetTapPress();
+  }, [tapGlassEnabled, resetTapPress]);
+
+  const handleTapStart = useCallback(
+    (e) => {
+      if (!tapGlassEnabled || st.current.active) return;
+      const ne = e && e.nativeEvent ? e.nativeEvent : null;
+      tapStateRef.current = {
+        active: true,
+        startX: ne && typeof ne.pageX === 'number' ? ne.pageX : 0,
+        startY: ne && typeof ne.pageY === 'number' ? ne.pageY : 0,
+        moved: false,
+      };
+      glassPress.pressIn(e);
+    },
+    [tapGlassEnabled, glassPress]
+  );
+
+  const handleTapMove = useCallback(
+    (e) => {
+      const ts = tapStateRef.current;
+      if (!ts.active || ts.moved) return;
+      const ne = e && e.nativeEvent ? e.nativeEvent : null;
+      if (!ne) return;
+      if (Math.abs((ne.pageX || 0) - ts.startX) > 10 || Math.abs((ne.pageY || 0) - ts.startY) > 10) {
+        ts.moved = true;
+        ts.active = false;
+        glassPress.pressOut();
+      }
+    },
+    [glassPress]
+  );
+
+  const handleTapEnd = useCallback(() => {
+    const ts = tapStateRef.current;
+    if (!ts.active) return;
+    const wasCleanTap = !ts.moved && !st.current.active;
+    ts.active = false;
+    glassPress.pressOut();
+    if (wasCleanTap) glassPress.triggerPressHaptic();
+  }, [glassPress]);
+
+  const handleTapCancel = useCallback(() => {
+    const ts = tapStateRef.current;
+    if (!ts.active) return;
+    ts.active = false;
+    ts.moved = true;
+    glassPress.pressOut();
+  }, [glassPress]);
 
   const fluid = useMemo(() => ({
     liftScale: liftAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.045] }),
@@ -631,6 +719,7 @@ const DashWidget = React.memo(function DashWidget({
         const t = st.current;
         clearTimeout(t.timer);
         t.timer = setTimeout(() => {
+          cb.current.resetTapPress();
           t.active = true;
           t.startX = rectRef.current.x;
           t.startY = rectRef.current.y;
@@ -748,75 +837,111 @@ const DashWidget = React.memo(function DashWidget({
     >
       <Animated.View
         style={[
-          cardStyle,
           {
             flex: 1,
-            padding: 0,
             opacity: dragging ? (isLiquidGlass ? 0.97 : 0.94) : 1,
             transform: innerTransform,
           },
           dragging && { elevation: isLiquidGlass ? 20 : 16 },
         ]}
       >
-        {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
-        {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
-        {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
-        {showGlassSheen ? (
-          <>
-            <BlurView
-              pointerEvents="none"
-              intensity={isLight ? 36 : 26}
-              tint={Platform.OS === 'ios' ? (isLight ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark') : isLight ? 'light' : 'dark'}
-              style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, overflow: 'hidden' }]}
-            />
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, backgroundColor: isLight ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.035)' }]}
-            />
-            <LiquidGlassOverlay radius={glassRadius} isDark={!isLight} variant="card" />
-          </>
-        ) : null}
-        <View {...pan.panHandlers} pointerEvents={editing ? 'box-only' : 'auto'} style={{ flex: 1, padding: innerPad }}>
-          {children}
-        </View>
-        {showGlassSheen && dragging ? (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, overflow: 'hidden' }]}>
-            <Animated.View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                top: -16,
-                bottom: -16,
-                left: -16,
-                right: -16,
-                opacity: fluid.sheenOpacity,
-                transform: [{ translateX: fluid.sheenX }, { translateY: fluid.sheenY }],
-              }}
-            >
-              <LinearGradient
+        <Animated.View
+          style={[
+            cardStyle,
+            {
+              flex: 1,
+              padding: 0,
+            },
+            tapGlassEnabled && glassPress.animatedStyle,
+          ]}
+        >
+          {pxShape.skin === 'spider' ? <SpiderTexture kind="card" seed={id} w={rect.w} h={rect.h} /> : null}
+          {isKit(pxShape.skin) ? <SkinTexture kind="card" w={rect.w} h={rect.h} /> : null}
+          {pxShape.pixel ? <PixelTexture kind="dirt" seed={id} w={rect.w} h={rect.h} /> : null}
+          {showGlassSheen ? (
+            <>
+              <BlurView
                 pointerEvents="none"
-                colors={sheenColors}
-                locations={[0.08, 0.42, 0.64, 0.92]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFill}
+                intensity={isLight ? 36 : GLASS.card.blur}
+                tint={Platform.OS === 'ios' ? (isLight ? 'systemUltraThinMaterialLight' : 'systemUltraThinMaterialDark') : isLight ? 'light' : 'dark'}
+                style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, overflow: 'hidden' }]}
               />
-            </Animated.View>
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  borderRadius: glassRadius,
-                  borderWidth: 1.5,
-                  borderColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.6)',
-                  opacity: fluid.rimOpacity,
-                },
-              ]}
-            />
+              {isLight ? (
+                <View
+                  pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, backgroundColor: 'rgba(255,255,255,0.12)' }]}
+                />
+              ) : (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={GLASS.card.fillColors}
+                  locations={GLASS.card.fillLocations}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  style={[StyleSheet.absoluteFill, { borderRadius: glassRadius }]}
+                />
+              )}
+              <LiquidGlassOverlay radius={glassRadius} isDark={!isLight} variant="card" />
+            </>
+          ) : null}
+          <View
+            {...pan.panHandlers}
+            onTouchStart={handleTapStart}
+            onTouchMove={handleTapMove}
+            onTouchEnd={handleTapEnd}
+            onTouchCancel={handleTapCancel}
+            pointerEvents={editing ? 'box-only' : 'auto'}
+            style={{ flex: 1, padding: innerPad }}
+          >
+            {children}
           </View>
-        ) : null}
-        {overlay}
+          {tapGlassEnabled ? (
+            <GlassPressLight
+              {...glassPress.lightProps}
+              radius={glassRadius}
+              diameter={Math.round(Math.max(120, Math.min(220, Math.max(rect.w, rect.h) * 0.72)))}
+              isDark={!isLight}
+            />
+          ) : null}
+          {showGlassSheen && dragging ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: glassRadius, overflow: 'hidden' }]}>
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  top: -16,
+                  bottom: -16,
+                  left: -16,
+                  right: -16,
+                  opacity: fluid.sheenOpacity,
+                  transform: [{ translateX: fluid.sheenX }, { translateY: fluid.sheenY }],
+                }}
+              >
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={sheenColors}
+                  locations={[0.08, 0.42, 0.64, 0.92]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    borderRadius: glassRadius,
+                    borderWidth: 1.5,
+                    borderColor: isLight ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.6)',
+                    opacity: fluid.rimOpacity,
+                  },
+                ]}
+              />
+            </View>
+          ) : null}
+          {overlay}
+        </Animated.View>
       </Animated.View>
     </Animated.View>
   );
@@ -1381,7 +1506,13 @@ const Home = React.memo(function Home({
     () => (C.isLiquidGlass && !hasBitmapTexture ? ensureReadableAccent(ACCENT, isLightSurface) : ACCENT),
     [ACCENT, C.isLiquidGlass, hasBitmapTexture, isLightSurface]
   );
-  const themeBits = useMemo(() => ({ C, ACCENT: widgetAccent, shape, isLight }), [C, widgetAccent, shape, isLight]);
+  const hapticsEnabled = settings && settings.ui ? settings.ui.haptics !== false : true;
+  const themeBits = useMemo(
+    () => ({ C, ACCENT: widgetAccent, shape, isLight, hapticsEnabled }),
+    [C, widgetAccent, shape, isLight, hapticsEnabled]
+  );
+
+  const isTappableCardWidget = (id) => Boolean(isShortcutWidget(id) || id === 'clipboard' || id === 'weather');
 
   const renderWidget = (id, r) =>
     renderLiveWidget(id, r, {
@@ -1408,6 +1539,8 @@ const Home = React.memo(function Home({
       itemMap,
       renderIcon,
       recents,
+      cardHandlesGlassPress: Boolean(C.isLiquidGlass && !hasBitmapTexture && !editing && isTappableCardWidget(id)),
+      hapticsEnabled,
     });
 
   const renderToolBtn = (label, icon, onPress, primary) => {
@@ -1428,7 +1561,7 @@ const Home = React.memo(function Home({
         toolGlass && {
           overflow: 'hidden',
           borderWidth: 0,
-          backgroundColor: isLight ? 'rgba(255,255,255,0.28)' : 'rgba(12,16,24,0.24)',
+          backgroundColor: isLight ? 'rgba(255,255,255,0.28)' : GLASS.control.tintColor,
         },
         primaryGlass && {
           overflow: 'hidden',
@@ -1589,6 +1722,7 @@ const Home = React.memo(function Home({
                 onDragEnd={onDragEnd}
                 cardStyle={st.card}
                 editing={editing}
+                tappable={isTappableCardWidget(id)}
                 overlay={editing ? editOverlay(id) : null}
               >
                 {renderWidget(id, r)}

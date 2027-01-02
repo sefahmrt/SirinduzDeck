@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, FlatList, PanResponder, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as Haptics from 'expo-haptics';
 import { Pressable } from './Press';
 import { LiquidGlass, LiquidGlassOverlay } from './LiquidGlass';
-import { useTheme } from '../themes/theme';
+import { GLASS, useTheme } from '../themes/theme';
 import { useResponsive } from '../utils/responsive';
 
 function withAlpha(color, alpha) {
@@ -301,7 +303,7 @@ export const ClassicHeader = React.memo(function ClassicHeader({
   );
 });
 
-export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey, onSelect }) {
+export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey, onSelect, haptics = true }) {
   const { C, ACCENT, isLight, shape } = useTheme();
   const r = useResponsive();
   const isControlRoute = !PRIMARY_KEYS.includes(activeKey);
@@ -310,34 +312,203 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     return idx >= 0 ? idx : 0;
   }, [activeKey, isControlRoute]);
 
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
+
   const [trackW, setTrackW] = useState(0);
-  const [jumpDist, setJumpDist] = useState(1);
   const slotW = Number.isFinite(trackW) && trackW > 0 ? trackW / BOTTOM_TABS.length : 0;
-  const indicatorX = useRef(new Animated.Value(0)).current;
+  const trackRef = useRef(null);
+  const trackPageXRef = useRef(null);
+  const pillX = useRef(new Animated.Value(0)).current;
   const stretchAnim = useRef(new Animated.Value(0)).current;
-  const slideAnimRef = useRef(null);
+  const dragStretch = useRef(new Animated.Value(0)).current;
+  const liftAnim = useRef(new Animated.Value(0)).current;
+  const pillAnimRef = useRef(null);
   const stretchAnimRef = useRef(null);
+  const dragStretchAnimRef = useRef(null);
+  const dragRelaxTimerRef = useRef(null);
+  const liftAnimRef = useRef(null);
   const measuredRef = useRef(false);
   const prevIndexRef = useRef(null);
   const prevSlotWRef = useRef(0);
   const activeIndexRef = useRef(activeIndex);
   activeIndexRef.current = activeIndex;
-  const iconScales = useRef(BOTTOM_TABS.map(() => new Animated.Value(1))).current;
+  const slotWRef = useRef(slotW);
+  slotWRef.current = slotW;
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const hapticsRef = useRef(haptics !== false);
+  hapticsRef.current = haptics !== false;
+  const glassOnRef = useRef(glassOn);
+  glassOnRef.current = glassOn;
+  const isDraggingRef = useRef(false);
+  const dragHoverIndexRef = useRef(activeIndex);
+  const currentPillXRef = useRef(0);
+  const smoothSpeedRef = useRef(0);
+  const lastDragXRef = useRef(null);
+  const lastDragTimeRef = useRef(null);
+
+  const clearDragRelaxTimer = useCallback(() => {
+    if (dragRelaxTimerRef.current) {
+      clearTimeout(dragRelaxTimerRef.current);
+      dragRelaxTimerRef.current = null;
+    }
+  }, []);
+
+  const stopDragStretchAnim = useCallback(() => {
+    clearDragRelaxTimer();
+    if (dragStretchAnimRef.current) {
+      dragStretchAnimRef.current.stop();
+      dragStretchAnimRef.current = null;
+    }
+    dragStretch.stopAnimation();
+  }, [clearDragRelaxTimer, dragStretch]);
+
+  const relaxDragStretch = useCallback(() => {
+    clearDragRelaxTimer();
+    smoothSpeedRef.current = 0;
+    if (dragStretchAnimRef.current) {
+      dragStretchAnimRef.current.stop();
+      dragStretchAnimRef.current = null;
+    }
+    const anim = Animated.spring(dragStretch, {
+      toValue: 0,
+      stiffness: 320,
+      damping: 22,
+      mass: 0.72,
+      useNativeDriver: true,
+    });
+    dragStretchAnimRef.current = anim;
+    anim.start(({ finished }) => {
+      if (finished && dragStretchAnimRef.current === anim) {
+        dragStretchAnimRef.current = null;
+      }
+    });
+  }, [clearDragRelaxTimer, dragStretch]);
 
   const stopPillAnims = useCallback(() => {
-    if (slideAnimRef.current) {
-      slideAnimRef.current.stop();
-      slideAnimRef.current = null;
+    if (pillAnimRef.current) {
+      pillAnimRef.current.stop();
+      pillAnimRef.current = null;
     }
     if (stretchAnimRef.current) {
       stretchAnimRef.current.stop();
       stretchAnimRef.current = null;
     }
-    indicatorX.stopAnimation();
+    pillX.stopAnimation();
     stretchAnim.stopAnimation();
-  }, [indicatorX, stretchAnim]);
+  }, [pillX, stretchAnim]);
 
-  useEffect(() => stopPillAnims, [stopPillAnims]);
+  const stopLiftAnim = useCallback(() => {
+    if (liftAnimRef.current) {
+      liftAnimRef.current.stop();
+      liftAnimRef.current = null;
+    }
+    liftAnim.stopAnimation();
+  }, [liftAnim]);
+
+  useEffect(
+    () => () => {
+      stopPillAnims();
+      stopDragStretchAnim();
+      stopLiftAnim();
+    },
+    [stopPillAnims, stopDragStretchAnim, stopLiftAnim]
+  );
+
+  const springPillTo = useCallback(
+    (targetX, withDroplet = true, distance = 1) => {
+      if (!Number.isFinite(targetX)) return;
+      if (pillAnimRef.current) {
+        pillAnimRef.current.stop();
+        pillAnimRef.current = null;
+      }
+      if (stretchAnimRef.current) {
+        stretchAnimRef.current.stop();
+        stretchAnimRef.current = null;
+      }
+      const nextPill = Animated.spring(pillX, {
+        toValue: targetX,
+        stiffness: 380,
+        damping: 28,
+        mass: 0.78,
+        useNativeDriver: true,
+      });
+      pillAnimRef.current = nextPill;
+      nextPill.start(({ finished }) => {
+        if (finished && pillAnimRef.current === nextPill) {
+          pillAnimRef.current = null;
+        }
+      });
+      if (withDroplet && glassOnRef.current) {
+        const peak = Math.min(1, 0.55 + Math.max(1, distance) * 0.15);
+        const nextStretch = Animated.sequence([
+          Animated.timing(stretchAnim, {
+            toValue: peak,
+            duration: 95,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.spring(stretchAnim, {
+            toValue: 0,
+            stiffness: 360,
+            damping: 20,
+            mass: 0.75,
+            useNativeDriver: true,
+          }),
+        ]);
+        stretchAnimRef.current = nextStretch;
+        nextStretch.start(({ finished }) => {
+          if (finished && stretchAnimRef.current === nextStretch) {
+            stretchAnimRef.current = null;
+          }
+        });
+      } else {
+        stretchAnim.setValue(0);
+      }
+    },
+    [pillX, stretchAnim]
+  );
+
+  const animateLift = useCallback(
+    (toValue) => {
+      if (liftAnimRef.current) {
+        liftAnimRef.current.stop();
+        liftAnimRef.current = null;
+      }
+      const anim = Animated.spring(liftAnim, {
+        toValue,
+        stiffness: toValue > 0 ? 420 : 360,
+        damping: toValue > 0 ? 28 : 26,
+        mass: toValue > 0 ? 0.7 : 0.8,
+        useNativeDriver: true,
+      });
+      liftAnimRef.current = anim;
+      anim.start(({ finished }) => {
+        if (finished && liftAnimRef.current === anim) {
+          liftAnimRef.current = null;
+        }
+      });
+    },
+    [liftAnim]
+  );
+
+  const measureTrackOrigin = useCallback(() => {
+    const node = trackRef.current;
+    if (node && typeof node.measureInWindow === 'function') {
+      node.measureInWindow((x, _y, width) => {
+        if (Number.isFinite(x)) {
+          trackPageXRef.current = x;
+        }
+        if (Number.isFinite(width) && width > 0) {
+          const nextSlotW = width / BOTTOM_TABS.length;
+          if (Number.isFinite(nextSlotW) && nextSlotW > 0) {
+            slotWRef.current = nextSlotW;
+          }
+        }
+      });
+    }
+  }, []);
 
   useEffect(() => {
     if (!Number.isFinite(slotW) || slotW <= 0) return;
@@ -345,7 +516,10 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     if (!Number.isFinite(targetX)) return;
 
     const prevIdx = prevIndexRef.current;
-    const slotChanged = !Number.isFinite(prevSlotWRef.current) || prevSlotWRef.current <= 0 || Math.abs(prevSlotWRef.current - slotW) > 0.5;
+    const slotChanged =
+      !Number.isFinite(prevSlotWRef.current) ||
+      prevSlotWRef.current <= 0 ||
+      Math.abs(prevSlotWRef.current - slotW) > 0.5;
     const isUnmeasured = !measuredRef.current || typeof prevIdx !== 'number' || prevIdx < 0;
 
     prevSlotWRef.current = slotW;
@@ -353,68 +527,23 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
 
     if (isUnmeasured || slotChanged) {
       measuredRef.current = true;
+      isDraggingRef.current = false;
       stopPillAnims();
-      indicatorX.setValue(targetX);
+      stopDragStretchAnim();
+      currentPillXRef.current = targetX;
+      pillX.setValue(targetX);
       stretchAnim.setValue(0);
+      dragStretch.setValue(0);
       return;
     }
 
+    if (isDraggingRef.current) return;
+
     if (prevIdx !== activeIndex) {
-      const dist = Math.min(3, Math.abs(activeIndex - prevIdx));
-      setJumpDist((prev) => (prev === dist ? prev : dist));
-
-      stopPillAnims();
-      const slideAnim = Animated.spring(indicatorX, {
-        toValue: targetX,
-        stiffness: 240,
-        damping: 20,
-        mass: 0.8,
-        useNativeDriver: true,
-      });
-      slideAnimRef.current = slideAnim;
-      slideAnim.start(({ finished }) => {
-        if (finished && slideAnimRef.current === slideAnim) {
-          slideAnimRef.current = null;
-        }
-      });
-
-      stretchAnim.setValue(0);
-      const stretchSeq = Animated.sequence([
-        Animated.timing(stretchAnim, {
-          toValue: 1,
-          duration: 95,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.spring(stretchAnim, {
-          toValue: 0,
-          stiffness: 260,
-          damping: 16,
-          mass: 0.75,
-          useNativeDriver: true,
-        }),
-      ]);
-      stretchAnimRef.current = stretchSeq;
-      stretchSeq.start(({ finished }) => {
-        if (finished && stretchAnimRef.current === stretchSeq) {
-          stretchAnimRef.current = null;
-        }
-      });
-
-      const pulse = iconScales[activeIndex];
-      if (pulse) {
-        pulse.stopAnimation();
-        pulse.setValue(0.9);
-        Animated.spring(pulse, {
-          toValue: 1,
-          stiffness: 320,
-          damping: 18,
-          mass: 0.7,
-          useNativeDriver: true,
-        }).start();
-      }
+      currentPillXRef.current = targetX;
+      springPillTo(targetX, true, Math.abs(activeIndex - prevIdx));
     }
-  }, [activeIndex, slotW, indicatorX, stretchAnim, iconScales, stopPillAnims]);
+  }, [activeIndex, slotW, pillX, stretchAnim, dragStretch, stopPillAnims, stopDragStretchAnim, springPillTo]);
 
   const onTrackLayout = useCallback(
     (e) => {
@@ -422,42 +551,247 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
       if (!Number.isFinite(w) || w <= 0) return;
       const nextSlotW = w / BOTTOM_TABS.length;
       if (!Number.isFinite(nextSlotW) || nextSlotW <= 0) return;
-      const widthChanged = !Number.isFinite(prevSlotWRef.current) || prevSlotWRef.current <= 0 || Math.abs(prevSlotWRef.current - nextSlotW) > 0.5;
+      const widthChanged =
+        !Number.isFinite(prevSlotWRef.current) ||
+        prevSlotWRef.current <= 0 ||
+        Math.abs(prevSlotWRef.current - nextSlotW) > 0.5;
       if (!measuredRef.current || widthChanged) {
         stopPillAnims();
+        stopDragStretchAnim();
         measuredRef.current = true;
+        isDraggingRef.current = false;
         prevSlotWRef.current = nextSlotW;
         prevIndexRef.current = activeIndexRef.current;
-        indicatorX.setValue(activeIndexRef.current * nextSlotW);
+        const syncX = activeIndexRef.current * nextSlotW;
+        currentPillXRef.current = syncX;
+        pillX.setValue(syncX);
         stretchAnim.setValue(0);
+        dragStretch.setValue(0);
       }
       setTrackW((prev) => (Math.abs(prev - w) > 0.5 ? w : prev));
+      measureTrackOrigin();
     },
-    [stopPillAnims, indicatorX, stretchAnim]
+    [stopPillAnims, stopDragStretchAnim, pillX, stretchAnim, dragStretch, measureTrackOrigin]
   );
 
-  const maxScaleX = 1.14 + jumpDist * 0.06;
-  const minScaleY = 0.92 - jumpDist * 0.025;
-  const pillScaleX = stretchAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, maxScaleX],
-    extrapolate: 'clamp',
-  });
-  const pillScaleY = stretchAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, minScaleY],
-    extrapolate: 'clamp',
-  });
-  const sheenOpacity = stretchAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.85, 1],
-    extrapolate: 'clamp',
-  });
+  const updateDragFromEvent = useCallback(
+    (evt, gestureState, isGrant = false) => {
+      const w = slotWRef.current;
+      if (!Number.isFinite(w) || w <= 0) return;
+      const nativeEvent = evt && evt.nativeEvent ? evt.nativeEvent : null;
+      if (!nativeEvent || !Number.isFinite(nativeEvent.pageX)) return;
+      if (!Number.isFinite(trackPageXRef.current) && Number.isFinite(nativeEvent.locationX)) {
+        trackPageXRef.current = nativeEvent.pageX - nativeEvent.locationX;
+      }
+      const trackX = trackPageXRef.current;
+      if (!Number.isFinite(trackX)) return;
+      const tabCount = BOTTOM_TABS.length;
+      const fingerXInTrack = nativeEvent.pageX - trackX;
+      const maxX = (tabCount - 1) * w;
+      const clampedX = Math.max(0, Math.min(maxX, fingerXInTrack - w / 2));
+      currentPillXRef.current = clampedX;
+      pillX.setValue(clampedX);
 
-  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
-  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
-  const pillFrostedBase = isLight ? 'rgba(255,255,255,0.42)' : 'rgba(165,195,230,0.16)';
-  const pillInteriorTint = withAlpha(ACCENT, isLight ? 0.12 : 0.14);
+      const hoveredIndex = Math.max(0, Math.min(tabCount - 1, Math.floor(fingerXInTrack / w)));
+      if (hoveredIndex !== dragHoverIndexRef.current) {
+        dragHoverIndexRef.current = hoveredIndex;
+        if (hapticsRef.current) {
+          Haptics.selectionAsync().catch(() => {});
+        }
+      }
+
+      const now = Date.now();
+      if (isGrant) {
+        lastDragXRef.current = clampedX;
+        lastDragTimeRef.current = now;
+        smoothSpeedRef.current = 0;
+        if (glassOnRef.current) {
+          stopDragStretchAnim();
+          dragStretch.setValue(0);
+        }
+        return;
+      }
+
+      if (!glassOnRef.current) return;
+
+      const prevX = lastDragXRef.current;
+      const prevT = lastDragTimeRef.current;
+      let instantSpeed =
+        gestureState && Number.isFinite(gestureState.vx) ? Math.abs(gestureState.vx) : 0;
+      if (Number.isFinite(prevX) && Number.isFinite(prevT)) {
+        const dt = now - prevT;
+        if (dt >= 4 && dt < 200) {
+          instantSpeed = Math.abs(clampedX - prevX) / dt;
+        }
+      }
+      lastDragXRef.current = clampedX;
+      lastDragTimeRef.current = now;
+
+      const ema = smoothSpeedRef.current * 0.65 + instantSpeed * 0.35;
+      smoothSpeedRef.current = ema;
+      const normalized = Math.max(0, Math.min(1, (ema - 0.06) / 1.49));
+
+      if (dragStretchAnimRef.current) {
+        dragStretchAnimRef.current.stop();
+        dragStretchAnimRef.current = null;
+      }
+      dragStretch.setValue(normalized);
+
+      clearDragRelaxTimer();
+      dragRelaxTimerRef.current = setTimeout(() => {
+        dragRelaxTimerRef.current = null;
+        if (isDraggingRef.current && glassOnRef.current) {
+          relaxDragStretch();
+        }
+      }, 48);
+    },
+    [pillX, dragStretch, stopDragStretchAnim, clearDragRelaxTimer, relaxDragStretch]
+  );
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        slotWRef.current > 0 && Math.abs(g.dx) > 5 && Math.abs(g.dx) >= Math.abs(g.dy),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (evt, gestureState) => {
+        const w = slotWRef.current;
+        if (!Number.isFinite(w) || w <= 0) return;
+        isDraggingRef.current = true;
+        dragHoverIndexRef.current = activeIndexRef.current;
+        stopPillAnims();
+        stopDragStretchAnim();
+        stretchAnim.setValue(0);
+        dragStretch.setValue(0);
+        if (glassOnRef.current) {
+          animateLift(1);
+        }
+        measureTrackOrigin();
+        updateDragFromEvent(evt, gestureState, true);
+      },
+      onPanResponderMove: (evt, gestureState) => {
+        updateDragFromEvent(evt, gestureState, false);
+      },
+      onPanResponderRelease: () => {
+        isDraggingRef.current = false;
+        lastDragXRef.current = null;
+        lastDragTimeRef.current = null;
+        if (glassOnRef.current) {
+          relaxDragStretch();
+          animateLift(0);
+        } else {
+          stopDragStretchAnim();
+          smoothSpeedRef.current = 0;
+        }
+        const w = slotWRef.current;
+        if (!Number.isFinite(w) || w <= 0) return;
+        const targetIndex = Math.max(
+          0,
+          Math.min(BOTTOM_TABS.length - 1, Math.round(currentPillXRef.current / w))
+        );
+        const targetX = targetIndex * w;
+        dragHoverIndexRef.current = targetIndex;
+        prevIndexRef.current = targetIndex;
+        currentPillXRef.current = targetX;
+        springPillTo(targetX, false, 1);
+        const targetTab = BOTTOM_TABS[targetIndex];
+        if (targetTab && onSelectRef.current) {
+          onSelectRef.current(targetTab.key);
+        }
+      },
+      onPanResponderTerminate: () => {
+        isDraggingRef.current = false;
+        lastDragXRef.current = null;
+        lastDragTimeRef.current = null;
+        if (glassOnRef.current) {
+          relaxDragStretch();
+          animateLift(0);
+        } else {
+          stopDragStretchAnim();
+          smoothSpeedRef.current = 0;
+        }
+        const w = slotWRef.current;
+        if (!Number.isFinite(w) || w <= 0) return;
+        const snapIdx = activeIndexRef.current;
+        const snapX = snapIdx * w;
+        dragHoverIndexRef.current = snapIdx;
+        prevIndexRef.current = snapIdx;
+        currentPillXRef.current = snapX;
+        springPillTo(snapX, false, 1);
+      },
+    })
+  ).current;
+
+  const safeW = slotW > 0 ? slotW : 1;
+
+  const {
+    combinedScaleX,
+    combinedScaleY,
+    rimOpacity,
+    tabLensScales,
+    tabActiveOpacities,
+  } = useMemo(() => {
+    const dropletScaleX = stretchAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 1.26],
+      extrapolate: 'clamp',
+    });
+    const dropletScaleY = stretchAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 0.87],
+      extrapolate: 'clamp',
+    });
+    const dragScaleX = dragStretch.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 1.3],
+      extrapolate: 'clamp',
+    });
+    const dragScaleY = dragStretch.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 0.86],
+      extrapolate: 'clamp',
+    });
+    const liftScaleX = liftAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 1.05],
+      extrapolate: 'clamp',
+    });
+    const liftScaleY = liftAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 1.08],
+      extrapolate: 'clamp',
+    });
+    const rimOp = liftAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0.84, 1],
+      extrapolate: 'clamp',
+    });
+    const lensScales = BOTTOM_TABS.map((_, i) =>
+      pillX.interpolate({
+        inputRange: [(i - 1) * safeW, i * safeW, (i + 1) * safeW],
+        outputRange: [1, 1.08, 1],
+        extrapolate: 'clamp',
+      })
+    );
+    const activeOpacities = BOTTOM_TABS.map((_, i) =>
+      pillX.interpolate({
+        inputRange: [(i - 1) * safeW, i * safeW, (i + 1) * safeW],
+        outputRange: [0, 1, 0],
+        extrapolate: 'clamp',
+      })
+    );
+    return {
+      combinedScaleX: Animated.multiply(Animated.multiply(dropletScaleX, dragScaleX), liftScaleX),
+      combinedScaleY: Animated.multiply(Animated.multiply(dropletScaleY, dragScaleY), liftScaleY),
+      rimOpacity: rimOp,
+      tabLensScales: lensScales,
+      tabActiveOpacities: activeOpacities,
+    };
+  }, [pillX, stretchAnim, dragStretch, liftAnim, safeW]);
+
+  const pillFrostedBase = isLight ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.14)';
 
   const pillSurfaceStyle = {
     backgroundColor: C.accentSoft,
@@ -466,8 +800,8 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
 
   const pillGlowStyle = glassOn
     ? {
-        shadowColor: ACCENT,
-        shadowOpacity: isLight ? 0.14 : 0.24,
+        shadowColor: isLight ? '#0F172A' : '#000000',
+        shadowOpacity: isLight ? 0.1 : 0.24,
         shadowRadius: isLight ? 7 : 10,
         shadowOffset: { width: 0, height: 2 },
         elevation: 4,
@@ -475,7 +809,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     : null;
 
   const trackContent = (
-    <View style={cs.bottomTrack} onLayout={onTrackLayout}>
+    <View ref={trackRef} collapsable={false} style={cs.bottomTrack} onLayout={onTrackLayout} {...panResponder.panHandlers}>
       {slotW > 0 ? (
         <Animated.View
           pointerEvents="none"
@@ -484,11 +818,13 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             pillGlowStyle,
             {
               width: slotW,
-              transform: [
-                { translateX: indicatorX },
-                { scaleX: pillScaleX },
-                { scaleY: pillScaleY },
-              ],
+              transform: glassOn
+                ? [
+                    { translateX: pillX },
+                    { scaleX: combinedScaleX },
+                    { scaleY: combinedScaleY },
+                  ]
+                : [{ translateX: pillX }],
             },
           ]}
         >
@@ -498,12 +834,32 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
                 pointerEvents="none"
                 style={[StyleSheet.absoluteFill, { backgroundColor: pillFrostedBase }]}
               />
-              <View
+              <LinearGradient
                 pointerEvents="none"
-                style={[StyleSheet.absoluteFill, { backgroundColor: pillInteriorTint }]}
+                colors={
+                  isLight
+                    ? ['rgba(255,255,255,0.38)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.16)']
+                    : ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0.11)']
+                }
+                locations={[0, 0.5, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill}
               />
-              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: sheenOpacity }]}>
-                <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" accentColor={ACCENT} active />
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  cs.pillRadius,
+                  {
+                    opacity: rimOpacity,
+                    borderWidth: 1,
+                    borderColor: withAlpha(ACCENT, isLight ? 0.22 : 0.28),
+                  },
+                ]}
+              />
+              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: rimOpacity }]}>
+                <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" />
               </Animated.View>
             </View>
           ) : (
@@ -521,6 +877,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             : 'rgba(255,255,255,0.62)'
           : C.sub;
         const iconSize = glassOn ? r.ic(21) : r.ic(19.5);
+        const labelFontSize = glassOn ? r.fs(10.5, 9.5, 11.5) : r.fs(10, 9, 11);
         return (
           <Pressable
             key={t.key}
@@ -529,29 +886,87 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
             accessibilityState={{ selected: active }}
             style={cs.bottomTab}
           >
-            <Animated.View style={{ transform: [{ scale: iconScales[idx] }] }}>
-              <ChromeTabIcon
-                iconSet={t.iconSet}
-                name={active ? t.iconOn : t.icon}
-                size={iconSize}
-                color={active ? activeColor : inactiveColor}
-              />
-            </Animated.View>
-            <Text
-              style={[
-                cs.bottomLabel,
-                {
-                  color: active ? activeColor : inactiveColor,
-                  fontSize: glassOn ? r.fs(10.5, 9.5, 11.5) : r.fs(10, 9, 11),
-                  fontWeight: active ? '600' : glassOn ? '400' : '500',
-                },
-              ]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-            >
-              {t.label}
-            </Text>
+            {glassOn ? (
+              <Animated.View style={[cs.bottomTabLens, { transform: [{ scale: tabLensScales[idx] }] }]}>
+                <View style={cs.bottomTabStack}>
+                  <ChromeTabIcon
+                    iconSet={t.iconSet}
+                    name={t.icon}
+                    size={iconSize}
+                    color={inactiveColor}
+                  />
+                  <Text
+                    style={[
+                      cs.bottomLabel,
+                      {
+                        color: inactiveColor,
+                        fontSize: labelFontSize,
+                        fontWeight: '500',
+                      },
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
+                  >
+                    {t.label}
+                  </Text>
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[
+                      StyleSheet.absoluteFill,
+                      cs.bottomTabOverlayCenter,
+                      { opacity: tabActiveOpacities[idx] },
+                    ]}
+                  >
+                    <ChromeTabIcon
+                      iconSet={t.iconSet}
+                      name={t.iconOn}
+                      size={iconSize}
+                      color={activeColor}
+                    />
+                    <Text
+                      style={[
+                        cs.bottomLabel,
+                        {
+                          color: activeColor,
+                          fontSize: labelFontSize,
+                          fontWeight: '500',
+                        },
+                      ]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                    >
+                      {t.label}
+                    </Text>
+                  </Animated.View>
+                </View>
+              </Animated.View>
+            ) : (
+              <>
+                <ChromeTabIcon
+                  iconSet={t.iconSet}
+                  name={active ? t.iconOn : t.icon}
+                  size={iconSize}
+                  color={active ? activeColor : inactiveColor}
+                />
+                <Text
+                  style={[
+                    cs.bottomLabel,
+                    {
+                      color: active ? activeColor : inactiveColor,
+                      fontSize: labelFontSize,
+                      fontWeight: active ? '600' : '500',
+                    },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                >
+                  {t.label}
+                </Text>
+              </>
+            )}
           </Pressable>
         );
       })}
@@ -580,7 +995,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     <View
       style={[
         cs.bottomBarGlass,
-        isLight ? cs.lightGlassDockShadow : cs.darkGlassDockShadow,
+        isLight ? cs.lightGlassDockShadow : GLASS.dock.shadow,
       ]}
     >
       <LiquidGlass
@@ -588,9 +1003,9 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         variant="capsule"
         isInteractive
         isDark={!isLight}
-        intensity={isLight ? 38 : 34}
-        tintColor={isLight ? 'rgba(255,255,255,0.28)' : 'rgba(18,26,40,0.42)'}
-        highlightTint={isLight ? 'rgba(255,255,255,0.10)' : 'rgba(145,175,210,0.13)'}
+        intensity={isLight ? 38 : GLASS.dock.blur}
+        tintColor={isLight ? 'rgba(255,255,255,0.28)' : undefined}
+        highlightTint={isLight ? 'rgba(255,255,255,0.10)' : undefined}
         style={cs.bottomBarGlassSurface}
         contentStyle={cs.bottomBarGlassInner}
       >
@@ -653,7 +1068,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   const itemRectsRef = useRef({});
   const pillY = useRef(new Animated.Value(0)).current;
   const stretchAnim = useRef(new Animated.Value(0)).current;
-  const slideAnimRef = useRef(null);
+  const pillAnimRef = useRef(null);
   const stretchAnimRef = useRef(null);
   const pillMeasuredRef = useRef(false);
   const prevLayoutSigRef = useRef(layoutSig);
@@ -671,9 +1086,9 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   const [layoutTick, setLayoutTick] = useState(0);
 
   const stopSidePillAnims = useCallback(() => {
-    if (slideAnimRef.current) {
-      slideAnimRef.current.stop();
-      slideAnimRef.current = null;
+    if (pillAnimRef.current) {
+      pillAnimRef.current.stop();
+      pillAnimRef.current = null;
     }
     if (stretchAnimRef.current) {
       stretchAnimRef.current.stop();
@@ -694,7 +1109,6 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
         prevLayoutSigRef.current = layoutSig;
         pillMeasuredRef.current = false;
         stopSidePillAnims();
-        stretchAnim.setValue(0);
       }
       setPillReady(false);
       return;
@@ -727,40 +1141,46 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       return;
     }
 
-    stopSidePillAnims();
-    const slideAnim = Animated.spring(pillY, {
+    if (pillAnimRef.current) {
+      pillAnimRef.current.stop();
+      pillAnimRef.current = null;
+    }
+    if (stretchAnimRef.current) {
+      stretchAnimRef.current.stop();
+      stretchAnimRef.current = null;
+    }
+
+    const nextPill = Animated.spring(pillY, {
       toValue: rect.y,
-      stiffness: 250,
-      damping: 22,
-      mass: 0.8,
+      stiffness: 380,
+      damping: 28,
+      mass: 0.78,
       useNativeDriver: true,
     });
-    slideAnimRef.current = slideAnim;
-    slideAnim.start(({ finished }) => {
-      if (finished && slideAnimRef.current === slideAnim) {
-        slideAnimRef.current = null;
-      }
-    });
-
-    stretchAnim.setValue(0);
-    const stretchSeq = Animated.sequence([
+    const nextStretch = Animated.sequence([
       Animated.timing(stretchAnim, {
         toValue: 1,
-        duration: 90,
+        duration: 95,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
       Animated.spring(stretchAnim, {
         toValue: 0,
-        stiffness: 260,
-        damping: 16,
+        stiffness: 360,
+        damping: 20,
         mass: 0.75,
         useNativeDriver: true,
       }),
     ]);
-    stretchAnimRef.current = stretchSeq;
-    stretchSeq.start(({ finished }) => {
-      if (finished && stretchAnimRef.current === stretchSeq) {
+    pillAnimRef.current = nextPill;
+    stretchAnimRef.current = nextStretch;
+    nextPill.start(({ finished }) => {
+      if (finished && pillAnimRef.current === nextPill) {
+        pillAnimRef.current = null;
+      }
+    });
+    nextStretch.start(({ finished }) => {
+      if (finished && stretchAnimRef.current === nextStretch) {
         stretchAnimRef.current = null;
       }
     });
@@ -794,21 +1214,23 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     [stopSidePillAnims, pillY, stretchAnim]
   );
 
-  const pillScaleY = stretchAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 1.12],
-    extrapolate: 'clamp',
-  });
-  const pillScaleX = stretchAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0.94],
-    extrapolate: 'clamp',
-  });
-  const sheenOpacity = stretchAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.76, 1],
-    extrapolate: 'clamp',
-  });
+  const { pillScaleY, pillScaleX, sheenOpacity } = useMemo(() => ({
+    pillScaleY: stretchAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 1.2],
+      extrapolate: 'clamp',
+    }),
+    pillScaleX: stretchAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [1, 0.93],
+      extrapolate: 'clamp',
+    }),
+    sheenOpacity: stretchAnim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0.76, 1],
+      extrapolate: 'clamp',
+    }),
+  }), [stretchAnim]);
 
   const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
   const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
@@ -962,11 +1384,13 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
                 sidePillGlow,
                 {
                   height: pillH,
-                  transform: [
-                    { translateY: pillY },
-                    { scaleX: pillScaleX },
-                    { scaleY: pillScaleY },
-                  ],
+                  transform: glassOn
+                    ? [
+                        { translateY: pillY },
+                        { scaleX: pillScaleX },
+                        { scaleY: pillScaleY },
+                      ]
+                    : [{ translateY: pillY }],
                 },
               ]}
             >
@@ -1552,6 +1976,22 @@ const cs = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 2,
     zIndex: 1,
+  },
+  bottomTabLens: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bottomTabStack: {
+    width: '100%',
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bottomTabOverlayCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   bottomLabel: {
     marginTop: 2,

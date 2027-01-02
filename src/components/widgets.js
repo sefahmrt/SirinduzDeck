@@ -8,6 +8,8 @@ import {
   LiquidGlassDroplet,
   getLiquidGlassBorder,
 } from './LiquidGlass';
+import { useGlassPress, GlassPressLight } from './useGlassPress';
+import { GLASS } from '../themes/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { WORLD_CITIES } from '../data/settings';
 import { METRIC_MAP, readMetric, fmtUptime } from '../data/metrics';
@@ -73,6 +75,36 @@ const isDarkTheme = (C, isLight) => {
   return true;
 };
 
+export function mixGlassIconColor(color, amount = 0.25) {
+  const s = String(color || '').trim();
+  let r;
+  let g;
+  let b;
+  const hex6 = /^#?([0-9a-f]{6})$/i.exec(s);
+  const hex3 = !hex6 ? /^#?([0-9a-f]{3})$/i.exec(s) : null;
+  const rgb = !hex6 && !hex3 ? /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s) : null;
+  if (hex6) {
+    const n = parseInt(hex6[1], 16);
+    r = (n >> 16) & 255;
+    g = (n >> 8) & 255;
+    b = n & 255;
+  } else if (hex3) {
+    const h = hex3[1];
+    r = parseInt(h[0] + h[0], 16);
+    g = parseInt(h[1] + h[1], 16);
+    b = parseInt(h[2] + h[2], 16);
+  } else if (rgb) {
+    r = Number(rgb[1]);
+    g = Number(rgb[2]);
+    b = Number(rgb[3]);
+  } else {
+    return color;
+  }
+  const mix = (v) => Math.max(0, Math.min(255, Math.round(v + (255 - v) * amount)));
+  const hx = (v) => mix(v).toString(16).padStart(2, '0');
+  return `#${hx(r)}${hx(g)}${hx(b)}`;
+}
+
 export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, style, children }) {
   const glassWell = Boolean(isLiquidGlass);
   return (
@@ -84,12 +116,12 @@ export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, 
           borderRadius: radius,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: glassWell ? withAlpha(color, 0.24) : fallbackBg,
+          backgroundColor: glassWell ? 'transparent' : fallbackBg,
           overflow: 'hidden',
         },
         glassWell && {
           shadowColor: color,
-          shadowOpacity: 0.45,
+          shadowOpacity: 0.38,
           shadowRadius: 10,
           shadowOffset: { width: 0, height: 3 },
           elevation: 5,
@@ -101,7 +133,7 @@ export function GlassIconWell({ size, radius, color, fallbackBg, isLiquidGlass, 
         <>
           <LinearGradient
             pointerEvents="none"
-            colors={[withAlpha(color, 0.44), withAlpha(color, 0.14), withAlpha(color, 0.30)]}
+            colors={[withAlpha(color, 0.26), withAlpha(color, 0.12), withAlpha(color, 0.18)]}
             locations={[0, 0.52, 1]}
             start={{ x: 0.1, y: 0 }}
             end={{ x: 0.9, y: 1 }}
@@ -122,7 +154,7 @@ const glassPillStyle = (C, isLight, accentTint) => {
     backgroundColor: accentTint
       ? withAlpha(accentTint, dark ? 0.18 : 0.12)
       : dark
-        ? 'rgba(255,255,255,0.10)'
+        ? GLASS.control.tintColor
         : 'rgba(255,255,255,0.62)',
     ...getLiquidGlassBorder(dark, accentTint ? withAlpha(accentTint, dark ? 0.38 : 0.22) : undefined),
   };
@@ -361,10 +393,25 @@ function Spark({ data, max, height, ACCENT, RED, warnAt, isLiquidGlass }) {
   );
 }
 
-function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, C, ACCENT, shape, isLight, label, glassTile }) {
-  const glassOn = Boolean(C && C.isLiquidGlass);
+function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, C, ACCENT, shape, isLight, label, glassTile, hapticsEnabled = true }) {
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C && C.isLiquidGlass && !hasBitmapTexture);
   const dark = isDarkTheme(C, isLight);
   const rad = glassTile ? Math.min(14, Math.round(size * 0.34)) : size * shape.btn;
+  const glassPress = useGlassPress({
+    enabled: glassOn,
+    scaleX: 0.97,
+    scaleY: 0.96,
+    peakLight: 0.55,
+    haptic: 'soft',
+    hapticsEnabled,
+    hapticOnPressOnly: true,
+  });
+
+  const handleGlassPress = useCallback(() => {
+    glassPress.triggerPressHaptic();
+    if (onPress) onPress();
+  }, [glassPress, onPress]);
 
   if (glassOn) {
     const useCircle = !glassTile && shape.btn >= 0.45;
@@ -374,23 +421,37 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
 
     return (
       <View style={{ alignItems: 'center', width: label ? '100%' : undefined }}>
-        <Pressable
-          onPress={onPress}
-          hitSlop={6}
-          style={({ pressed }) => ({
-            width: size,
-            height: size,
-            borderRadius: r,
-            shadowColor: accentTint || (dark ? '#000000' : '#0F172A'),
-            shadowOpacity: accentTint ? (dark ? 0.46 : 0.24) : dark ? 0.36 : 0.14,
-            shadowRadius: accentTint ? 12 : 8,
-            shadowOffset: { width: 0, height: 4 },
-            elevation: accentTint ? 6 : 4,
-            opacity: pressed ? 0.78 : 1,
-            transform: [{ scale: pressed ? 0.93 : 1 }],
-          })}
+        <Animated.View
+          style={[
+            {
+              width: size,
+              height: size,
+              borderRadius: r,
+              ...(accentTint
+                ? {
+                    shadowColor: accentTint,
+                    shadowOpacity: dark ? 0.46 : 0.24,
+                    shadowRadius: 12,
+                    shadowOffset: { width: 0, height: 4 },
+                    elevation: 6,
+                  }
+                : dark
+                  ? GLASS.control.shadow
+                  : {
+                      shadowColor: '#0F172A',
+                      shadowOpacity: 0.14,
+                      shadowRadius: 8,
+                      shadowOffset: { width: 0, height: 4 },
+                      elevation: 4,
+                    }),
+            },
+            glassPress.animatedStyle,
+          ]}
         >
-          <View
+          <Pressable
+            onPress={handleGlassPress}
+            {...glassPress.handlers}
+            hitSlop={6}
             style={[
               StyleSheet.absoluteFill,
               {
@@ -401,11 +462,21 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
                 backgroundColor: accentTint
                   ? withAlpha(accentTint, dark ? 0.28 : 0.20)
                   : dark
-                    ? 'rgba(18,24,36,0.34)'
+                    ? GLASS.control.tintColor
                     : 'rgba(255,255,255,0.52)',
               },
             ]}
           >
+            {!accentTint && dark ? (
+              <LinearGradient
+                pointerEvents="none"
+                colors={GLASS.control.fillColors}
+                locations={GLASS.control.fillLocations}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={[StyleSheet.absoluteFill, { borderRadius: r }]}
+              />
+            ) : null}
             {useCircle ? (
               <LiquidGlassCircleOverlay
                 size={size}
@@ -424,8 +495,14 @@ function RoundIcon({ icon, node, size = 44, primary, ghost, onPress, color, st, 
               />
             )}
             {node || <Ionicons name={icon} size={Math.round(size * 0.46)} color={iconCol} />}
-          </View>
-        </Pressable>
+            <GlassPressLight
+              {...glassPress.lightProps}
+              radius={r}
+              diameter={Math.round(Math.max(72, size * 1.6))}
+              isDark={dark}
+            />
+          </Pressable>
+        </Animated.View>
         {label ? (
           <Text
             style={[st.tinyLabel, { marginTop: 3, width: '100%', paddingHorizontal: 2 }]}
@@ -692,7 +769,7 @@ export const CalendarWidget = React.memo(function CalendarWidget({ w, h, st, C, 
   );
 });
 
-export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C, ACCENT, shape, isLight }) {
+export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C, ACCENT, shape, isLight, hapticsEnabled = true }) {
   const now = useClock('fast', timer.running);
   const elapsed = timer.base + (timer.startedAt ? Math.max(0, (now - timer.startedAt) / 1000) : 0);
   const shown = timer.mode === 'stopwatch' ? elapsed : Math.max(0, timer.target - elapsed);
@@ -722,9 +799,9 @@ export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C,
           <Text style={[st.bigNum, { fontSize: clamp(h * 0.42, 24, 80), color: finished ? ACCENT : C.title }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{fmtHMS(shown)}</Text>
         </View>
         <View style={st.rowC}>
-          <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn + 6} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape, isLight }} />
+          <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn + 6} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
           <View style={{ width: 10 }} />
-          <RoundIcon icon="refresh" size={btn + 6} onPress={timer.reset} {...{ st, C, ACCENT, shape, isLight }} />
+          <RoundIcon icon="refresh" size={btn + 6} onPress={timer.reset} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
         </View>
       </View>
     );
@@ -740,9 +817,9 @@ export const TimerWidget = React.memo(function TimerWidget({ w, h, timer, st, C,
         {fmtHMS(shown)}
       </Text>
       <View style={st.rowC}>
-        <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon={timer.running ? 'pause' : 'play'} size={btn} primary onPress={timer.toggle} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
         <View style={{ width: 8 }} />
-        <RoundIcon icon="refresh" size={btn} onPress={timer.reset} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="refresh" size={btn} onPress={timer.reset} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
       </View>
     </View>
   );
@@ -993,7 +1070,7 @@ export const MoonWidget = React.memo(function MoonWidget({ w, h, st, C, isLight 
   );
 });
 
-export const GreetingWidget = React.memo(function GreetingWidget({ w, h, stats, connected, st, C, ACCENT, RED }) {
+export const GreetingWidget = React.memo(function GreetingWidget({ w, h, stats, connected, st, C, ACCENT, RED, isLight }) {
   const now = useClock('minute');
   const d = new Date(now);
   const hr = d.getHours();
@@ -1015,6 +1092,8 @@ export const GreetingWidget = React.memo(function GreetingWidget({ w, h, stats, 
     );
   }
   const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const wellIconColor = dark ? mixGlassIconColor(ACCENT, 0.25) : ACCENT;
   const iconSz = Math.round(Math.min(40, h * 0.26));
   const wellSz = clamp(Math.round(iconSz * 1.25), 34, 48);
   return (
@@ -1022,7 +1101,7 @@ export const GreetingWidget = React.memo(function GreetingWidget({ w, h, stats, 
       <View style={st.rowC}>
         {glassOn ? (
           <GlassIconWell size={wellSz} radius={Math.round(wellSz * 0.3)} color={ACCENT} fallbackBg={`${ACCENT}24`} isLiquidGlass>
-            <Ionicons name={icon} size={Math.round(wellSz * 0.54)} color={ACCENT} />
+            <Ionicons name={icon} size={Math.round(wellSz * 0.54)} color={wellIconColor} />
           </GlassIconWell>
         ) : (
           <Ionicons name={icon} size={iconSz} color={ACCENT} />
@@ -1049,7 +1128,7 @@ function WxEmpty({ wx, st, C }) {
   );
 }
 
-export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, st, C, ACCENT, RED }) {
+export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, st, C, ACCENT, RED, isLight }) {
   const { data, error, retry } = wx;
   if (!data) return <WxEmpty wx={wx} st={st} C={C} />;
   const info = WX_CODES(data.code, data.day);
@@ -1070,10 +1149,12 @@ export const WeatherWidget = React.memo(function WeatherWidget({ w, h, wx, cfg, 
     );
   }
   const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const wellIconColor = dark ? mixGlassIconColor(ACCENT, 0.25) : ACCENT;
   const wxWell = (sz) =>
     glassOn ? (
       <GlassIconWell size={sz} radius={Math.round(sz * 0.3)} color={ACCENT} fallbackBg={`${ACCENT}24`} isLiquidGlass>
-        <Ionicons name={info.icon} size={Math.round(sz * 0.56)} color={ACCENT} />
+        <Ionicons name={info.icon} size={Math.round(sz * 0.56)} color={wellIconColor} />
       </GlassIconWell>
     ) : (
       <Ionicons name={info.icon} size={sz} color={ACCENT} />
@@ -1290,7 +1371,7 @@ export const SunWidget = React.memo(function SunWidget({ w, h, wx, st, C, ACCENT
   );
 });
 
-export const WxDetailWidget = React.memo(function WxDetailWidget({ w, h, wx, st, C, ACCENT }) {
+export const WxDetailWidget = React.memo(function WxDetailWidget({ w, h, wx, st, C, ACCENT, isLight }) {
   if (!wx.data) return <WxEmpty wx={wx} st={st} C={C} />;
   const d = wx.data;
   const dirs = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
@@ -1321,13 +1402,15 @@ export const WxDetailWidget = React.memo(function WxDetailWidget({ w, h, wx, st,
   const cols = narrow ? 1 : 2;
   const list = all.slice(0, cols * Math.max(2, Math.floor(ih / (narrow ? 24 : 36))));
   const glassOn = Boolean(C.isLiquidGlass);
+  const dark = isDarkTheme(C, isLight);
+  const wellIconColor = dark ? mixGlassIconColor(ACCENT, 0.25) : ACCENT;
   return (
     <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'space-around' }}>
       {list.map(([icon, label, value]) => (
         <View key={label} style={[st.rowC, { width: `${100 / cols}%` }]}>
           {glassOn ? (
             <GlassIconWell size={24} radius={8} color={ACCENT} fallbackBg={`${ACCENT}20`} isLiquidGlass style={{ marginRight: 7 }}>
-              <Ionicons name={icon} size={13} color={ACCENT} />
+              <Ionicons name={icon} size={13} color={wellIconColor} />
             </GlassIconWell>
           ) : (
             <Ionicons name={icon} size={16} color={ACCENT} style={{ marginRight: 6 }} />
@@ -2039,7 +2122,7 @@ const CrossfadeArtGlow = React.memo(function CrossfadeArtGlow({ uri, dark }) {
   );
 });
 
-export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape, isLight }) {
+export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTrack, togglePlay, onCmd, st, C, ACCENT, shape, isLight, hapticsEnabled = true }) {
   const { iw, ih, narrow, tall } = dims(w, h);
   const column = narrow || (tall && w < 420);
   const art = column ? Math.max(0, Math.min(iw, ih - (tall ? 124 : 80))) : Math.min(ih, iw * 0.34, 88);
@@ -2207,7 +2290,7 @@ export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTra
               <Text style={[st.trackTitle, { color: C.title, fontSize: 14 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : 'Çalan bir şey yok'}</Text>
               {h >= 56 ? <Text style={[st.tinyText, { marginTop: 1 }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.artist : 'PC’de medya başlatın'}</Text> : null}
             </View>
-            <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={pb} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight }} />
+            <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={pb} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
           </View>
         </View>
       );
@@ -2219,16 +2302,16 @@ export const MediaWidget = React.memo(function MediaWidget({ w, h, media, hasTra
         <View style={[root, { alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8, paddingHorizontal: 6 }]}>
           {artBox(size)}
           <Text style={[st.tinyText, { alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} ellipsizeMode="tail">{hasTrack ? media.title : '—'}</Text>
-          <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={34} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight }} />
+          <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={34} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
         </View>
       </View>
     );
   }
   const controls = (
     <View style={[st.rowC, { justifyContent: 'center', gap: column ? 8 : 12 }]}>
-      <RoundIcon icon="play-skip-back" size={btn} ghost={!glassOn} color={C.title} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape, isLight }} />
-      <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={btn + 8} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight }} />
-      <RoundIcon icon="play-skip-forward" size={btn} ghost={!glassOn} color={C.title} onPress={() => onCmd('next', 'Sonraki')} {...{ st, C, ACCENT, shape, isLight }} />
+      <RoundIcon icon="play-skip-back" size={btn} ghost={!glassOn} color={C.title} onPress={() => onCmd('prev', 'Önceki')} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
+      <RoundIcon icon={media.isPlaying ? 'pause' : 'play'} size={btn + 8} primary onPress={togglePlay} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
+      <RoundIcon icon="play-skip-forward" size={btn} ghost={!glassOn} color={C.title} onPress={() => onCmd('next', 'Sonraki')} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
     </View>
   );
   if (column) {
@@ -2387,7 +2470,7 @@ export const CommandWidget = React.memo(function CommandWidget({ kind, w, h, wUn
   );
 });
 
-export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, onCmd, st, C, ACCENT, shape, isLight }) {
+export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, onCmd, st, C, ACCENT, shape, isLight, hapticsEnabled = true }) {
   const [vol, setVol] = useState(null);
   const hold = useRef(0);
   const sendTimer = useRef(null);
@@ -2458,9 +2541,9 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
     const b = Math.max(26, Math.min(38, h - 20));
     return (
       <View style={{ width: '100%', height: '100%', overflow: 'hidden', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10 }}>
-        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
         <Text style={[st.bigNum, { fontSize: clamp(h * 0.4, 16, 30), color: C.title, flex: 1, marginHorizontal: 8, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{vol === null ? '—' : vol}</Text>
-        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
       </View>
     );
   }
@@ -2468,9 +2551,9 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
     const b = Math.max(26, Math.min(36, w - 20));
     return (
       <View style={{ width: '100%', height: '100%', overflow: 'hidden', alignItems: 'center', justifyContent: 'space-around', paddingVertical: 8, paddingHorizontal: 4 }}>
-        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="add" size={b} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
         <Text style={[st.bigNum, { fontSize: clamp(w * 0.3, 14, 26), color: C.title, alignSelf: 'stretch', textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{vol === null ? '—' : vol}</Text>
-        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="remove" size={b} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
       </View>
     );
   }
@@ -2478,9 +2561,9 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Title text="SES" st={st} color={C.artist} />
       <View style={[st.rowC, { justifyContent: 'space-between' }]}>
-        <RoundIcon icon="remove" size={btn} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="remove" size={btn} onPress={() => step(-5)} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
         <Text style={[st.bigNum, { fontSize: Math.max(16, Math.min(tall ? 56 : 34, w * 0.2)), color: C.title, marginHorizontal: 6 }]} numberOfLines={1} adjustsFontSizeToFit>{vol === null ? '—' : vol}</Text>
-        <RoundIcon icon="add" size={btn} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight }} />
+        <RoundIcon icon="add" size={btn} primary onPress={() => step(5)} {...{ st, C, ACCENT, shape, isLight, hapticsEnabled }} />
       </View>
       <View style={{ flexDirection: 'row', height: tall ? 46 : 12, alignItems: 'center' }}>
         {Array.from({ length: barCount }).map((_, i) => {
@@ -2524,12 +2607,41 @@ export const VolumeWidget = React.memo(function VolumeWidget({ w, h, serverUrl, 
 });
 
 
-export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, onCmd, itemMap, renderIcon, st, C, ACCENT, RED, shape }) {
+export const ShortcutWidget = React.memo(function ShortcutWidget({
+  w,
+  h,
+  cfg,
+  onCmd,
+  itemMap,
+  renderIcon,
+  st,
+  C,
+  ACCENT,
+  RED,
+  shape,
+  isLight,
+  cardHandlesGlassPress = false,
+  hapticsEnabled = true,
+}) {
   const [macros, setMacros] = useState(() => getCachedMacros());
   const [macroStatus, setMacroStatus] = useState(() => getCachedMacroStatus());
 
   useEffect(() => subscribeMacros(setMacros), []);
   useEffect(() => subscribeMacroStatus(setMacroStatus), []);
+
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C && C.isLiquidGlass && !hasBitmapTexture);
+  const dark = isDarkTheme(C, isLight);
+  const localGlassPress = Boolean(glassOn && !cardHandlesGlassPress);
+  const glassPress = useGlassPress({
+    enabled: localGlassPress,
+    scaleX: 0.97,
+    scaleY: 0.96,
+    peakLight: 0.55,
+    haptic: 'soft',
+    hapticsEnabled,
+    hapticOnPressOnly: true,
+  });
 
   const isLauncher = cfg && cfg.type === 'open_target';
   const isMacro = cfg && cfg.type === 'macro';
@@ -2564,6 +2676,8 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
       : !isLauncher && item.danger
         ? RED
         : ACCENT;
+  const wellIconColor = glassOn && dark ? mixGlassIconColor(color, 0.25) : color;
+  const stopIconColor = glassOn && dark ? mixGlassIconColor('#ef4444', 0.25) : '#ef4444';
   const label = isLauncher
     ? (cfg.label || '').trim() || target
     : isMacro
@@ -2640,20 +2754,20 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
       radius={boxRadius}
       color={color}
       fallbackBg={tintBg}
-      isLiquidGlass={C.isLiquidGlass}
+      isLiquidGlass={glassOn}
     >
       {isRunningActive ? (
-        <Ionicons name="stop" size={iconSize} color="#ef4444" />
+        <Ionicons name="stop" size={iconSize} color={stopIconColor} />
       ) : effectiveCustomIcon ? (
         <Image source={{ uri: effectiveCustomIcon }} style={{ width: box, height: box, borderRadius: boxRadius }} resizeMode="cover" />
       ) : isLauncher ? (
-        <Ionicons name={cfg.icon || 'open-outline'} size={iconSize} color={color} />
+        <Ionicons name={cfg.icon || 'open-outline'} size={iconSize} color={wellIconColor} />
       ) : isMacro ? (
-        <Ionicons name={cfg.icon || (macroObj && macroObj.icon) || 'git-network-outline'} size={iconSize} color={color} />
+        <Ionicons name={cfg.icon || (macroObj && macroObj.icon) || 'git-network-outline'} size={iconSize} color={wellIconColor} />
       ) : cfg.icon ? (
-        <Ionicons name={cfg.icon} size={iconSize} color={color} />
+        <Ionicons name={cfg.icon} size={iconSize} color={wellIconColor} />
       ) : (
-        renderIcon(item, iconSize, color)
+        renderIcon(item, iconSize, wellIconColor)
       )}
     </GlassIconWell>
   );
@@ -2679,40 +2793,38 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
       {label}
     </Text>
   ) : null;
-  return (
-    <Pressable
-      style={({ pressed }) => [
-        {
-          width: '100%',
-          height: '100%',
-          overflow: 'hidden',
-          flexDirection: rowTier ? 'row' : 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: micro ? 4 : t === 'stripV' ? 4 : 0,
-          opacity: pressed ? 0.7 : 1,
-          transform: [{ scale: pressed ? 0.96 : 1 }],
-        },
-        isRunningActive && {
-          backgroundColor: 'rgba(239,68,68,0.08)',
-          borderRadius: Math.min(shape.card || 14, 16),
-          borderWidth: 1,
-          borderColor: 'rgba(239,68,68,0.45)',
-          padding: micro ? 4 : 8,
-        },
-      ]}
-      onPress={() => {
-        if (isLauncher) {
-          onCmd('open_target', label, { action: 'open_target', target });
-        } else if (isMacro && toggleMode) {
-          toggleMacro(macroId, { forceRepeat: continuousRepeat, repeatLoopContinuous: continuousRepeat });
-        } else if (isMacro) {
-          onCmd('run_macro', label, { action: 'run_macro', macroId });
-        } else {
-          onCmd(item.id, label, { confirm: item.confirm, danger: item.danger });
-        }
-      }}
-    >
+  const handleShortcutPress = () => {
+    if (localGlassPress) glassPress.triggerPressHaptic();
+    if (isLauncher) {
+      onCmd('open_target', label, { action: 'open_target', target });
+    } else if (isMacro && toggleMode) {
+      toggleMacro(macroId, { forceRepeat: continuousRepeat, repeatLoopContinuous: continuousRepeat });
+    } else if (isMacro) {
+      onCmd('run_macro', label, { action: 'run_macro', macroId });
+    } else {
+      onCmd(item.id, label, { confirm: item.confirm, danger: item.danger });
+    }
+  };
+  const baseBodyStyle = [
+    {
+      width: '100%',
+      height: '100%',
+      overflow: 'hidden',
+      flexDirection: rowTier ? 'row' : 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: micro ? 4 : t === 'stripV' ? 4 : 0,
+    },
+    isRunningActive && {
+      backgroundColor: 'rgba(239,68,68,0.08)',
+      borderRadius: Math.min(shape.card || 14, 16),
+      borderWidth: 1,
+      borderColor: 'rgba(239,68,68,0.45)',
+      padding: micro ? 4 : 8,
+    },
+  ];
+  const innerNodes = (
+    <>
       {iconBox}
       {rowTier ? (
         <View style={{ flex: 1, minWidth: 0, marginLeft: 12, justifyContent: 'center', alignItems: 'flex-start' }}>
@@ -2728,11 +2840,77 @@ export const ShortcutWidget = React.memo(function ShortcutWidget({ w, h, cfg, on
         </View>
       )}
       {cornerDot}
+    </>
+  );
+  if (glassOn) {
+    if (cardHandlesGlassPress) {
+      return (
+        <Pressable style={baseBodyStyle} onPress={handleShortcutPress}>
+          {innerNodes}
+        </Pressable>
+      );
+    }
+    const glassRadius = Math.min(shape.card || 14, 16);
+    return (
+      <Animated.View style={[{ width: '100%', height: '100%', borderRadius: glassRadius, overflow: 'hidden' }, glassPress.animatedStyle]}>
+        <Pressable style={baseBodyStyle} {...glassPress.handlers} onPress={handleShortcutPress}>
+          {innerNodes}
+        </Pressable>
+        <GlassPressLight
+          {...glassPress.lightProps}
+          radius={glassRadius}
+          diameter={Math.round(Math.max(100, Math.min(200, Math.max(w, h) * 0.75)))}
+          isDark={dark}
+        />
+      </Animated.View>
+    );
+  }
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        ...baseBodyStyle,
+        {
+          opacity: pressed ? 0.7 : 1,
+          transform: [{ scale: pressed ? 0.96 : 1 }],
+        },
+      ]}
+      onPress={handleShortcutPress}
+    >
+      {innerNodes}
     </Pressable>
   );
 });
 
-export const ClipboardWidget = React.memo(function ClipboardWidget({ w, h, wUnits, hUnits, onCmd, itemMap, renderIcon, st, C, ACCENT, shape }) {
+export const ClipboardWidget = React.memo(function ClipboardWidget({
+  w,
+  h,
+  wUnits,
+  hUnits,
+  onCmd,
+  itemMap,
+  renderIcon,
+  st,
+  C,
+  ACCENT,
+  shape,
+  isLight,
+  cardHandlesGlassPress = false,
+  hapticsEnabled = true,
+}) {
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C && C.isLiquidGlass && !hasBitmapTexture);
+  const dark = isDarkTheme(C, isLight);
+  const localGlassPress = Boolean(glassOn && !cardHandlesGlassPress);
+  const glassPress = useGlassPress({
+    enabled: localGlassPress,
+    scaleX: 0.97,
+    scaleY: 0.96,
+    peakLight: 0.55,
+    haptic: 'soft',
+    hapticsEnabled,
+    hapticOnPressOnly: true,
+  });
+
   const tiny = (typeof wUnits === 'number' && typeof hUnits === 'number' && wUnits <= 0.5 && hUnits <= 0.5) || (w < 105 && h < 105);
   const L = lay(w, h);
   const rowTier = L.tier === 'stripH';
@@ -2740,29 +2918,32 @@ export const ClipboardWidget = React.memo(function ClipboardWidget({ w, h, wUnit
   const boxRadius = shape.card === 0 ? 0 : Math.min(15, Math.round(box * 0.3));
   const iconSize = Math.round(box * 0.5);
   const clipItem = (itemMap && itemMap.clipboard_sync) || { id: 'clipboard_sync', icon: 'clipboard-outline' };
+  const wellIconColor = glassOn && dark ? mixGlassIconColor(ACCENT, 0.25) : ACCENT;
 
-  return (
-    <Pressable
-      onPress={() => onCmd('clipboard_sync', 'Pano Senkron')}
-      style={({ pressed }) => ({
-        flex: 1,
-        flexDirection: rowTier ? 'row' : 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: tiny ? 0 : rowTier ? 12 : 9,
-        padding: tiny ? 4 : 6,
-        opacity: pressed ? 0.72 : 1,
-        transform: [{ scale: pressed ? 0.96 : 1 }],
-      })}
-    >
+  const handleClipPress = () => {
+    if (localGlassPress) glassPress.triggerPressHaptic();
+    onCmd('clipboard_sync', 'Pano Senkron');
+  };
+
+  const bodyStyle = {
+    flex: 1,
+    flexDirection: rowTier ? 'row' : 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: tiny ? 0 : rowTier ? 12 : 9,
+    padding: tiny ? 4 : 6,
+  };
+
+  const innerNodes = (
+    <>
       <GlassIconWell
         size={box}
         radius={boxRadius}
         color={ACCENT}
         fallbackBg={C.accentSoft || `${ACCENT}22`}
-        isLiquidGlass={C.isLiquidGlass}
+        isLiquidGlass={glassOn}
       >
-        {renderIcon(clipItem, iconSize, ACCENT)}
+        {renderIcon(clipItem, iconSize, wellIconColor)}
       </GlassIconWell>
       {!tiny && (
         <Text
@@ -2782,6 +2963,43 @@ export const ClipboardWidget = React.memo(function ClipboardWidget({ w, h, wUnit
           Pano Senkron
         </Text>
       )}
+    </>
+  );
+
+  if (glassOn) {
+    if (cardHandlesGlassPress) {
+      return (
+        <Pressable onPress={handleClipPress} style={bodyStyle}>
+          {innerNodes}
+        </Pressable>
+      );
+    }
+    const glassRadius = Math.min(shape.card || 14, 16);
+    return (
+      <Animated.View style={[{ flex: 1, borderRadius: glassRadius, overflow: 'hidden' }, glassPress.animatedStyle]}>
+        <Pressable onPress={handleClipPress} {...glassPress.handlers} style={bodyStyle}>
+          {innerNodes}
+        </Pressable>
+        <GlassPressLight
+          {...glassPress.lightProps}
+          radius={glassRadius}
+          diameter={Math.round(Math.max(100, Math.min(200, Math.max(w, h) * 0.75)))}
+          isDark={dark}
+        />
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={handleClipPress}
+      style={({ pressed }) => ({
+        ...bodyStyle,
+        opacity: pressed ? 0.72 : 1,
+        transform: [{ scale: pressed ? 0.96 : 1 }],
+      })}
+    >
+      {innerNodes}
     </Pressable>
   );
 });

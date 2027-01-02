@@ -2,6 +2,8 @@
   const webview = window.chrome && window.chrome.webview ? window.chrome.webview : null;
   const maxLines = 500;
   let qrUrl = '';
+  let serverState = 'stopped';
+  let expoState = 'stopped';
   let serverQr = { ok: false, payload: '', qrBase64: '', message: 'QR kodu için önce sunucuyu başlatın.' };
 
   const els = {
@@ -59,14 +61,26 @@
     if (webview) webview.postMessage(payload);
   }
 
-  function setStatus(pill, textEl, running) {
-    pill.classList.toggle('active', Boolean(running));
-    textEl.textContent = running ? 'Çalışıyor' : 'Durduruldu';
+  function normalizeState(state, legacyRunning) {
+    if (state === 'starting' || state === 'running' || state === 'stopped') return state;
+    return legacyRunning ? 'running' : 'stopped';
   }
 
-  function setButtonRunning(btn, running) {
-    btn.classList.toggle('running', Boolean(running));
-    btn.textContent = running ? '■  Durdur' : '▶  Başlat';
+  function setStatus(pill, textEl, state) {
+    pill.classList.toggle('active', state === 'running');
+    pill.classList.toggle('starting', state === 'starting');
+    if (state === 'running') textEl.textContent = 'Çalışıyor';
+    else if (state === 'starting') textEl.textContent = 'Başlatılıyor...';
+    else textEl.textContent = 'Durduruldu';
+  }
+
+  function setButtonState(btn, state) {
+    const canStop = state === 'starting' || state === 'running';
+    btn.classList.toggle('btn-stop', canStop);
+    btn.classList.toggle('btn-play', !canStop);
+    btn.classList.toggle('running', canStop);
+    btn.classList.toggle('starting', state === 'starting');
+    btn.textContent = canStop ? '■  Durdur' : '▶  Başlat';
   }
 
   function appendLog(tab, time, message, color) {
@@ -91,19 +105,33 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  function updateQrButtons() {
+    const canShowServerQr = serverState === 'running';
+    els.btnServerQr.classList.toggle('hidden', !canShowServerQr);
+    els.btnServerQr.disabled = !canShowServerQr;
+    if (!canShowServerQr) els.serverQrModal.classList.remove('open');
+
+    const canShowExpoQr = expoState === 'running' && Boolean(qrUrl);
+    els.btnExpoQr.classList.toggle('hidden', !canShowExpoQr);
+    els.btnExpoQr.disabled = !canShowExpoQr;
+    if (!canShowExpoQr) els.qrModal.classList.remove('open');
+  }
+
   function applyState(msg) {
     if (typeof msg.port === 'number' && msg.ip) {
       els.serverInfo.textContent = `Port: ${msg.port}  •  IP: ${msg.ip}`;
     }
-    if (typeof msg.serverRunning === 'boolean') {
-      setStatus(els.serverStatus, els.serverStatusText, msg.serverRunning);
-      setButtonRunning(els.btnServerStart, msg.serverRunning);
-      els.btnServerRestart.disabled = !msg.serverRunning;
+    if (typeof msg.serverState === 'string' || typeof msg.serverRunning === 'boolean') {
+      serverState = normalizeState(msg.serverState, msg.serverRunning);
+      setStatus(els.serverStatus, els.serverStatusText, serverState);
+      setButtonState(els.btnServerStart, serverState);
+      els.btnServerRestart.disabled = serverState === 'stopped';
     }
-    if (typeof msg.expoRunning === 'boolean') {
-      setStatus(els.expoStatus, els.expoStatusText, msg.expoRunning);
-      setButtonRunning(els.btnExpoStart, msg.expoRunning);
-      els.btnExpoRestart.disabled = !msg.expoRunning;
+    if (typeof msg.expoState === 'string' || typeof msg.expoRunning === 'boolean') {
+      expoState = normalizeState(msg.expoState, msg.expoRunning);
+      setStatus(els.expoStatus, els.expoStatusText, expoState);
+      setButtonState(els.btnExpoStart, expoState);
+      els.btnExpoRestart.disabled = expoState === 'stopped';
     }
     if (typeof msg.developerMode === 'boolean') {
       els.expoCard.classList.toggle('hidden', !msg.developerMode);
@@ -113,12 +141,12 @@
     }
     if ('qrUrl' in msg) {
       qrUrl = msg.qrUrl || '';
-      els.btnExpoQr.classList.toggle('hidden', !qrUrl || !msg.expoRunning);
       if (msg.qrBase64) {
         els.qrImage.src = 'data:image/png;base64,' + msg.qrBase64;
       }
       els.qrUrl.textContent = qrUrl;
     }
+    updateQrButtons();
   }
 
   els.btnServerStart.addEventListener('click', () => post({ type: 'action', action: 'serverToggle' }));
@@ -136,17 +164,21 @@
     post({ type: 'action', action: 'clearLog', tab: 'expo' });
   });
   els.btnExpoQr.addEventListener('click', () => {
-    if (!qrUrl) return;
+    if (expoState !== 'running' || !qrUrl) return;
     els.qrUrl.textContent = qrUrl;
     els.qrModal.classList.add('open');
   });
   els.btnCloseQr.addEventListener('click', () => els.qrModal.classList.remove('open'));
   els.btnServerQr.addEventListener('click', () => {
+    if (serverState !== 'running') return;
     renderServerQr();
     els.serverQrModal.classList.add('open');
     post({ type: 'action', action: 'serverQrRefresh' });
   });
-  els.btnServerQrRefresh.addEventListener('click', () => post({ type: 'action', action: 'serverQrRefresh' }));
+  els.btnServerQrRefresh.addEventListener('click', () => {
+    if (serverState !== 'running') return;
+    post({ type: 'action', action: 'serverQrRefresh' });
+  });
   els.btnServerQrClose.addEventListener('click', () => els.serverQrModal.classList.remove('open'));
   els.btnCopyQr.addEventListener('click', () => {
     if (!qrUrl) return;
@@ -180,5 +212,6 @@
   }
 
   renderServerQr();
+  updateQrButtons();
   post({ type: 'ready' });
 })();

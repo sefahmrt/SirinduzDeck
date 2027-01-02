@@ -3,6 +3,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using QRCoder;
 using SirinduzDeckStudio.Controls;
+using SirinduzDeckStudio.Services;
 
 namespace SirinduzDeckStudio.Views
 {
@@ -24,8 +25,8 @@ namespace SirinduzDeckStudio.Views
         private string _serverDir = string.Empty;
         private string _stdoutToken = string.Empty;
         private string _stdoutTokenDir = string.Empty;
-        private bool _serverRunning;
-        private bool _expoRunning;
+        private ServiceState _serverState = ServiceState.Stopped;
+        private ServiceState _expoState = ServiceState.Stopped;
         private bool _developerMode = true;
         private string _currentQrUrl = string.Empty;
         private string _qrBase64 = string.Empty;
@@ -33,8 +34,11 @@ namespace SirinduzDeckStudio.Views
         private readonly List<(string Time, string Message, string Color)> _expoLogs = new();
 
         public string ActiveLogTab => _activeTab;
-        public bool IsServerRunning => _serverRunning;
-        public bool IsExpoRunning => _expoRunning;
+        public ServiceState ServerState => _serverState;
+        public ServiceState ExpoState => _expoState;
+        public bool IsServerRunning => _serverState == ServiceState.Running;
+        public bool IsExpoRunning => _expoState == ServiceState.Running;
+        public string CurrentQrUrl => _currentQrUrl;
         public bool ExpoClearCacheChecked { get; private set; } = true;
 
         public event Action<string>? OpenFolderRequested;
@@ -192,7 +196,10 @@ namespace SirinduzDeckStudio.Views
                         string tab = root.TryGetProperty("tab", out JsonElement t) ? t.GetString() ?? "server" : "server";
                         ClearLog(tab, notifyWeb: false);
                     }
-                    else if (action == "serverQrRefresh") PushServerQr();
+                    else if (action == "serverQrRefresh")
+                    {
+                        if (_serverState == ServiceState.Running) PushServerQr();
+                    }
                     else if (action == "copyQr")
                     {
                         string url = root.TryGetProperty("url", out JsonElement u) ? u.GetString() ?? string.Empty : string.Empty;
@@ -218,17 +225,17 @@ namespace SirinduzDeckStudio.Views
             PushServerQr();
         }
 
-        public void SetServerRunning(bool running)
+        public void SetServerState(ServiceState state)
         {
-            _serverRunning = running;
-            if (!running)
+            _serverState = state;
+            if (state == ServiceState.Stopped)
             {
                 _stdoutToken = string.Empty;
                 _stdoutTokenDir = string.Empty;
             }
             PushStateToWeb();
             PushServerQr();
-            if (running)
+            if (state == ServiceState.Running)
             {
                 _ = Task.Delay(2000).ContinueWith(_ =>
                 {
@@ -237,10 +244,10 @@ namespace SirinduzDeckStudio.Views
             }
         }
 
-        public void SetExpoRunning(bool running)
+        public void SetExpoState(ServiceState state)
         {
-            _expoRunning = running;
-            if (!running)
+            _expoState = state;
+            if (state == ServiceState.Stopped)
             {
                 _currentQrUrl = string.Empty;
                 _qrBase64 = string.Empty;
@@ -359,6 +366,13 @@ namespace SirinduzDeckStudio.Views
             }
         }
 
+        private static string ToStateString(ServiceState state) => state switch
+        {
+            ServiceState.Starting => "starting",
+            ServiceState.Running => "running",
+            _ => "stopped"
+        };
+
         private void PushStateToWeb()
         {
             if (!_webReady) return;
@@ -367,8 +381,10 @@ namespace SirinduzDeckStudio.Views
                 type = "state",
                 port = _serverPort,
                 ip = _localIp,
-                serverRunning = _serverRunning,
-                expoRunning = _expoRunning,
+                serverState = ToStateString(_serverState),
+                expoState = ToStateString(_expoState),
+                serverRunning = _serverState == ServiceState.Running,
+                expoRunning = _expoState == ServiceState.Running,
                 developerMode = _developerMode,
                 qrUrl = _currentQrUrl,
                 qrBase64 = _qrBase64

@@ -414,7 +414,7 @@ const gt = StyleSheet.create({
     elevation: 4,
   },
   thumbFill: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   thumbHighlight: {
     position: 'absolute',
@@ -889,7 +889,7 @@ const SettingsPage = React.memo(function SettingsPage({
             : null),
         },
         checkBadgeSheen: {
-          ...StyleSheet.absoluteFillObject,
+          ...StyleSheet.absoluteFill,
           borderRadius: 12,
         },
         visualCardFooter: {

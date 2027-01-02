@@ -160,6 +160,51 @@ const CLASSIC_UI_SHAPE = {
   pixel: false,
 };
 
+export const GLASS = {
+  card: {
+    blur: 28,
+    fillAlpha: [0.10, 0.04, 0.06],
+    fillColors: ['rgba(255,255,255,0.10)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0.06)'],
+    fillLocations: [0, 0.5, 1],
+    tintColor: 'rgba(255,255,255,0.06)',
+    shadow: {
+      shadowColor: '#000000',
+      shadowOpacity: 0.36,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 8,
+    },
+  },
+  control: {
+    blur: 24,
+    fillAlpha: [0.14, 0.07, 0.10],
+    fillColors: ['rgba(255,255,255,0.14)', 'rgba(255,255,255,0.07)', 'rgba(255,255,255,0.10)'],
+    fillLocations: [0, 0.5, 1],
+    tintColor: 'rgba(255,255,255,0.10)',
+    shadow: {
+      shadowColor: '#000000',
+      shadowOpacity: 0.42,
+      shadowRadius: 14,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 6,
+    },
+  },
+  dock: {
+    blur: 34,
+    fillAlpha: [0.12, 0.06, 0.08],
+    fillColors: ['rgba(255,255,255,0.12)', 'rgba(255,255,255,0.06)', 'rgba(255,255,255,0.08)'],
+    fillLocations: [0, 0.5, 1],
+    tintColor: 'rgba(255,255,255,0.08)',
+    shadow: {
+      shadowColor: '#000000',
+      shadowOpacity: 0.45,
+      shadowRadius: 22,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: 10,
+    },
+  },
+};
+
 export function corners(shape, r) {
   const small = Math.min(4, r);
   let v = [r, r, r, r];
@@ -558,6 +603,7 @@ function enrichSurface(theme, classicUi = false, liquidGlass = false) {
     } else {
       const crystalSlate = [145, 175, 210];
       surfaceOverrides = {
+        bg: theme.hasCustomBase ? theme.C.bg : '#0d111d',
         card: rgbaOf(mixRgb(cardBase, crystalSlate, 0.28), 0.44),
         rail: rgbaOf(mixRgb(railBase, crystalSlate, 0.26), 0.46),
         key: rgbaOf(mixRgb(keyBase, crystalSlate, 0.32), 0.42),
