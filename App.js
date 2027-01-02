@@ -18,10 +18,9 @@ import {
   Vibration,
   View,
   useColorScheme,
-  useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Ionicons, MaterialCommunityIcons, Feather, FontAwesome5 } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -50,6 +49,7 @@ import YoutubeLiveArtSlot from './src/components/YoutubeLiveArtSlot';
 import { VolumeSlider, MediaProgress, CompactSeekBar, SpotifyVerticalVolume, MarqueeText, LyricsBox, SpotifyListModal } from './src/components/MediaControls';
 
 import TabEditor from './src/components/TabEditor';
+import { setWidgetEditorBatteryLive } from './src/components/WidgetEditor';
 import TimerView from './src/components/TimerView';
 import OnboardingModal, { getOnboardingCompleted } from './src/components/OnboardingModal';
 import ClipboardModal from './src/components/ClipboardModal';
@@ -75,8 +75,21 @@ import {
   getDeviceProfile,
   saveDeviceProfile,
   subscribeRemoteProfileVersion,
+  getCachedBattery,
+  getBattery,
+  refreshBattery,
+  connectBatteryWs,
+  subscribeLocalPhoneBattery,
 } from './src/utils/api';
-import { useResponsive, clamp, UiScaleProvider, scaleFonts } from './src/utils/responsive';
+import {
+  useResponsive,
+  clamp,
+  UiScaleProvider,
+  scaleFonts,
+  isStaleOrientationLayout,
+  shouldUpdateLayoutSize,
+  shouldUpdateLayoutSpan,
+} from './src/utils/responsive';
 import { ThemeContext, buildTheme, useTheme, surface, corners, fontOf, GLASS } from './src/themes/theme';
 import { PixelBackground, PixelTexture } from './src/themes/PixelBackground';
 import { SpiderBackground, SpiderTexture, SpiderOverlay } from './src/themes/SpiderBackground';
@@ -318,7 +331,7 @@ function withAlpha(color, alpha) {
 }
 
 const AmbientGlassBackdrop = React.memo(function AmbientGlassBackdrop({ bg, accent, isLight }) {
-  const { width, height } = useWindowDimensions();
+  const r = useResponsive();
   const rawId = useId();
   const uid = useMemo(() => rawId.replace(/[^a-zA-Z0-9_-]/g, ''), [rawId]);
 
@@ -369,9 +382,9 @@ const AmbientGlassBackdrop = React.memo(function AmbientGlassBackdrop({ bg, acce
     );
   }
 
-  const w = Math.max(1, Math.round(width));
-  const h = Math.max(1, Math.round(height));
-  const isLandscape = w > h;
+  const w = Math.max(1, Math.round(r.width));
+  const h = Math.max(1, Math.round(r.height));
+  const isLandscape = r.isLandscape;
   const spotR = Math.round(w * 0.70);
   const blueCx = Math.round(w * 0.86);
   const blueCy = Math.round(h * 0.14);
@@ -2447,6 +2460,10 @@ const ClassicHomePane = React.memo(
     perf,
     perfMissing,
     hist,
+    battery,
+    localBattery,
+    batteryRefreshing,
+    onRefreshBattery,
     update,
     serverUrl,
     recents,
@@ -2479,6 +2496,10 @@ const ClassicHomePane = React.memo(
           perf={perf}
           perfMissing={perfMissing}
           hist={hist}
+          battery={battery}
+          localBattery={localBattery}
+          batteryRefreshing={batteryRefreshing}
+          onRefreshBattery={onRefreshBattery}
           update={update}
           serverUrl={serverUrl}
           catalog={CATS}
@@ -2534,6 +2555,10 @@ const ClassicHomePane = React.memo(
       prev.perf === next.perf &&
       prev.perfMissing === next.perfMissing &&
       prev.hist === next.hist &&
+      prev.battery === next.battery &&
+      prev.localBattery === next.localBattery &&
+      prev.batteryRefreshing === next.batteryRefreshing &&
+      prev.onRefreshBattery === next.onRefreshBattery &&
       prev.recents === next.recents &&
       prev.media === next.media &&
       prev.hasTrack === next.hasTrack &&
@@ -2604,10 +2629,12 @@ const ClassicMediaPane = React.memo(
       if (!onSpotlightCenterChange) return;
       const { body: bl, col: cl, art: al } = spotLayoutRef.current;
       if (!bl || !cl || !al) return;
-      const cx = (r.insets ? r.insets.left : 0) + bl.x + cl.x + al.x + al.width / 2;
-      const cy = (r.insets ? r.insets.top : 0) + bl.y + cl.y + al.y + al.height / 2;
+      const safeL = r.edgeInsets ? r.edgeInsets.left : 0;
+      const safeT = r.edgeInsets ? r.edgeInsets.top : 0;
+      const cx = safeL + bl.x + cl.x + al.x + al.width / 2;
+      const cy = safeT + bl.y + cl.y + al.y + al.height / 2;
       onSpotlightCenterChange(cx, cy);
-    }, [onSpotlightCenterChange, r.insets]);
+    }, [onSpotlightCenterChange, r.edgeInsets]);
     const handleBodyLayout = useCallback(
       (e) => {
         if (onMediaLayout) onMediaLayout(e);
@@ -3230,7 +3257,9 @@ const ClassicMediaPane = React.memo(
       prev.inlineSpotlight !== next.inlineSpotlight ||
       prev.onSpotlightCenterChange !== next.onSpotlightCenterChange ||
       prev.r.isShortLandscape !== next.r.isShortLandscape ||
-      prev.r.fs !== next.r.fs
+      prev.r.fs !== next.r.fs ||
+      (prev.r.edgeInsets ? prev.r.edgeInsets.left : 0) !== (next.r.edgeInsets ? next.r.edgeInsets.left : 0) ||
+      (prev.r.edgeInsets ? prev.r.edgeInsets.top : 0) !== (next.r.edgeInsets ? next.r.edgeInsets.top : 0)
     ) {
       return false;
     }
@@ -3492,6 +3521,22 @@ function AppInner({
   }, [macros]);
 
   const portrait = r.isPortrait;
+  const isLandscapeRef = useRef(r.isLandscape);
+  isLandscapeRef.current = r.isLandscape;
+  const rootSafeEdges = r.edgeInsets;
+  const expectedSafeW = Math.max(0, Math.round(r.width - rootSafeEdges.left - rootSafeEdges.right));
+  const expectedSafeH = Math.max(0, Math.round(r.height - rootSafeEdges.top - rootSafeEdges.bottom));
+  const expectedSafeHRef = useRef(expectedSafeH);
+  expectedSafeHRef.current = expectedSafeH;
+  const rootSafePad = useMemo(
+    () => ({
+      paddingTop: rootSafeEdges.top,
+      paddingBottom: rootSafeEdges.bottom,
+      paddingLeft: rootSafeEdges.left,
+      paddingRight: rootSafeEdges.right,
+    }),
+    [rootSafeEdges.top, rootSafeEdges.bottom, rootSafeEdges.left, rootSafeEdges.right]
+  );
   const narrow = r.width < 500;
   const navigated = useRef(false);
   const [dimmed, setDimmed] = useState(false);
@@ -3506,6 +3551,13 @@ function AppInner({
   }, [settings.ui.sounds]);
 
   const [stats, setStats] = useState(null);
+  const [battery, setBattery] = useState(() => getCachedBattery());
+  const [localBattery, setLocalBattery] = useState({ supported: false, level: null, charging: false });
+  const [batteryRefreshing, setBatteryRefreshing] = useState(false);
+  const batteryWsRef = useRef(null);
+  const batteryRefreshInFlightRef = useRef(false);
+  const batteryRefreshTimerRef = useRef(null);
+  const batteryMountedRef = useRef(true);
   const [toast, setToast] = useState(null);
   const [contentW, setContentW] = useState(0);
   const [contentH, setContentH] = useState(0);
@@ -3831,6 +3883,279 @@ function AppInner({
       if (activeCtrl) activeCtrl.abort();
     };
   }, [settings.statsMs, serverUrl]);
+
+  useEffect(() => {
+    batteryMountedRef.current = true;
+    return () => {
+      batteryMountedRef.current = false;
+      if (batteryRefreshTimerRef.current) {
+        clearTimeout(batteryRefreshTimerRef.current);
+        batteryRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const batteryRefreshSec =
+    settings.batteryHub && typeof settings.batteryHub.refreshIntervalSec === 'number'
+      ? settings.batteryHub.refreshIntervalSec
+      : 20;
+  const batteryIntervalMs = Math.max(5, Math.min(600, Math.round(batteryRefreshSec))) * 1000;
+  const batteryIntervalMsRef = useRef(batteryIntervalMs);
+  batteryIntervalMsRef.current = batteryIntervalMs;
+  const pendingBatteryIdsRef = useRef(new Set());
+
+  useEffect(() => {
+    setWidgetEditorBatteryLive(battery, localBattery);
+  }, [battery, localBattery]);
+
+  useEffect(() => {
+    return subscribeLocalPhoneBattery(setLocalBattery);
+  }, []);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const bh = (settings && settings.batteryHub) || {};
+    const existing =
+      bh.devicePrefs && typeof bh.devicePrefs === 'object' && !Array.isArray(bh.devicePrefs)
+        ? bh.devicePrefs
+        : {};
+    const pending = pendingBatteryIdsRef.current;
+    Object.keys(existing).forEach((id) => pending.delete(id));
+
+    const genericCats = new Set(['', 'peripheral', 'other', 'bluetooth']);
+    const catsCompatible = (a, b) => {
+      const ca = String(a || '').trim().toLowerCase();
+      const cb = String(b || '').trim().toLowerCase();
+      if (ca === cb) return true;
+      if (ca.startsWith('pc') && cb.startsWith('pc')) return true;
+      return genericCats.has(ca) || genericCats.has(cb);
+    };
+
+    const liveList = [];
+    const pcKnown = Boolean(battery && (battery.ok || (battery.pc && battery.pc.status !== 'unavailable')));
+    if (pcKnown) {
+      liveList.push({
+        id: 'pc',
+        lastName: 'PC',
+        category: battery.pc && battery.pc.hasBattery ? 'pc_laptop' : 'pc_desktop',
+        transport: 'pc',
+      });
+    }
+
+    if (localBattery && localBattery.supported) {
+      liveList.push({
+        id: 'phone',
+        lastName: localBattery.name || (Platform.OS === 'ios' ? 'iPhone' : 'Telefon'),
+        category: 'phone',
+        transport: 'local',
+      });
+    }
+
+    const rawDevices = battery && Array.isArray(battery.devices) ? battery.devices : [];
+    const liveSeen = new Set(liveList.map((x) => x.id));
+    for (let i = 0; i < rawDevices.length; i += 1) {
+      const d = rawDevices[i];
+      if (!d || typeof d !== 'object') continue;
+      const devId = typeof d.id === 'string' && d.id.trim() ? d.id.trim().slice(0, 128) : '';
+      if (!devId || liveSeen.has(devId)) continue;
+      liveSeen.add(devId);
+      liveList.push({
+        id: devId,
+        lastName: typeof d.name === 'string' && d.name.trim() ? d.name.trim().slice(0, 80) : 'Bağlı Cihaz',
+        category: typeof d.category === 'string' && d.category.trim() ? d.category.trim().toLowerCase() : 'peripheral',
+        transport: typeof d.transport === 'string' && d.transport.trim() ? d.transport.trim().toLowerCase() : 'other',
+      });
+    }
+
+    const toSet = {};
+    const toDelete = new Set();
+    let hasChanges = false;
+
+    for (let i = 0; i < liveList.length; i += 1) {
+      const live = liveList[i];
+      const normName = live.lastName.trim().toLowerCase();
+      const dupIds = [];
+      if (normName) {
+        Object.entries(existing).forEach(([otherId, otherPref]) => {
+          if (otherId === live.id || liveSeen.has(otherId) || toDelete.has(otherId)) return;
+          if ((live.id === 'pc' && otherId === 'phone') || (live.id === 'phone' && otherId === 'pc')) return;
+          const otherName =
+            otherPref && typeof otherPref.lastName === 'string' ? otherPref.lastName.trim().toLowerCase() : '';
+          if (!otherName || otherName !== normName) return;
+          const otherCat = otherPref && typeof otherPref.category === 'string' ? otherPref.category : '';
+          if (!catsCompatible(live.category, otherCat)) return;
+          dupIds.push(otherId);
+        });
+      }
+
+      if (dupIds.length > 0) {
+        const cur = existing[live.id] && typeof existing[live.id] === 'object' ? existing[live.id] : null;
+        let hidden = Boolean(cur && cur.hidden);
+        let alias = cur && typeof cur.alias === 'string' ? cur.alias : '';
+        let lowThreshold =
+          cur && typeof cur.lowThreshold === 'number' && Number.isFinite(cur.lowThreshold)
+            ? cur.lowThreshold
+            : 20;
+        dupIds.forEach((otherId) => {
+          const op = existing[otherId] && typeof existing[otherId] === 'object' ? existing[otherId] : {};
+          if (op.hidden === true) hidden = true;
+          if (!alias && typeof op.alias === 'string' && op.alias.trim()) alias = op.alias;
+          if (
+            lowThreshold === 20 &&
+            typeof op.lowThreshold === 'number' &&
+            Number.isFinite(op.lowThreshold) &&
+            op.lowThreshold !== 20
+          ) {
+            lowThreshold = op.lowThreshold;
+          }
+          toDelete.add(otherId);
+        });
+        toSet[live.id] = {
+          hidden,
+          alias,
+          lastName: live.lastName,
+          category: live.category,
+          transport: live.transport,
+          lowThreshold,
+        };
+        hasChanges = true;
+        continue;
+      }
+
+      if (
+        !Object.prototype.hasOwnProperty.call(existing, live.id) &&
+        !Object.prototype.hasOwnProperty.call(toSet, live.id) &&
+        !pending.has(live.id)
+      ) {
+        toSet[live.id] = {
+          hidden: false,
+          alias: '',
+          lastName: live.lastName,
+          category: live.category,
+          transport: live.transport,
+          lowThreshold: 20,
+        };
+        hasChanges = true;
+      }
+    }
+
+    if (!hasChanges) return;
+    Object.keys(toSet).forEach((id) => pending.add(id));
+
+    updateSettings((prev) => {
+      const prevBh = (prev && prev.batteryHub) || {};
+      const prevPrefs =
+        prevBh.devicePrefs && typeof prevBh.devicePrefs === 'object' && !Array.isArray(prevBh.devicePrefs)
+          ? prevBh.devicePrefs
+          : {};
+      let changed = false;
+      const nextPrefs = { ...prevPrefs };
+      toDelete.forEach((staleId) => {
+        if (Object.prototype.hasOwnProperty.call(nextPrefs, staleId)) {
+          delete nextPrefs[staleId];
+          changed = true;
+        }
+      });
+      Object.entries(toSet).forEach(([id, entry]) => {
+        const had = Object.prototype.hasOwnProperty.call(prevPrefs, id);
+        if (!had || toDelete.size > 0) {
+          nextPrefs[id] = entry;
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      return {
+        ...prev,
+        batteryHub: {
+          ...prevBh,
+          devicePrefs: nextPrefs,
+        },
+      };
+    });
+  }, [settingsLoaded, battery, localBattery, settings.batteryHub, updateSettings]);
+
+  useEffect(() => {
+    const ws = batteryWsRef.current;
+    if (ws && typeof ws.setIntervalMs === 'function') {
+      ws.setIntervalMs(batteryIntervalMs);
+    }
+  }, [batteryIntervalMs]);
+
+  useEffect(() => {
+    if (!connected || !serverUrl) return undefined;
+    let alive = true;
+    const ctrl = new AbortController();
+
+    getBattery({ signal: ctrl.signal }).then((snap) => {
+      if (alive && snap) setBattery(snap);
+    });
+
+    const ws = connectBatteryWs({
+      serverUrl,
+      intervalMs: batteryIntervalMsRef.current,
+      onUpdate: (snap) => {
+        if (!alive) return;
+        setBattery(snap);
+        if (batteryRefreshInFlightRef.current) {
+          batteryRefreshInFlightRef.current = false;
+          if (batteryRefreshTimerRef.current) {
+            clearTimeout(batteryRefreshTimerRef.current);
+            batteryRefreshTimerRef.current = null;
+          }
+          setBatteryRefreshing(false);
+        }
+      },
+    });
+    batteryWsRef.current = ws;
+
+    return () => {
+      alive = false;
+      ctrl.abort();
+      if (batteryWsRef.current === ws) {
+        batteryWsRef.current = null;
+      }
+      ws.close();
+      if (batteryRefreshTimerRef.current) {
+        clearTimeout(batteryRefreshTimerRef.current);
+        batteryRefreshTimerRef.current = null;
+      }
+      if (batteryRefreshInFlightRef.current) {
+        batteryRefreshInFlightRef.current = false;
+        setBatteryRefreshing(false);
+      }
+    };
+  }, [connected, serverUrl]);
+
+  const onRefreshBattery = useCallback(async () => {
+    if (batteryRefreshInFlightRef.current) return;
+    batteryRefreshInFlightRef.current = true;
+    setBatteryRefreshing(true);
+    const ws = batteryWsRef.current;
+    if (ws && ws.getState() === 'open' && ws.sendRefresh()) {
+      if (batteryRefreshTimerRef.current) {
+        clearTimeout(batteryRefreshTimerRef.current);
+      }
+      batteryRefreshTimerRef.current = setTimeout(async () => {
+        batteryRefreshTimerRef.current = null;
+        if (!batteryRefreshInFlightRef.current) return;
+        try {
+          const snap = await refreshBattery();
+          if (snap && batteryMountedRef.current) setBattery(snap);
+        } finally {
+          batteryRefreshInFlightRef.current = false;
+          if (batteryMountedRef.current) setBatteryRefreshing(false);
+        }
+      }, 3000);
+      return;
+    }
+    try {
+      const snap = await refreshBattery();
+      if (snap && batteryMountedRef.current) setBattery(snap);
+    } finally {
+      batteryRefreshInFlightRef.current = false;
+      if (batteryMountedRef.current) setBatteryRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (settingsLoaded && !navigated.current && settings.startPage && settings.startPage !== 'home') {
@@ -4235,6 +4560,8 @@ function AppInner({
 
   const [lyricsFullscreenVisible, setLyricsFullscreenVisible] = useState(false);
   const [lyricsFullscreenOpenSeq, setLyricsFullscreenOpenSeq] = useState(0);
+  const lyricsFullscreenOpenSeqRef = useRef(0);
+  const lyricsFullscreenStartedSeqRef = useRef(-1);
   const lyricsFullscreenActive = useRef(false);
   const lyricsFullscreenAnim = useRef(new Animated.Value(0)).current;
   const lyricsFullscreenAnimation = useRef(null);
@@ -4260,19 +4587,30 @@ function AppInner({
     () => Animated.multiply(lyricsFullscreenAnim, fsLyricsAnim),
     [lyricsFullscreenAnim, fsLyricsAnim]
   );
+  const fsMatteScale = useMemo(
+    () => lyricsFullscreenAnim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }),
+    [lyricsFullscreenAnim]
+  );
+  const fsDockTranslateY = useMemo(
+    () => lyricsFullscreenAnim.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }),
+    [lyricsFullscreenAnim]
+  );
   const fsArtAnimation = useRef(null);
   const fsArtLoadingTimer = useRef(null);
   const [fsOverlaySize, setFsOverlaySize] = useState({ width: 0, height: 0 });
 
-  const startLyricsFullscreenOpenAnim = useCallback(() => {
+  const startLyricsFullscreenOpenAnim = useCallback((seqArg) => {
     if (!lyricsFullscreenActive.current) return;
+    const seq = typeof seqArg === 'number' ? seqArg : lyricsFullscreenOpenSeqRef.current;
+    if (seq <= 0 || lyricsFullscreenStartedSeqRef.current === seq) return;
+    lyricsFullscreenStartedSeqRef.current = seq;
     if (lyricsFullscreenAnimation.current) {
       lyricsFullscreenAnimation.current.stop();
       lyricsFullscreenAnimation.current = null;
     }
     const anim = Animated.timing(lyricsFullscreenAnim, {
       toValue: 1,
-      duration: 240,
+      duration: 220,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     });
@@ -4308,14 +4646,17 @@ function AppInner({
     fsLyricsAnim.setValue(1);
     lyricsFullscreenActive.current = true;
     lyricsFullscreenAnim.setValue(0);
+    const nextSeq = lyricsFullscreenOpenSeqRef.current + 1;
+    lyricsFullscreenOpenSeqRef.current = nextSeq;
     setLyricsFullscreenVisible(true);
-    setLyricsFullscreenOpenSeq((n) => n + 1);
+    setLyricsFullscreenOpenSeq(nextSeq);
   }, [hasLyrics, pageKey, lyricsFullscreenAnim, fsArtAnim, fsSlotAnim, fsLyricsAnim]);
 
   useEffect(() => {
     if (!lyricsFullscreenVisible || !lyricsFullscreenActive.current) return undefined;
+    const seq = lyricsFullscreenOpenSeq;
     const rafId = requestAnimationFrame(() => {
-      startLyricsFullscreenOpenAnim();
+      startLyricsFullscreenOpenAnim(seq);
     });
     return () => cancelAnimationFrame(rafId);
   }, [lyricsFullscreenVisible, lyricsFullscreenOpenSeq, startLyricsFullscreenOpenAnim]);
@@ -4330,7 +4671,7 @@ function AppInner({
     if (lyricsFullscreenAnimation.current) lyricsFullscreenAnimation.current.stop();
     lyricsFullscreenAnimation.current = Animated.timing(lyricsFullscreenAnim, {
       toValue: 0,
-      duration: 240,
+      duration: 220,
       easing: Easing.inOut(Easing.cubic),
       useNativeDriver: true,
     });
@@ -4338,7 +4679,7 @@ function AppInner({
     lyricsFullscreenTimer.current = setTimeout(() => {
       lyricsFullscreenTimer.current = null;
       if (!lyricsFullscreenActive.current) setLyricsFullscreenVisible(false);
-    }, 240);
+    }, 220);
   }, [lyricsFullscreenAnim]);
 
   const isLyricsLoading = Boolean(hasTrack && (!lyrics || lyrics.key !== lyricKey || lyrics.status === 'loading'));
@@ -4787,22 +5128,44 @@ function AppInner({
     outputRange: [0.8, 1],
     extrapolate: 'clamp',
   });
-  const chromeTopStyle = {
-    opacity: chromeOpacity,
-    transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, 0] }) }],
-  };
-  const chromeBottomStyle = {
-    opacity: chromeOpacity,
-    transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [80, 0] }) }],
-  };
-  const chromeLeftStyle = {
-    opacity: chromeOpacity,
-    transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [-120, 0] }) }],
-  };
-  const chromeRightStyle = {
-    opacity: chromeOpacity,
-    transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [120, 0] }) }],
-  };
+  const hasRootBitmap = Boolean(shape && (shape.pixel || shape.skin));
+  const rootGlassOn = Boolean(C.isLiquidGlass && !hasRootBitmap);
+  const chromeTopOffset = -(96 + rootSafeEdges.top);
+  const chromeBottomOffset = 170 + rootSafeEdges.bottom;
+  const chromeLeftOffset = -((settings.ui.railLabels !== false ? 202 : 76) + 40 + rootSafeEdges.left);
+  const chromeRightOffset = 160 + rootSafeEdges.right;
+  const chromeTopStyle = rootGlassOn
+    ? {
+        transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [chromeTopOffset, 0] }) }],
+      }
+    : {
+        opacity: chromeOpacity,
+        transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, 0] }) }],
+      };
+  const chromeBottomStyle = rootGlassOn
+    ? {
+        transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [chromeBottomOffset, 0] }) }],
+      }
+    : {
+        opacity: chromeOpacity,
+        transform: [{ translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [80, 0] }) }],
+      };
+  const chromeLeftStyle = rootGlassOn
+    ? {
+        transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [chromeLeftOffset, 0] }) }],
+      }
+    : {
+        opacity: chromeOpacity,
+        transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [-120, 0] }) }],
+      };
+  const chromeRightStyle = rootGlassOn
+    ? {
+        transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [chromeRightOffset, 0] }) }],
+      }
+    : {
+        opacity: chromeOpacity,
+        transform: [{ translateX: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [120, 0] }) }],
+      };
   const chromeVisible = !overlayHomeChrome || !homeChromeHidden;
   const chromeFloatStyle = {
     opacity: chromeOpacity,
@@ -5427,8 +5790,20 @@ function AppInner({
 
   const railBtn = { width: 26, height: 26, borderRadius: 13, justifyContent: 'center', alignItems: 'center', backgroundColor: C.subtle };
 
-  const MW = contentW || r.width;
-  const MH = contentH || r.height;
+  const viewportMatchesOrient =
+    contentW > 0 && contentH > 0 && !isStaleOrientationLayout(contentW, contentH, r.isLandscape);
+  const MW =
+    (classicUi
+      ? viewportMatchesOrient && Math.abs(contentW - expectedSafeW) <= 4
+        ? contentW
+        : expectedSafeW
+      : contentW || expectedSafeW) || r.width;
+  const MH =
+    (classicUi
+      ? viewportMatchesOrient && Math.abs(contentH - expectedSafeH) <= 4
+        ? contentH
+        : expectedSafeH
+      : contentH || expectedSafeH) || r.height;
   const TRIG = 56;
   const BUBBLE_SZ = 48;
   const miniShift = lp === 'corner_arc' && arcCorner.endsWith('b') && showMini ? 75 : 0;
@@ -5626,10 +6001,15 @@ function AppInner({
   const classicRailFlowW = classicUi && !portrait ? (settings.ui.railLabels !== false ? 202 : 76) + 16 : 0;
   const classicHeaderSpacerH = r.isShortLandscape ? 44 : 50;
   const classicMediaHeaderSpacerH = r.isShortLandscape ? 42 : 46;
-  const contentFits = !classicUi || (portrait ? contentW <= r.width + 1 : contentW > r.height + 1);
-  const stageBaseW = contentFits ? contentW : Math.max(0, r.width - r.insets.left - r.insets.right);
+  const stageBaseW = classicUi
+    ? viewportMatchesOrient && Math.abs(contentW - expectedSafeW) <= 4
+      ? contentW
+      : expectedSafeW
+    : viewportMatchesOrient
+      ? contentW
+      : expectedSafeW;
   const effectiveContentW = Math.max(0, stageBaseW - classicRailFlowW);
-  const mediaStageW = effectiveContentW > 0 ? effectiveContentW : Math.max(240, (Number.isFinite(r.width) ? r.width : 360) - classicRailFlowW);
+  const mediaStageW = effectiveContentW > 0 ? effectiveContentW : Math.max(240, expectedSafeW - classicRailFlowW);
 
   const avail = Math.max(effectiveContentW > 0 ? effectiveContentW : contentW, 240) - GRID_PAD * 2;
   const rowTiles = shape.tileLayout === 'row';
@@ -5639,8 +6019,8 @@ function AppInner({
 
   const compactMedia = mediaStageW > 0 && mediaStageW < 580;
   const hVol = portrait || compactMedia;
-  const npFits = npH > 0 && (!classicUi || portrait || npH <= r.height);
-  const safeNpH = npFits ? npH : Math.max(240, r.height - (classicUi ? 120 : 60));
+  const npFits = npH > 0 && npH <= expectedSafeH + 2 && (r.isLandscape || npH >= expectedSafeH * 0.55);
+  const safeNpH = npFits ? npH : Math.max(240, expectedSafeH - (classicUi ? classicMediaHeaderSpacerH : 60));
   const uiScale = settings.ui.scale || 1;
   const landPadV = r.isShortLandscape ? 6 : 10;
   const landLyricsH = Math.round(clamp((r.isShortLandscape ? 88 : 96) * uiScale, 76, Math.max(88, Math.round(safeNpH * 0.34))));
@@ -5702,7 +6082,7 @@ function AppInner({
   const activeClassicTabIndexRef = useRef(activeClassicTabIndex);
   activeClassicTabIndexRef.current = activeClassicTabIndex;
 
-  const classicTrackW = contentW > 0 ? contentW : r.width;
+  const classicTrackW = stageBaseW > 0 ? stageBaseW : Math.max(1, expectedSafeW);
   const classicPaneW = classicTrackW;
   const isClassicRotating = false;
 
@@ -5739,17 +6119,15 @@ function AppInner({
       if (!layout) return;
       const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
       const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
-      if (nw > 0) {
-        if (prevTrackWRef.current > 0 && Math.abs(prevTrackWRef.current - nw) > 0.5) {
-          stopPageSlideAnim();
-          prevTrackWRef.current = nw;
-          pageTranslateX.setValue(-activeClassicTabIndexRef.current * nw);
-        }
-        setContentW((prev) => (prev === nw ? prev : nw));
+      if (nw <= 0 || nh <= 0) return;
+      if (isStaleOrientationLayout(nw, nh, isLandscapeRef.current)) return;
+      if (prevTrackWRef.current > 0 && shouldUpdateLayoutSpan(prevTrackWRef.current, nw, 1)) {
+        stopPageSlideAnim();
+        prevTrackWRef.current = nw;
+        pageTranslateX.setValue(-activeClassicTabIndexRef.current * nw);
       }
-      if (nh > 0) {
-        setContentH((prev) => (prev === nh ? prev : nh));
-      }
+      setContentW((prev) => (shouldUpdateLayoutSpan(prev, nw, 1) ? nw : prev));
+      setContentH((prev) => (shouldUpdateLayoutSpan(prev, nh, 1) ? nh : prev));
     },
     [stopPageSlideAnim, pageTranslateX]
   );
@@ -5821,13 +6199,22 @@ function AppInner({
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
     const rx = Math.round(cx);
     const ry = Math.round(cy);
-    setSpotlightCenter((prev) => (prev && prev.x === rx && prev.y === ry ? prev : { x: rx, y: ry }));
+    const orientation = isLandscapeRef.current ? 'landscape' : 'portrait';
+    setSpotlightCenter((prev) =>
+      prev && prev.x === rx && prev.y === ry && prev.orientation === orientation ? prev : { x: rx, y: ry, orientation }
+    );
   }, []);
   const handleMediaLayout = useCallback((e) => {
-    const rawH = e.nativeEvent && e.nativeEvent.layout ? e.nativeEvent.layout.height : 0;
-    const nh = Number.isFinite(rawH) ? Math.round(rawH) : 0;
-    if (nh > 0) setNpH((prev) => (prev === nh ? prev : nh));
-  }, []);
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
+    const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
+    if (nh <= 0 || nw <= 0) return;
+    const maxSafeH = expectedSafeHRef.current;
+    if (nh > maxSafeH + 2) return;
+    if (!isLandscapeRef.current && nh < maxSafeH * 0.55) return;
+    setNpH((prev) => (shouldUpdateLayoutSpan(prev, nh, 1) ? nh : prev));
+  }, [setNpH]);
 
   const deckHasWidgetSlots = useMemo(
     () =>
@@ -5945,6 +6332,10 @@ function AppInner({
         perf={perfState.data}
         perfMissing={perfState.missing}
         hist={hist}
+        battery={battery}
+        localBattery={localBattery}
+        batteryRefreshing={batteryRefreshing}
+        onRefreshBattery={onRefreshBattery}
         update={updateSettings}
         serverUrl={serverUrl}
         catalog={CATS}
@@ -6047,10 +6438,7 @@ function AppInner({
                   paddingVertical: 10,
                 },
               ]}
-              onLayout={(e) => {
-                const nh = Math.round(e.nativeEvent.layout.height);
-                if (nh > 0 && nh !== npH) setNpH(nh);
-              }}
+              onLayout={handleMediaLayout}
             >
               {!ytFullscreen && !hVol && (
                 <View style={{ justifyContent: 'center', alignSelf: 'stretch' }}>
@@ -6129,10 +6517,7 @@ function AppInner({
           {isKit(shape.skin) ? <SkinTexture kind="card" w={MW} h={MH} /> : null}
           <View
             style={[s.nowPlaying, hVol && s.nowPlayingCol, !hVol && { paddingVertical: landPadV, paddingHorizontal: r.isShortLandscape ? 14 : 20 }]}
-            onLayout={(e) => {
-              const nh = Math.round(e.nativeEvent.layout.height);
-              if (nh > 0 && nh !== npH) setNpH(nh);
-            }}
+            onLayout={handleMediaLayout}
           >
             {hVol && <View style={{ flex: 0.4 }} />}
             <View style={hVol ? { alignItems: 'center', width: '100%' } : { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch' }}>
@@ -6376,16 +6761,26 @@ function AppInner({
   const fsOverlayMatchesWindow =
     fsOverlaySize.width > 0 &&
     fsOverlaySize.height > 0 &&
-    (fsOverlaySize.width >= fsOverlaySize.height) === (r.width >= r.height);
+    !isStaleOrientationLayout(fsOverlaySize.width, fsOverlaySize.height, r.isLandscape);
   const fsW = fsOverlayMatchesWindow ? fsOverlaySize.width : r.width;
   const fsH = fsOverlayMatchesWindow ? fsOverlaySize.height : r.height;
+  const fsLandscapeDock = r.isLandscape;
+  const fsCompactRail = fsH < 390;
+  const fsRailRight = Math.max(12, rootSafeEdges.right + 10);
+  const fsRailTopSafe = Math.max(12, rootSafeEdges.top + 8);
+  const fsRailBottomSafe = Math.max(12, rootSafeEdges.bottom + 8);
+  const fsRailW = fsCompactRail ? 76 : 82;
+  const fsRailH = Math.min(392, Math.max(256, fsH - fsRailTopSafe - fsRailBottomSafe));
+  const fsRailTop = Math.round((fsH - fsRailH) / 2);
+  const fsRailPadH = 8;
+  const fsRailPadV = 10;
   const fsPortraitBar = fsW < 680;
   const fsCompactPortrait = fsPortraitBar && fsW < 380;
   const fsCompactLandscape = !fsPortraitBar && fsW < 760;
   const fsBarH = fsPortraitBar ? 152 : 68;
-  const fsBottomSafe = fsPortraitBar ? Math.max(r.insets.bottom, 8) + 2 : Math.max(r.insets.bottom, 4) + 2;
-  const fsBarLeft = fsPortraitBar ? Math.max(12, r.insets.left + 10) : Math.max(16, r.insets.left + 12);
-  const fsBarRight = fsPortraitBar ? Math.max(12, r.insets.right + 10) : Math.max(16, r.insets.right + 12);
+  const fsBottomSafe = fsPortraitBar ? Math.max(rootSafeEdges.bottom, 8) + 2 : Math.max(rootSafeEdges.bottom, 4) + 2;
+  const fsBarLeft = fsPortraitBar ? Math.max(12, rootSafeEdges.left + 10) : Math.max(16, rootSafeEdges.left + 12);
+  const fsBarRight = fsPortraitBar ? Math.max(12, rootSafeEdges.right + 10) : Math.max(16, rootSafeEdges.right + 12);
   const fsBarPadSide = Math.max(fsBarLeft, fsBarRight);
   const fsBarWidth = fsPortraitBar
     ? Math.max(240, fsW - fsBarLeft - fsBarRight)
@@ -6394,24 +6789,60 @@ function AppInner({
   const fsBarPadH = fsPortraitBar ? 14 : 12;
   const fsBarPadTop = fsPortraitBar ? 10 : 6;
   const fsBarPadBottom = fsPortraitBar ? 10 : 6;
-  const fsSmallArtSize = fsPortraitBar ? 48 : 36;
+  const fsSmallArtSize = fsLandscapeDock ? (fsCompactRail ? 40 : 44) : fsPortraitBar ? 48 : 36;
   const fsSmallArtInnerSize = fsGlassOn ? fsSmallArtSize - 4 : fsSmallArtSize;
   const fsBarTop = Math.max(0, fsH - fsBottomSafe - fsBarH);
-  const fsAuxSize = fsPortraitBar ? (fsCompactPortrait ? 34 : 36) : fsCompactLandscape ? 28 : 30;
-  const fsAuxIconSize = fsPortraitBar ? 17 : 14;
-  const fsSkipSize = fsPortraitBar ? (fsCompactPortrait ? 40 : 44) : fsCompactLandscape ? 30 : 32;
-  const fsPlaySize = fsPortraitBar ? (fsCompactPortrait ? 50 : 54) : fsCompactLandscape ? 38 : 40;
-  const fsAuxGap = fsPortraitBar ? (fsCompactPortrait ? 4 : 8) : fsCompactLandscape ? 3 : 5;
+  const fsAuxSize = fsLandscapeDock
+    ? fsCompactRail
+      ? 26
+      : 28
+    : fsPortraitBar
+      ? fsCompactPortrait
+        ? 34
+        : 36
+      : fsCompactLandscape
+        ? 28
+        : 30;
+  const fsAuxIconSize = fsLandscapeDock ? (fsCompactRail ? 13 : 14) : fsPortraitBar ? 17 : 14;
+  const fsSkipSize = fsLandscapeDock
+    ? fsCompactRail
+      ? 30
+      : 32
+    : fsPortraitBar
+      ? fsCompactPortrait
+        ? 40
+        : 44
+      : fsCompactLandscape
+        ? 30
+        : 32;
+  const fsPlaySize = fsLandscapeDock
+    ? fsCompactRail
+      ? 40
+      : 42
+    : fsPortraitBar
+      ? fsCompactPortrait
+        ? 50
+        : 54
+      : fsCompactLandscape
+        ? 38
+        : 40;
+  const fsAuxGap = fsLandscapeDock ? (fsCompactRail ? 5 : 6) : fsPortraitBar ? (fsCompactPortrait ? 4 : 8) : fsCompactLandscape ? 3 : 5;
   const fsSkipMargin = fsPortraitBar ? (fsCompactPortrait ? 3 : 5) : fsCompactLandscape ? 2 : 4;
   const fsPlayMargin = fsPortraitBar ? (fsCompactPortrait ? 6 : 10) : fsCompactLandscape ? 4 : 6;
-  const fsSlotCenterX = fsBarActualLeft + fsBarPadH + fsSmallArtSize / 2;
-  const fsSlotCenterY = fsPortraitBar
-    ? fsBarTop + fsBarPadTop + fsSmallArtSize / 2
-    : fsBarTop + fsBarPadTop + fsPlaySize / 2;
-  const fsStageTop = Math.max(16, r.insets.top + 12);
-  const fsStageBottom = Math.max(fsStageTop + 72, fsBarTop - 16);
-  const fsStageLeft = Math.max(16, r.insets.left + 16);
-  const fsStageRight = Math.max(16, r.insets.right + 16);
+  const fsSlotCenterX = fsLandscapeDock
+    ? fsW - fsRailRight - fsRailW / 2
+    : fsBarActualLeft + fsBarPadH + fsSmallArtSize / 2;
+  const fsSlotCenterY = fsLandscapeDock
+    ? fsRailTop + fsRailPadV + fsSmallArtSize / 2
+    : fsPortraitBar
+      ? fsBarTop + fsBarPadTop + fsSmallArtSize / 2
+      : fsBarTop + fsBarPadTop + fsPlaySize / 2;
+  const fsStageTop = Math.max(16, rootSafeEdges.top + 12);
+  const fsStageBottom = fsLandscapeDock
+    ? Math.max(fsStageTop + 72, fsH - fsRailBottomSafe)
+    : Math.max(fsStageTop + 72, fsBarTop - 16);
+  const fsStageLeft = Math.max(16, rootSafeEdges.left + 16);
+  const fsStageRight = fsLandscapeDock ? fsRailRight + fsRailW + 14 : Math.max(16, rootSafeEdges.right + 16);
   const fsStageW = Math.max(80, fsW - fsStageLeft - fsStageRight);
   const fsStageH = Math.max(80, fsStageBottom - fsStageTop);
   const fsCenterX = fsStageLeft + fsStageW / 2;
@@ -6439,6 +6870,10 @@ function AppInner({
   const fsSlotSpacerWidth = fsSlotAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [fsSmallArtSize + (fsPortraitBar ? 10 : 8), 0],
+  });
+  const fsSlotSpacerHeight = fsSlotAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [fsSmallArtSize + 6, 0],
   });
   const fsSmallRimOpacity = fsArtAnim.interpolate({
     inputRange: [0, 0.25],
@@ -6481,9 +6916,31 @@ function AppInner({
         textShadowRadius: 3,
       }
     : null;
-  const fsCardRadius = fsGlassOn ? (fsPortraitBar ? 24 : 20) : fsPortraitBar ? 18 : 16;
+  const fsCardRadius = fsLandscapeDock
+    ? fsGlassOn
+      ? 28
+      : 20
+    : fsGlassOn
+      ? fsPortraitBar
+        ? 24
+        : 20
+      : fsPortraitBar
+        ? 18
+        : 16;
   const fsArtRimSlot = (
-    <Animated.View style={{ width: fsSlotSpacerWidth, height: fsSmallArtSize, justifyContent: 'center' }}>
+    <Animated.View
+      style={
+        fsLandscapeDock
+          ? {
+              width: fsSmallArtSize,
+              height: fsSlotSpacerHeight,
+              alignItems: 'center',
+              justifyContent: 'flex-start',
+              overflow: 'hidden',
+            }
+          : { width: fsSlotSpacerWidth, height: fsSmallArtSize, justifyContent: 'center' }
+      }
+    >
       {fsGlassOn ? (
         <Animated.View
           pointerEvents="none"
@@ -6612,82 +7069,139 @@ function AppInner({
       />
     </View>
   );
+  const fsGlowW = fsLandscapeDock ? fsRailW : fsBarWidth;
+  const fsGlowH = fsLandscapeDock ? fsRailH : fsBarH;
   const fsDiagAmbientGlow = fsGlassOn ? (
-    <View
+    <LinearGradient
       pointerEvents="none"
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          borderRadius: fsCardRadius,
-          overflow: 'hidden',
-        },
-      ]}
-    >
-      {media.artwork ? (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { opacity: isLight ? 0.24 : 0.36 },
-          ]}
-        >
-          <Image
-            source={{ uri: media.artwork }}
-            fadeDuration={200}
-            blurRadius={Platform.OS === 'ios' ? 48 : 34}
-            resizeMode="cover"
-            style={{
-              position: 'absolute',
-              left: -Math.round(fsBarWidth * 0.14),
-              top: -Math.round(fsBarH * 0.42),
-              width: Math.round(fsBarWidth * 1.24),
-              height: Math.round(fsBarH * 1.85),
-            }}
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={
-              isLight
-                ? ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0.72)']
-                : ['rgba(13,17,29,0.06)', 'rgba(13,17,29,0.32)', 'rgba(13,17,29,0.68)']
-            }
-            locations={[0, 0.56, 1]}
-            start={{ x: 0.06, y: 0.08 }}
-            end={{ x: 0.96, y: 0.96 }}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
-      ) : null}
-      <Svg
-        pointerEvents="none"
-        width={fsBarWidth}
-        height={fsBarH}
-        viewBox={`0 0 ${fsBarWidth} ${fsBarH}`}
-        style={StyleSheet.absoluteFill}
-      >
-        <Defs>
-          <SvgRadialGradient id={`fsamb_tl_${fsArtUid}`} cx="14%" cy="22%" rx="68%" ry="88%" fx="14%" fy="22%">
-            <Stop offset="0%" stopColor={ACCENT} stopOpacity={isLight ? 0.16 : 0.22} />
-            <Stop offset="48%" stopColor={ACCENT} stopOpacity={isLight ? 0.08 : 0.10} />
-            <Stop offset="100%" stopColor={ACCENT} stopOpacity={0} />
-          </SvgRadialGradient>
-          <SvgLinearGradient id={`fsamb_dg_${fsArtUid}`} x1="8%" y1="10%" x2="96%" y2="96%">
-            <Stop offset="0%" stopColor={ACCENT} stopOpacity={isLight ? 0.10 : 0.14} />
-            <Stop offset="55%" stopColor={ACCENT} stopOpacity={isLight ? 0.05 : 0.07} />
-            <Stop offset="100%" stopColor={ACCENT} stopOpacity={isLight ? 0.02 : 0.03} />
-          </SvgLinearGradient>
-        </Defs>
-        <Rect x={0} y={0} width={fsBarWidth} height={fsBarH} fill={`url(#fsamb_tl_${fsArtUid})`} />
-        <Rect x={0} y={0} width={fsBarWidth} height={fsBarH} fill={`url(#fsamb_dg_${fsArtUid})`} />
-      </Svg>
-    </View>
+      colors={
+        isLight
+          ? [withAlpha(ACCENT, 0.16), withAlpha(ACCENT, 0.06), 'rgba(255,255,255,0)']
+          : [withAlpha(ACCENT, 0.24), withAlpha(ACCENT, 0.09), 'rgba(13,17,29,0)']
+      }
+      locations={[0, 0.52, 1]}
+      start={{ x: 0.06, y: 0.08 }}
+      end={{ x: 0.96, y: 0.96 }}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: fsGlowW,
+        height: fsGlowH,
+        borderRadius: fsCardRadius,
+      }}
+    />
   ) : null;
   const fsDividerColor = fsGlassOn
     ? isLight
       ? 'rgba(15,23,42,0.10)'
       : 'rgba(255,255,255,0.12)'
     : C.hairline;
-  const fsCardInnerContent = fsPortraitBar ? (
+  const fsCardInnerContent = fsLandscapeDock ? (
+    <>
+      {fsDiagAmbientGlow}
+      {fsArtRimSlot}
+      <View style={{ alignItems: 'center', justifyContent: 'center', width: '100%' }}>
+        <RoundBtn
+          item={B('prev', 'Önceki', 'play-skip-back')}
+          onAction={onAction}
+          size={fsSkipSize}
+          iconSize={fsGlassOn ? Math.round(fsSkipSize * 0.46) : Math.round(fsSkipSize * 0.48)}
+          glassCircle={fsGlassOn}
+          pressPreset="skip"
+          style={{ marginHorizontal: 0, marginBottom: 4 }}
+        />
+        <RoundBtn
+          item={{ ...B('play_pause', 'Oynat', media.isPlaying ? 'pause' : 'play'), run: togglePlay }}
+          onAction={onAction}
+          size={fsPlaySize}
+          iconSize={fsGlassOn ? Math.round(fsPlaySize * 0.48) : Math.round(fsPlaySize * 0.48)}
+          primary
+          glassCircle={fsGlassOn}
+          pressPreset="play"
+          style={{ marginHorizontal: 0, marginVertical: 2 }}
+        />
+        <RoundBtn
+          item={B('next', 'Sonraki', 'play-skip-forward')}
+          onAction={onAction}
+          size={fsSkipSize}
+          iconSize={fsGlassOn ? Math.round(fsSkipSize * 0.46) : Math.round(fsSkipSize * 0.48)}
+          glassCircle={fsGlassOn}
+          pressPreset="skip"
+          style={{ marginHorizontal: 0, marginTop: 4 }}
+        />
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginTop: 6,
+            marginBottom: 4,
+          }}
+        >
+          <TransportAuxBtn
+            icon="shuffle"
+            active={Boolean(media.shuffleState)}
+            disabled={fsControlsDisabled}
+            size={fsAuxSize}
+            iconSize={fsAuxIconSize}
+            glassOn={fsGlassOn}
+            accessibilityLabel={fsShuffleA11y}
+            onPress={toggleSpotifyShuffle}
+            style={{ marginRight: fsAuxGap }}
+          />
+          <TransportAuxBtn
+            icon="repeat"
+            active={fsRepeatActive}
+            badge={fsRepeatBadge}
+            disabled={fsControlsDisabled}
+            size={fsAuxSize}
+            iconSize={fsAuxIconSize}
+            glassOn={fsGlassOn}
+            accessibilityLabel={fsRepeatA11y}
+            onPress={cycleSpotifyRepeat}
+          />
+        </View>
+      </View>
+      <View
+        pointerEvents="none"
+        style={{
+          height: 1,
+          width: '72%',
+          backgroundColor: fsDividerColor,
+          marginVertical: 4,
+        }}
+      />
+      <View
+        style={{
+          flex: 1,
+          minHeight: 68,
+          width: '100%',
+          flexDirection: 'row',
+          alignItems: 'stretch',
+          justifyContent: 'space-evenly',
+        }}
+      >
+        <CompactSeekBar
+          vertical
+          compact
+          position={media.position}
+          duration={media.duration}
+          isPlaying={media.isPlaying}
+          trackKey={`${media.title}|${media.artist}`}
+          fetchedAt={media.fetchedAt}
+          onSeek={seekTo}
+          glassOn={fsGlassOn}
+        />
+        <SpotifyVerticalVolume
+          compact
+          volume={media.spotifyVolume}
+          onVolumeChange={handleSpotifyVolumeChange}
+          glassOn={fsGlassOn}
+        />
+      </View>
+    </>
+  ) : fsPortraitBar ? (
     <>
       {fsDiagAmbientGlow}
       <View
@@ -6926,7 +7440,7 @@ function AppInner({
       animationType="none"
       statusBarTranslucent
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-      onShow={() => { startLyricsFullscreenOpenAnim(); }}
+      onShow={() => { startLyricsFullscreenOpenAnim(lyricsFullscreenOpenSeqRef.current); }}
       onRequestClose={closeLyricsFullscreen}
     >
       <View
@@ -6934,7 +7448,17 @@ function AppInner({
         onLayout={(e) => {
           const nw = Math.round(e.nativeEvent.layout.width);
           const nh = Math.round(e.nativeEvent.layout.height);
-          if (nw > 0 && nh > 0 && (nw !== fsOverlaySize.width || nh !== fsOverlaySize.height)) {
+          if (nw <= 0 || nh <= 0) return;
+          if (isStaleOrientationLayout(nw, nh, isLandscapeRef.current)) return;
+          const rw = Math.round(r.width);
+          const rh = Math.round(r.height);
+          if (Math.abs(nw - rw) <= 2 && Math.abs(nh - rh) <= 2) {
+            if (fsOverlaySize.width !== 0 || fsOverlaySize.height !== 0) {
+              setFsOverlaySize((prev) => (prev.width === 0 && prev.height === 0 ? prev : { width: 0, height: 0 }));
+            }
+            return;
+          }
+          if (shouldUpdateLayoutSize({ w: fsOverlaySize.width, h: fsOverlaySize.height }, { w: nw, h: nh }, 2)) {
             setFsOverlaySize({ width: nw, height: nh });
           }
         }}
@@ -6948,10 +7472,10 @@ function AppInner({
               elevation: 10000,
               overflow: 'hidden',
               backgroundColor: fsGlassOn ? 'transparent' : C.bg,
-              transform: [{ scale: lyricsFullscreenAnim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) }],
             },
             !fsGlassOn && {
               opacity: lyricsFullscreenAnim,
+              transform: [{ scale: fsMatteScale }],
             },
           ]}
         >
@@ -6967,29 +7491,40 @@ function AppInner({
             },
           ]}
         >
-          <AmbientGlassBackdrop bg={isLight ? C.bg : '#0d111d'} accent={ACCENT} isLight={isLight} />
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden', opacity: isLight ? 0.62 : 0.50 }]}>
-            <AlbumArtSpotlight
-              uri={media.artwork}
-              size={Math.max(240, Math.ceil(Math.max(fsW, fsH) * 0.64))}
-              centerX={fsW / 2}
-              centerY={Math.round(fsH * 0.42)}
-              bgColor={isLight ? C.bg : '#0d111d'}
-              accentColor={ACCENT}
-              isLight={isLight}
-              themeId={theme.id}
-              settingsThemeId={settings.theme}
-              portrait={portrait}
-              screenWidth={fsW}
-              screenHeight={fsH}
+          {media.artwork ? (
+            <Image
+              source={{ uri: media.artwork }}
+              blurRadius={Platform.OS === 'ios' ? 40 : 22}
+              fadeDuration={0}
+              resizeMode="cover"
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  opacity: isLight ? 0.24 : 0.34,
+                  transform: [{ scale: 1.15 }],
+                },
+              ]}
             />
-          </View>
-          <View
+          ) : null}
+          <LinearGradient
             pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              { backgroundColor: isLight ? 'rgba(243,245,248,0.22)' : 'rgba(13,17,29,0.34)' },
-            ]}
+            colors={
+              isLight
+                ? [
+                    withAlpha(ACCENT, 0.14),
+                    'rgba(243,245,248,0.42)',
+                    'rgba(243,245,248,0.72)',
+                  ]
+                : [
+                    withAlpha(ACCENT, 0.18),
+                    'rgba(13,17,29,0.48)',
+                    'rgba(13,17,29,0.82)',
+                  ]
+            }
+            locations={[0, 0.48, 1]}
+            start={{ x: 0.15, y: 0 }}
+            end={{ x: 0.85, y: 1 }}
+            style={StyleSheet.absoluteFill}
           />
         </Animated.View>
       ) : (
@@ -7029,24 +7564,52 @@ function AppInner({
             isPlaying={media.isPlaying}
             trackKey={lyricKey}
             fullscreen
-            bottomPadding={fsBarH + fsBottomSafe + 14}
+            rightPadding={fsLandscapeDock ? fsRailRight + fsRailW + 14 : 0}
+            bottomPadding={fsLandscapeDock ? fsRailBottomSafe + 12 : fsBarH + fsBottomSafe + 14}
             isLandscape={r.isLandscape}
             onClose={closeLyricsFullscreen}
           />
         ) : null}
       </Animated.View>
       {fsGlassOn ? (
-        <View
+        <Animated.View
           pointerEvents="auto"
           onStartShouldSetResponder={() => true}
-          style={{
-            position: 'absolute',
-            left: fsBarActualLeft,
-            width: fsBarWidth,
-            bottom: fsBottomSafe,
-            height: fsBarH,
-            zIndex: 2,
-          }}
+          style={[
+            fsLandscapeDock
+              ? {
+                  position: 'absolute',
+                  right: fsRailRight,
+                  top: fsRailTop,
+                  width: fsRailW,
+                  height: fsRailH,
+                }
+              : {
+                  position: 'absolute',
+                  left: fsBarActualLeft,
+                  width: fsBarWidth,
+                  bottom: fsBottomSafe,
+                  height: fsBarH,
+                },
+            {
+              zIndex: 2,
+              transform: [
+                fsLandscapeDock
+                  ? {
+                      translateX: lyricsFullscreenAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [fsRailW + fsRailRight + 24, 0],
+                      }),
+                    }
+                  : {
+                      translateY: lyricsFullscreenAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [fsBarH + fsBottomSafe + 24, 0],
+                      }),
+                    },
+              ],
+            },
+          ]}
         >
           <LiquidGlass
             radius={fsCardRadius}
@@ -7066,41 +7629,68 @@ function AppInner({
                   }
                 : GLASS.dock.shadow,
             ]}
-            contentStyle={{
-              paddingHorizontal: fsBarPadH,
-              paddingTop: fsBarPadTop,
-              paddingBottom: fsBarPadBottom,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
+            contentStyle={
+              fsLandscapeDock
+                ? {
+                    paddingHorizontal: fsRailPadH,
+                    paddingVertical: fsRailPadV,
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }
+                : {
+                    paddingHorizontal: fsBarPadH,
+                    paddingTop: fsBarPadTop,
+                    paddingBottom: fsBarPadBottom,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }
+            }
           >
             {fsCardInnerContent}
           </LiquidGlass>
-        </View>
+        </Animated.View>
       ) : (
         <View
           pointerEvents="auto"
           onStartShouldSetResponder={() => true}
-          style={{
-            position: 'absolute',
-            left: fsBarActualLeft,
-            width: fsBarWidth,
-            bottom: fsBottomSafe,
-            height: fsBarH,
-            borderRadius: fsCardRadius,
-            borderWidth: 1,
-            borderColor: C.hairline,
-            backgroundColor: C.card,
-            paddingHorizontal: fsBarPadH,
-            paddingTop: fsBarPadTop,
-            paddingBottom: fsBarPadBottom,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            zIndex: 2,
-            elevation: 2,
-          }}
+          style={[
+            fsLandscapeDock
+              ? {
+                  position: 'absolute',
+                  right: fsRailRight,
+                  top: fsRailTop,
+                  width: fsRailW,
+                  height: fsRailH,
+                  paddingHorizontal: fsRailPadH,
+                  paddingVertical: fsRailPadV,
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }
+              : {
+                  position: 'absolute',
+                  left: fsBarActualLeft,
+                  width: fsBarWidth,
+                  bottom: fsBottomSafe,
+                  height: fsBarH,
+                  paddingHorizontal: fsBarPadH,
+                  paddingTop: fsBarPadTop,
+                  paddingBottom: fsBarPadBottom,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                },
+            {
+              borderRadius: fsCardRadius,
+              borderWidth: 1,
+              borderColor: C.hairline,
+              backgroundColor: C.card,
+              zIndex: 2,
+              elevation: 2,
+            },
+          ]}
         >
           {fsCardInnerContent}
         </View>
@@ -7121,11 +7711,18 @@ function AppInner({
           shadowOpacity: fsGlassOn ? 0.36 : 0.28,
           shadowRadius: fsGlassOn ? 20 : 16,
           shadowOffset: { width: 0, height: 8 },
-          transform: [
-            { translateX: fsArtTranslateX },
-            { translateY: fsArtTranslateY },
-            { scale: fsArtScale },
-          ],
+          transform: fsGlassOn
+            ? [
+                { translateX: fsArtTranslateX },
+                { translateY: fsArtTranslateY },
+                { translateY: fsDockTranslateY },
+                { scale: fsArtScale },
+              ]
+            : [
+                { translateX: fsArtTranslateX },
+                { translateY: fsArtTranslateY },
+                { scale: fsArtScale },
+              ],
         }}
       >
         <View
@@ -7416,15 +8013,17 @@ function AppInner({
     const classicSpotlightBaseSize = Math.max(artSize, hVol ? Math.max(artSize, artSizeNoLyrics || artSize) : artSize);
     const fallbackSpotX = hVol
       ? r.width / 2
-      : (r.insets ? r.insets.left : 0) + classicRailFlowW + (r.isShortLandscape ? 18 : 26) + Math.max(180, artSize + 16) / 2;
+      : rootSafeEdges.left + classicRailFlowW + (r.isShortLandscape ? 18 : 26) + Math.max(180, artSize + 16) / 2;
     const fallbackSpotY = hVol
-      ? (r.insets ? r.insets.top : 0) + classicMediaHeaderSpacerH + 20 + Math.round(Math.max(160, safeNpH - 190) * 0.36)
-      : (r.insets ? r.insets.top : 0) + classicMediaHeaderSpacerH + safeNpH / 2;
-    const spotCenterX = spotlightCenter ? spotlightCenter.x : fallbackSpotX;
-    const spotCenterY = spotlightCenter ? spotlightCenter.y : fallbackSpotY;
+      ? rootSafeEdges.top + classicMediaHeaderSpacerH + 20 + Math.round(Math.max(160, safeNpH - 190) * 0.36)
+      : rootSafeEdges.top + classicMediaHeaderSpacerH + safeNpH / 2;
+    const validSpotlight = spotlightCenter && spotlightCenter.orientation === r.orientation ? spotlightCenter : null;
+    const spotCenterX = validSpotlight ? validSpotlight.x : fallbackSpotX;
+    const spotCenterY = validSpotlight ? validSpotlight.y : fallbackSpotY;
 
     return (
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={{ flex: 1, backgroundColor: C.bg }} onTouchStart={resetDimTimer}>
+        <StatusBar hidden />
         {classicSpotlightActive ? (
           <View
             pointerEvents="none"
@@ -7451,19 +8050,17 @@ function AppInner({
             </Animated.View>
           </View>
         ) : null}
-        <SafeAreaView
-          style={{
-            flex: 1,
-            flexDirection: portrait ? 'column' : 'row',
-            backgroundColor: classicSpotlightActive ? 'transparent' : C.bg,
-          }}
-          edges={['top', 'bottom', 'left', 'right']}
-          onTouchStart={resetDimTimer}
-        >
-        <StatusBar hidden />
         {C.isLiquidGlass && !(pageKey === 'media' && !ytVideoId) ? (
           <AmbientGlassBackdrop bg={C.bg} accent={ACCENT} isLight={isLight} />
         ) : null}
+        <View style={[{ flex: 1 }, rootSafePad]}>
+          <View
+            style={{
+              flex: 1,
+              flexDirection: portrait ? 'column' : 'row',
+              backgroundColor: 'transparent',
+            }}
+          >
 
         {!portrait && (
           <Animated.View
@@ -7537,6 +8134,10 @@ function AppInner({
                     perf={perfState.data}
                     perfMissing={perfState.missing}
                     hist={hist}
+                    battery={battery}
+                    localBattery={localBattery}
+                    batteryRefreshing={batteryRefreshing}
+                    onRefreshBattery={onRefreshBattery}
                     update={updateSettings}
                     serverUrl={serverUrl}
                     recents={recents}
@@ -7717,38 +8318,39 @@ function AppInner({
           )}
         </View>
 
-        {sharedModalsAndOverlays}
-      </SafeAreaView>
-      {lyricsFullscreenOverlay}
+          </View>
+          {sharedModalsAndOverlays}
+        </View>
+        {lyricsFullscreenOverlay}
       </View>
     );
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg }}>
-    <SafeAreaView
-      style={[
-        s.container,
-        {
-          flexDirection:
-            lp === 'header_bar' || lp === 'top_bar'
-              ? 'column'
-              : lp === 'touchbar'
-                ? 'column-reverse'
-                : leftSide || dualMenu || popMenu || overlayMenu || scrubMenu
-                  ? 'row'
-                  : 'row-reverse',
-        },
-      ]}
-      edges={['top', 'bottom', 'left', 'right']}
-      onTouchStart={resetDimTimer}
-    >
+    <View style={{ flex: 1, backgroundColor: C.bg }} onTouchStart={resetDimTimer}>
       <StatusBar hidden />
       {C.isLiquidGlass ? <AmbientGlassBackdrop bg={C.bg} accent={ACCENT} isLight={isLight} /> : null}
       {shape.pixel ? <PixelBackground /> : null}
       {shape.skin === 'spider' ? <SpiderBackground /> : null}
       {shape.skin === 'spider' ? <SpiderOverlay /> : null}
       {isKit(shape.skin) ? <SkinBackground /> : null}
+      <View style={[{ flex: 1 }, rootSafePad]}>
+        <View
+          style={[
+            s.container,
+            {
+              backgroundColor: 'transparent',
+              flexDirection:
+                lp === 'header_bar' || lp === 'top_bar'
+                  ? 'column'
+                  : lp === 'touchbar'
+                    ? 'column-reverse'
+                    : leftSide || dualMenu || popMenu || overlayMenu || scrubMenu
+                      ? 'row'
+                      : 'row-reverse',
+            },
+          ]}
+        >
 
       {overlayMenu && menuOpen && (
         <Pressable onPress={() => setMenuOpen(false)} style={[StyleSheet.absoluteFill, { zIndex: 55, backgroundColor: 'rgba(0,0,0,0.35)' }]} />
@@ -7892,10 +8494,13 @@ function AppInner({
       <View
         style={[s.main, dualMenu && !overlayHomeChrome && { paddingRight: 62 }]}
         onLayout={(e) => {
-          const nw = Math.round(e.nativeEvent.layout.width);
-          const nh = Math.round(e.nativeEvent.layout.height);
-          if (nw !== contentW) setContentW(nw);
-          if (nh !== contentH) setContentH(nh);
+          const layout = e.nativeEvent ? e.nativeEvent.layout : null;
+          if (!layout) return;
+          const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
+          const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
+          if (nw <= 0 || nh <= 0) return;
+          setContentW((prev) => (shouldUpdateLayoutSpan(prev, nw, 1) ? nw : prev));
+          setContentH((prev) => (shouldUpdateLayoutSpan(prev, nh, 1) ? nh : prev));
         }}
       >
         <View style={[s.content, pageKey !== 'home' && s.contentPad]}>{renderContent()}</View>
@@ -8413,9 +9018,11 @@ function AppInner({
         />
       </View>
 
+      </View>
+
       {sharedModalsAndOverlays}
-    </SafeAreaView>
-    {lyricsFullscreenOverlay}
+      </View>
+      {lyricsFullscreenOverlay}
     </View>
   );
 }

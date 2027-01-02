@@ -25,7 +25,7 @@ import { SkinTexture, isKit } from '../themes/SkinKit';
 import { WIDGETS, resetLayout, PROFILES, PROFILE_MAP, RAIL_PAGES, applyProfile, LAYOUT_PROFILES, getThemeAccentOverride } from '../data/settings';
 import { setServerUrl, getServerToken, setServerToken } from '../utils/serverUrl';
 import { fetchJson } from '../utils/api';
-import { useResponsive } from '../utils/responsive';
+import { useResponsive, shouldUpdateLayoutSpan, isStaleOrientationLayout } from '../utils/responsive';
 
 const SCtx = React.createContext(null);
 
@@ -564,8 +564,47 @@ const SettingsPage = React.memo(function SettingsPage({
   const { C, ACCENT, RED, shape, classicUi, isLight } = useTheme();
   const scheme = useColorScheme();
   const r = useResponsive();
-  const slim = r.width < 680;
-  const narrow = r.width < 520;
+  const edgeInsets = r.edgeInsets;
+  const isLandscapeRef = useRef(r.isLandscape);
+  isLandscapeRef.current = r.isLandscape;
+  const usableH = Math.max(200, Math.round(r.height - edgeInsets.top - edgeInsets.bottom));
+  const usableHRef = useRef(usableH);
+  usableHRef.current = usableH;
+  const sidebarW = classicUi && r.isLandscape
+    ? (settings.ui && settings.ui.railLabels !== false ? 202 : 76) + 16
+    : !classicUi && r.isLandscape && settings.ui && settings.ui.railOpen !== false
+      ? 90
+      : 0;
+  const estimatedPaneW = Math.max(240, Math.round(r.width - edgeInsets.left - edgeInsets.right - sidebarW));
+  const [containerW, setContainerW] = useState(0);
+  const containerOrientRef = useRef(r.orientation);
+  const [tabBarW, setTabBarW] = useState(0);
+  const tabBarRef = useRef(null);
+  const tabLayoutsRef = useRef({});
+
+  const handleContainerLayout = useCallback((e) => {
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
+    const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
+    if (nw <= 0 || nh <= 0) return;
+    if (isStaleOrientationLayout(nw, nh, isLandscapeRef.current)) return;
+    containerOrientRef.current = isLandscapeRef.current ? 'landscape' : 'portrait';
+    setContainerW((prev) => (shouldUpdateLayoutSpan(prev, nw, 1) ? nw : prev));
+  }, []);
+
+  const handleTabBarLayout = useCallback((e) => {
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
+    if (nw <= 0) return;
+    if (isStaleOrientationLayout(nw, usableHRef.current, isLandscapeRef.current)) return;
+    setTabBarW((prev) => (shouldUpdateLayoutSpan(prev, nw, 1) ? nw : prev));
+  }, []);
+
+  const paneW = containerW > 0 && containerOrientRef.current === r.orientation ? containerW : estimatedPaneW;
+  const slim = paneW < 680;
+  const narrow = paneW < 520;
   const px = !!(shape && shape.pixel);
   const sp = !!(shape && shape.skin === 'spider');
   const kit = !!(shape && isKit(shape.skin));
@@ -604,9 +643,20 @@ const SettingsPage = React.memo(function SettingsPage({
     []
   );
 
-  const portraitBottomPad = classicUi && r.isPortrait
-    ? Math.max(112, (r.insets && r.insets.bottom ? r.insets.bottom : 0) + 96)
-    : 32;
+  const safeBottom = edgeInsets && edgeInsets.bottom ? edgeInsets.bottom : 0;
+  const portraitBottomPad = classicUi
+    ? r.isPortrait
+      ? 32
+      : 24
+    : Math.max(32, safeBottom + 16);
+
+  useEffect(() => {
+    if (!tabBarRef.current || tabBarW <= 0) return;
+    const item = tabLayoutsRef.current[activeTab];
+    if (!item) return;
+    const targetX = Math.max(0, Math.round(item.x + item.w / 2 - tabBarW / 2));
+    tabBarRef.current.scrollTo({ x: targetX, animated: false });
+  }, [tabBarW, activeTab]);
 
   const st = useMemo(
     () =>
@@ -1625,12 +1675,35 @@ const SettingsPage = React.memo(function SettingsPage({
 
   return (
     <SCtx.Provider value={ctxVal}>
-      <View style={{ flex: 1 }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={st.tabBar} contentContainerStyle={st.tabBarIn} keyboardShouldPersistTaps="handled">
+      <View style={{ flex: 1 }} onLayout={handleContainerLayout}>
+        <ScrollView
+          ref={tabBarRef}
+          onLayout={handleTabBarLayout}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={st.tabBar}
+          contentContainerStyle={[st.tabBarIn, tabBarW > 0 && { minWidth: tabBarW }]}
+          keyboardShouldPersistTaps="handled"
+        >
           {VISIBLE_TABS.map((x) => {
             const on = activeTab === x.k;
             return (
-              <Pressable key={x.k} onPress={() => setTab(x.k)} style={[st.tabBtn, on && st.tabBtnOn]}>
+              <Pressable
+                key={x.k}
+                onPress={() => setTab(x.k)}
+                onLayout={(e) => {
+                  const lay = e && e.nativeEvent ? e.nativeEvent.layout : null;
+                  if (!lay) return;
+                  const nx = Number.isFinite(lay.x) ? Math.round(lay.x) : 0;
+                  const nw = Number.isFinite(lay.width) ? Math.round(lay.width) : 0;
+                  if (nw <= 0) return;
+                  const prev = tabLayoutsRef.current[x.k];
+                  if (!prev || shouldUpdateLayoutSpan(prev.x, nx, 1, 0) || shouldUpdateLayoutSpan(prev.w, nw, 1)) {
+                    tabLayoutsRef.current[x.k] = { x: nx, w: nw };
+                  }
+                }}
+                style={[st.tabBtn, on && st.tabBtnOn]}
+              >
                 {glassOn ? (
                   <LiquidGlassOverlay
                     radius={999}

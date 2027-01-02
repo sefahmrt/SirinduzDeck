@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Image,
+  KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
@@ -12,7 +13,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,7 +20,11 @@ import { Pressable } from './Press';
 import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { IconImagePicker } from './IconImagePicker';
 import { useTheme } from '../themes/theme';
-import { useResponsive } from '../utils/responsive';
+import {
+  useResponsive,
+  shouldUpdateLayoutSize,
+  isStaleOrientationLayout,
+} from '../utils/responsive';
 import {
   FALLBACK_MACRO_ACTIONS,
   getMacroCatalog,
@@ -1424,6 +1428,7 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
   zoom,
   panX,
   panY,
+  orientation,
   isRunningNode,
   connectFrom,
   connectedOutPins,
@@ -1439,8 +1444,14 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
   const z = zoom;
 
   const cbRef = useRef({});
-  cbRef.current = { node, zoom, onDragMove };
+  cbRef.current = { node, zoom, orientation, onDragMove };
   const dragOrigin = useRef({ x: 0, y: 0 });
+  const draggingRef = useRef(false);
+  const dragOrientationRef = useRef(orientation);
+
+  useEffect(() => {
+    draggingRef.current = false;
+  }, [orientation]);
 
   const headerPan = useRef(
     PanResponder.create({
@@ -1448,13 +1459,22 @@ const BlueprintNodeCard = React.memo(function BlueprintNodeCard({
       onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 2 || Math.abs(g.dy) > 2,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: () => {
+        draggingRef.current = true;
+        dragOrientationRef.current = cbRef.current.orientation;
         dragOrigin.current = { x: cbRef.current.node.x, y: cbRef.current.node.y };
       },
       onPanResponderMove: (_, g) => {
+        if (!draggingRef.current || dragOrientationRef.current !== cbRef.current.orientation) return;
         const curZoom = cbRef.current.zoom || 1;
         const nx = Math.round((dragOrigin.current.x + g.dx / curZoom) / 4) * 4;
         const ny = Math.round((dragOrigin.current.y + g.dy / curZoom) / 4) * 4;
         cbRef.current.onDragMove(cbRef.current.node.id, nx, ny);
+      },
+      onPanResponderRelease: () => {
+        draggingRef.current = false;
+      },
+      onPanResponderTerminate: () => {
+        draggingRef.current = false;
       },
     })
   ).current;
@@ -1858,6 +1878,11 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
   panRef.current = pan;
   const canvasSizeRef = useRef({ w: 360, h: 480 });
   canvasSizeRef.current = canvasSize;
+  const hasMeasuredCanvasRef = useRef(false);
+  const orientationRef = useRef(r.orientation);
+  orientationRef.current = r.orientation;
+  const bgGestureActiveRef = useRef(false);
+  const bgGestureOrientationRef = useRef(r.orientation);
   const canvasRef = useRef(null);
   const canvasOriginRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef({ x: 0, y: 0, touchX: 0, touchY: 0 });
@@ -1878,6 +1903,52 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
       });
     }
   }, []);
+
+  useEffect(() => {
+    bgGestureActiveRef.current = false;
+    pinchRef.current.active = false;
+    panStartRef.current = {
+      x: panRef.current.x,
+      y: panRef.current.y,
+      touchX: 0,
+      touchY: 0,
+    };
+    const rafId = requestAnimationFrame(() => {
+      measureCanvasOrigin();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [r.orientation, r.width, r.height, measureCanvasOrigin]);
+
+  const handleCanvasLayout = useCallback(
+    (e) => {
+      const { width, height } = e.nativeEvent.layout;
+      const nextW = Math.round(width);
+      const nextH = Math.round(height);
+      if (isStaleOrientationLayout(nextW, nextH, r.isLandscape)) return;
+      const prev = canvasSizeRef.current;
+      if (shouldUpdateLayoutSize(prev, { w: nextW, h: nextH }, 1)) {
+        if (hasMeasuredCanvasRef.current) {
+          const dx = Math.round((nextW - prev.w) / 2);
+          const dy = Math.round((nextH - prev.h) / 2);
+          if (dx !== 0 || dy !== 0) {
+            const nextPan = {
+              x: panRef.current.x + dx,
+              y: panRef.current.y + dy,
+            };
+            panRef.current = nextPan;
+            setPan(nextPan);
+          }
+        } else {
+          hasMeasuredCanvasRef.current = true;
+        }
+        const nextSize = { w: nextW, h: nextH };
+        canvasSizeRef.current = nextSize;
+        setCanvasSize(nextSize);
+      }
+      measureCanvasOrigin();
+    },
+    [r.isLandscape, measureCanvasOrigin]
+  );
 
   const beginPinch = (t1, t2) => {
     const ox = canvasOriginRef.current.x;
@@ -1908,6 +1979,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         !(e.nativeEvent.touches && e.nativeEvent.touches.length >= 2),
       onPanResponderGrant: (e) => {
         measureCanvasOrigin();
+        bgGestureActiveRef.current = true;
+        bgGestureOrientationRef.current = orientationRef.current;
         const touches = e.nativeEvent.touches || [];
         if (touches.length >= 2) {
           beginPinch(touches[0], touches[1]);
@@ -1923,6 +1996,9 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         }
       },
       onPanResponderMove: (e, g) => {
+        if (!bgGestureActiveRef.current || bgGestureOrientationRef.current !== orientationRef.current) {
+          return;
+        }
         const touches = e.nativeEvent.touches || [];
         if (touches.length >= 2) {
           const [t1, t2] = touches;
@@ -1968,9 +2044,11 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         }
       },
       onPanResponderRelease: () => {
+        bgGestureActiveRef.current = false;
         pinchRef.current.active = false;
       },
       onPanResponderTerminate: () => {
+        bgGestureActiveRef.current = false;
         pinchRef.current.active = false;
       },
     })
@@ -2035,6 +2113,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
       cloned.nodes.unshift({ id: uid('n'), type: 'start', x: 40, y: 120, params: {} });
     }
     setDraft(cloned);
+    hasMeasuredCanvasRef.current = false;
     setZoom(1);
     zoomRef.current = 1;
     setPan({ x: 24, y: 24 });
@@ -3610,7 +3689,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
 
   const renderLibraryView = () => {
     const list = Array.isArray(macros) ? macros : [];
-    const compact = r.width < 520;
+    const safeInnerW = Math.max(280, r.width - r.edgeInsets.left - r.edgeInsets.right);
+    const compact = safeInnerW < 520;
 
     return (
       <View style={{ flex: 1 }}>
@@ -3678,6 +3758,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
             </Pressable>
             <Pressable
               onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Kapat"
               style={[
                 st.iconBtn,
                 { backgroundColor: glassBtnBg, borderColor: glassBorderCol },
@@ -3984,7 +4066,19 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
     if (!draft) return null;
     const z = zoom;
     const lineThick = Math.max(2, Math.round(3 * z));
-    const compactToolbar = r.width < 560;
+    const safeInnerW = Math.max(280, r.width - r.edgeInsets.left - r.edgeInsets.right);
+    const safeInnerH = Math.max(240, r.height - r.edgeInsets.top - r.edgeInsets.bottom);
+    const compactToolbar = safeInnerW < 560;
+    const sheetPadH = r.isLandscape ? 16 : 10;
+    const sheetPadV = r.isShortLandscape ? 6 : 10;
+    const sheetMaxW = r.isLandscape
+      ? Math.min(safeInnerW - sheetPadH * 2, 660)
+      : Math.min(safeInnerW - sheetPadH * 2, 520);
+    const sheetMaxH = Math.max(
+      220,
+      Math.round(safeInnerH * (r.isShortLandscape ? 0.92 : r.isLandscape ? 0.88 : 0.84))
+    );
+    const sheetHeadH = r.isShortLandscape ? 46 : 52;
     const dq = drawerSearch.trim().toLocaleLowerCase('tr');
     const drawerNodes = [...Object.values(NODE_DEFS), ...PALETTE_PRESETS].filter((d) => {
       if (d.type === 'start') return false;
@@ -4028,6 +4122,8 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 setConnectFrom(null);
                 setViewMode('library');
               }}
+              accessibilityRole="button"
+              accessibilityLabel="Geri"
               style={[
                 st.iconBtn,
                 { backgroundColor: glassBtnBg, borderColor: glassBorderCol, marginRight: 8 },
@@ -4135,13 +4231,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         <View
           ref={canvasRef}
           style={st.canvasViewport}
-          onLayout={(e) => {
-            const { width, height } = e.nativeEvent.layout;
-            if (width > 0 && height > 0) {
-              setCanvasSize({ w: Math.round(width), h: Math.round(height) });
-            }
-            measureCanvasOrigin();
-          }}
+          onLayout={handleCanvasLayout}
         >
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             {gridLines.vLines.map((x, idx) => (
@@ -4239,6 +4329,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 zoom={z}
                 panX={pan.x}
                 panY={pan.y}
+                orientation={r.orientation}
                 isRunningNode={Boolean(runState.running && runState.currentNodeId === node.id)}
                 connectFrom={connectFrom}
                 connectedOutPins={connectedOutPins}
@@ -4310,13 +4401,25 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         </View>
 
         {drawerOpen && (
-          <View style={[st.sheetOverlay, glassOn && { backgroundColor: 'transparent' }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[
+              st.sheetOverlay,
+              {
+                paddingHorizontal: sheetPadH,
+                paddingVertical: sheetPadV,
+              },
+              glassOn && { backgroundColor: 'transparent' },
+            ]}
+          >
             {glassSheetBackdrop}
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawerOpen(false)} />
             <View
               style={[
                 st.sheetCard,
                 {
+                  maxWidth: sheetMaxW,
+                  maxHeight: sheetMaxH,
                   backgroundColor: glassOn ? 'transparent' : C.card,
                   borderColor: glassOn ? undefined : C.hairline,
                   borderRadius: glassOn ? 24 : 20,
@@ -4334,12 +4437,14 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               ]}
             >
               {glassSheetLayers}
-              <View style={[st.sheetHead, { borderBottomColor: glassBorderCol }]}>
+              <View style={[st.sheetHead, { height: sheetHeadH, borderBottomColor: glassBorderCol }]}>
                 <Text style={{ color: glassTitle, fontSize: 16, fontWeight: '700', flex: 1 }}>
                   Tuvale Düğüm Ekle
                 </Text>
                 <Pressable
                   onPress={() => setDrawerOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Kapat"
                   style={[
                     st.iconBtn,
                     { backgroundColor: glassBtnBg, borderColor: glassBorderCol },
@@ -4407,7 +4512,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 </ScrollView>
               )}
 
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 12, paddingTop: dq ? 10 : 0 }}>
+              <ScrollView style={st.sheetScroll} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 12, paddingTop: dq ? 10 : 0 }}>
                 {drawerNodes.length === 0 ? (
                   <Text style={{ color: glassSub, fontSize: 13, textAlign: 'center', paddingVertical: 20 }}>
                     Aramanızla eşleşen düğüm bulunamadı.
@@ -4423,7 +4528,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                           {
                             backgroundColor: glassSurfaceBg,
                             borderColor: glassBorderCol,
-                            width: r.width > 560 ? '48.8%' : '100%',
+                            width: sheetMaxW > 500 ? '48.8%' : '100%',
                             overflow: 'hidden',
                           },
                           glassOn && [getLiquidGlassBorder(isDark), { borderRadius: 16 }],
@@ -4446,17 +4551,29 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 )}
               </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         )}
 
         {inspectorNode && (
-          <View style={[st.sheetOverlay, glassOn && { backgroundColor: 'transparent' }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[
+              st.sheetOverlay,
+              {
+                paddingHorizontal: sheetPadH,
+                paddingVertical: sheetPadV,
+              },
+              glassOn && { backgroundColor: 'transparent' },
+            ]}
+          >
             {glassSheetBackdrop}
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setInspectorNodeId(null)} />
             <View
               style={[
                 st.sheetCard,
                 {
+                  maxWidth: sheetMaxW,
+                  maxHeight: sheetMaxH,
                   backgroundColor: glassOn ? 'transparent' : C.card,
                   borderColor: glassOn ? undefined : C.hairline,
                   borderRadius: glassOn ? 24 : 20,
@@ -4474,7 +4591,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               ]}
             >
               {glassSheetLayers}
-              <View style={[st.sheetHead, { borderBottomColor: glassBorderCol }]}>
+              <View style={[st.sheetHead, { height: sheetHeadH, borderBottomColor: glassBorderCol }]}>
                 <View
                   style={[
                     st.drawerNodeBadge,
@@ -4499,7 +4616,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 </Pressable>
               </View>
 
-              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 12 }}>
+              <ScrollView style={st.sheetScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 12 }}>
                 {renderInspectorFields()}
 
                 {inspectorNode.type !== 'start' && (
@@ -4530,17 +4647,29 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 )}
               </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         )}
 
         {metaSheetOpen && (
-          <View style={[st.sheetOverlay, glassOn && { backgroundColor: 'transparent' }]}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[
+              st.sheetOverlay,
+              {
+                paddingHorizontal: sheetPadH,
+                paddingVertical: sheetPadV,
+              },
+              glassOn && { backgroundColor: 'transparent' },
+            ]}
+          >
             {glassSheetBackdrop}
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setMetaSheetOpen(false)} />
             <View
               style={[
                 st.sheetCard,
                 {
+                  maxWidth: sheetMaxW,
+                  maxHeight: sheetMaxH,
                   backgroundColor: glassOn ? 'transparent' : C.card,
                   borderColor: glassOn ? undefined : C.hairline,
                   borderRadius: glassOn ? 24 : 20,
@@ -4558,7 +4687,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
               ]}
             >
               {glassSheetLayers}
-              <View style={[st.sheetHead, { borderBottomColor: glassBorderCol }]}>
+              <View style={[st.sheetHead, { height: sheetHeadH, borderBottomColor: glassBorderCol }]}>
                 <Text style={{ color: glassTitle, fontSize: 16, fontWeight: '700', flex: 1 }}>
                   Makro Özellikleri
                 </Text>
@@ -4570,7 +4699,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                   <Text style={[st.toolBtnText, { color: glassOn ? '#ffffff' : C.onAccent, marginLeft: 0 }]}>Tamam</Text>
                 </Pressable>
               </View>
-              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingVertical: 12 }}>
+              <ScrollView style={st.sheetScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 12 }}>
                 <Text style={[st.fieldLabel, { color: C.sub }]}>TEKRAR AYARLARI</Text>
                 <View
                   style={[
@@ -4659,7 +4788,7 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
                 />
               </ScrollView>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         )}
       </View>
     );
@@ -4679,9 +4808,18 @@ const MacroBlueprintModal = React.memo(function MacroBlueprintModal({
         else onClose();
       }}
     >
-      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={['top', 'bottom', 'left', 'right']}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: C.bg,
+          paddingTop: r.edgeInsets.top,
+          paddingBottom: r.edgeInsets.bottom,
+          paddingLeft: r.edgeInsets.left,
+          paddingRight: r.edgeInsets.right,
+        }}
+      >
         {viewMode === 'editor' ? renderEditorView() : renderLibraryView()}
-      </SafeAreaView>
+      </View>
     </Modal>
   );
 });
@@ -4955,9 +5093,11 @@ const st = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.56)',
     justifyContent: 'flex-end',
+    alignItems: 'center',
     padding: 10,
   },
   sheetCard: {
+    width: '100%',
     maxHeight: '84%',
     borderRadius: 20,
     borderWidth: 1,
@@ -4965,6 +5105,10 @@ const st = StyleSheet.create({
     paddingTop: 0,
     paddingBottom: 8,
     overflow: 'hidden',
+  },
+  sheetScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   sheetHead: {
     flexDirection: 'row',

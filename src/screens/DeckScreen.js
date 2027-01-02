@@ -10,7 +10,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -21,9 +20,12 @@ import { useGlassPress, GlassPressLight } from '../components/useGlassPress';
 import { GlassIconWell, mixGlassIconColor } from '../components/widgets';
 import { useTheme, surface, fontOf, GLASS } from '../themes/theme';
 import { DECK_GRID_PRESETS, WIDGET_MAP } from '../data/settings';
-import { useResponsive } from '../utils/responsive';
-
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+import {
+  useResponsive,
+  clamp,
+  isStaleOrientationLayout,
+  shouldUpdateLayoutSize,
+} from '../utils/responsive';
 
 function withAlpha(color, alpha) {
   const s = String(color || '').trim();
@@ -825,8 +827,8 @@ const DeckPageSettingsModal = React.memo(function DeckPageSettingsModal({
 
   if (!visible) return null;
 
-  const padH = Math.max(14, r.insets.left + 12, r.insets.right + 12);
-  const padV = Math.max(14, r.insets.top + 8, r.insets.bottom + 8);
+  const padH = Math.max(14, r.edgeInsets.left + 12, r.edgeInsets.right + 12);
+  const padV = Math.max(14, r.edgeInsets.top + 8, r.edgeInsets.bottom + 8);
   const maxW = r.isLandscape ? Math.min(r.width - padH * 2, 540) : Math.min(r.width - padH * 2, 460);
   const maxH = r.height - padV * 2;
   const radius = glassOn ? 24 : classicUi ? 20 : Math.min(shape.card, 24);
@@ -1259,6 +1261,15 @@ const DeckScreen = React.memo(function DeckScreen({
   const font = fontOf(shape);
 
   const isPortrait = typeof portrait === 'boolean' ? portrait : r.isPortrait;
+  const isLandscape = !isPortrait;
+  const orientKey = isLandscape ? 'landscape' : 'portrait';
+  const isLandscapeRef = useRef(isLandscape);
+  isLandscapeRef.current = isLandscape;
+  const isTabletRef = useRef(r.isTablet);
+  isTabletRef.current = r.isTablet;
+  const lastPagerByOrientRef = useRef({ portrait: null, landscape: null });
+  const snapOnResizeRef = useRef(false);
+  const prevChromeOrientRef = useRef(orientKey);
   const panePadH = r.isCompact ? 4 : 6;
   const safePages = Array.isArray(pages) ? pages : [];
   const activeIdx = useMemo(() => {
@@ -1270,10 +1281,22 @@ const DeckScreen = React.memo(function DeckScreen({
   const activePage = activeIdx >= 0 ? safePages[activeIdx] : null;
   const activePageIdResolved = activePage ? activePage.id : null;
 
-  const [pagerSize, setPagerSize] = useState({ w: 0, h: 0 });
-  const pagerWidth = pagerSize.w;
-  const pagerHeight = pagerSize.h;
-  const gridPortrait = !r.isTablet && pagerWidth > 0 ? pagerHeight >= pagerWidth : isPortrait;
+  const [pagerSize, setPagerSize] = useState({ w: 0, h: 0, orientation: null });
+  const hasFreshPager =
+    pagerSize.orientation === orientKey &&
+    pagerSize.w > 0 &&
+    pagerSize.h > 0 &&
+    (r.isTablet || !isStaleOrientationLayout(pagerSize.w, pagerSize.h, isLandscape));
+  const cachedPager = lastPagerByOrientRef.current[orientKey];
+  const fallbackTopChromeH = editing ? 82 : isPortrait ? 44 : 38;
+  const fallbackPagerW = Math.max(0, Math.round(r.width - r.edgeInsets.left - r.edgeInsets.right));
+  const fallbackPagerH = Math.max(
+    0,
+    Math.round(r.height - r.edgeInsets.top - r.edgeInsets.bottom - fallbackTopChromeH)
+  );
+  const pagerWidth = hasFreshPager ? pagerSize.w : cachedPager && cachedPager.w > 0 ? cachedPager.w : fallbackPagerW;
+  const pagerHeight = hasFreshPager ? pagerSize.h : cachedPager && cachedPager.h > 0 ? cachedPager.h : fallbackPagerH;
+  const gridPortrait = isPortrait;
   const [swiping, setSwiping] = useState(false);
   const [dragIndex, setDragIndex] = useState(null);
   const [hoverIndex, setHoverIndex] = useState(null);
@@ -1336,9 +1359,15 @@ const DeckScreen = React.memo(function DeckScreen({
   );
 
   useEffect(() => {
+    const orientChanged = prevChromeOrientRef.current !== orientKey;
+    prevChromeOrientRef.current = orientKey;
     if (chromeAnimRunRef.current) {
       chromeAnimRunRef.current.stop();
       chromeAnimRunRef.current = null;
+    }
+    if (orientChanged) {
+      chromeAnim.setValue(chromeVisible ? 1 : 0);
+      return;
     }
     const anim = Animated.timing(chromeAnim, {
       toValue: chromeVisible ? 1 : 0,
@@ -1352,7 +1381,7 @@ const DeckScreen = React.memo(function DeckScreen({
         chromeAnimRunRef.current = null;
       }
     });
-  }, [chromeVisible, chromeAnim]);
+  }, [chromeVisible, chromeAnim, orientKey]);
 
   useEffect(() => {
     if (!editing) {
@@ -1381,9 +1410,11 @@ const DeckScreen = React.memo(function DeckScreen({
     if (resized) {
       userDragRef.current = false;
       glideRef.current = false;
+      snapOnResizeRef.current = true;
       clearSettle();
       setSwiping(false);
       scrollX.setValue(targetX);
+      scrollToOffset(targetX, false);
     } else if (countChanged) {
       glideRef.current = true;
       setSwiping(true);
@@ -1458,6 +1489,11 @@ const DeckScreen = React.memo(function DeckScreen({
   );
 
   const handleContentSizeChange = useCallback(() => {
+    if (snapOnResizeRef.current) {
+      snapOnResizeRef.current = false;
+      scrollToOffset(activeIdxRef.current * pagerWidthRef.current, false);
+      return;
+    }
     if (!glideRef.current) return;
     glideRef.current = false;
     scrollToOffset(activeIdxRef.current * pagerWidthRef.current, true);
@@ -1609,10 +1645,22 @@ const DeckScreen = React.memo(function DeckScreen({
   }, [activeIdx, activePage, onChangePages, onSelectPage, safePages]);
 
   const handlePagerLayout = useCallback((e) => {
-    const { width, height } = e.nativeEvent.layout;
-    if (!(width > 0 && height > 0)) return;
+    const lay = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!lay) return;
+    const nw = Math.round(lay.width);
+    const nh = Math.round(lay.height);
+    if (nw <= 0 || nh <= 0) return;
+    if (!isTabletRef.current && isStaleOrientationLayout(nw, nh, isLandscapeRef.current)) return;
+    const orient = isLandscapeRef.current ? 'landscape' : 'portrait';
+    const next = { w: nw, h: nh };
+    const prevCached = lastPagerByOrientRef.current[orient];
+    if (shouldUpdateLayoutSize(prevCached, next, 1)) {
+      lastPagerByOrientRef.current[orient] = next;
+    }
     setPagerSize((prev) =>
-      Math.abs(prev.w - width) < 0.5 && Math.abs(prev.h - height) < 0.5 ? prev : { w: width, h: height }
+      prev.orientation === orient && !shouldUpdateLayoutSize(prev, next, 1)
+        ? prev
+        : { w: nw, h: nh, orientation: orient }
     );
   }, []);
 

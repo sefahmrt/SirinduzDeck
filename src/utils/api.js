@@ -1,3 +1,4 @@
+import { NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getServerUrl, getServerToken, setServerToken, withTokenQuery } from './serverUrl';
 
@@ -696,4 +697,568 @@ export async function saveDeviceProfile(profile, source = 'mobile', deviceIdArg,
   } catch (_e) {
     return { ok: false, status: 0, message: 'Bağlantı yok' };
   }
+}
+
+const PC_BATTERY_STATUSES = new Set(['charging', 'full', 'ac', 'discharging', 'no_battery', 'unavailable']);
+const BATTERY_DEVICE_CATEGORIES = new Set(['audio', 'mouse', 'keyboard', 'controller', 'bluetooth', 'peripheral']);
+const BATTERY_DEVICE_TRANSPORTS = new Set(['bluetooth', 'dongle', 'wireless', 'usb', 'other']);
+const BATTERY_WS_RECONNECT_STEPS = [1000, 2500, 5000];
+const BATTERY_POLL_MIN_MS = 5000;
+const BATTERY_POLL_MAX_MS = 600000;
+
+function clampBatteryIntervalMs(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(BATTERY_POLL_MIN_MS, Math.min(BATTERY_POLL_MAX_MS, Math.round(num)));
+}
+
+export function createUnavailablePcBattery() {
+  return {
+    hasBattery: false,
+    level: null,
+    charging: false,
+    acConnected: null,
+    powerSource: 'unknown',
+    status: 'unavailable',
+    remainingSeconds: null,
+    remainingMinutes: null,
+    batterySaver: false,
+  };
+}
+
+function normalizePcBatteryPayload(raw) {
+  if (!raw || typeof raw !== 'object') return createUnavailablePcBattery();
+  const rawStatus = typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : 'unavailable';
+  const status = PC_BATTERY_STATUSES.has(rawStatus) ? rawStatus : 'unavailable';
+  const acConnected = typeof raw.acConnected === 'boolean' ? raw.acConnected : null;
+  const powerSource =
+    raw.powerSource === 'ac' || raw.powerSource === 'battery'
+      ? raw.powerSource
+      : acConnected === true
+        ? 'ac'
+        : acConnected === false
+          ? 'battery'
+          : 'unknown';
+  const batterySaver = Boolean(raw.batterySaver);
+  if (status === 'no_battery') {
+    return {
+      hasBattery: false,
+      level: null,
+      charging: false,
+      acConnected,
+      powerSource,
+      status: 'no_battery',
+      remainingSeconds: null,
+      remainingMinutes: null,
+      batterySaver,
+    };
+  }
+  const numLevel = raw.level === null || raw.level === undefined ? NaN : Number(raw.level);
+  const level = Number.isFinite(numLevel) && numLevel >= 0 && numLevel <= 100 ? Math.round(numLevel) : null;
+  const rawSec = raw.remainingSeconds === null || raw.remainingSeconds === undefined ? NaN : Number(raw.remainingSeconds);
+  const remainingSeconds = Number.isFinite(rawSec) && rawSec > 0 ? Math.round(rawSec) : null;
+  const rawMin = raw.remainingMinutes === null || raw.remainingMinutes === undefined ? NaN : Number(raw.remainingMinutes);
+  const remainingMinutes =
+    Number.isFinite(rawMin) && rawMin > 0
+      ? Math.round(rawMin)
+      : remainingSeconds !== null
+        ? Math.round(remainingSeconds / 60)
+        : null;
+  return {
+    hasBattery: Boolean(raw.hasBattery),
+    level,
+    charging: Boolean(raw.charging),
+    acConnected,
+    powerSource,
+    status,
+    remainingSeconds,
+    remainingMinutes,
+    batterySaver,
+  };
+}
+
+function normalizeBatteryDeviceItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!name) return null;
+  const rawCat = typeof raw.category === 'string' ? raw.category.trim().toLowerCase() : 'peripheral';
+  const category = BATTERY_DEVICE_CATEGORIES.has(rawCat) ? rawCat : 'peripheral';
+  const rawTr = typeof raw.transport === 'string' ? raw.transport.trim().toLowerCase() : 'other';
+  const transport = BATTERY_DEVICE_TRANSPORTS.has(rawTr) ? rawTr : 'other';
+  const numLevel = raw.level === null || raw.level === undefined ? NaN : Number(raw.level);
+  const level = Number.isFinite(numLevel) && numLevel >= 0 && numLevel <= 100 ? Math.round(numLevel) : null;
+  const charging = typeof raw.charging === 'boolean' ? raw.charging : null;
+  const status = level !== null && raw.status !== 'unavailable' ? 'available' : 'unavailable';
+  const fallbackSlug = `${transport}:${category}:${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : fallbackSlug;
+  const source = typeof raw.source === 'string' && raw.source.trim() ? raw.source.trim() : 'none';
+  return {
+    id,
+    name: name.slice(0, 80),
+    category,
+    transport,
+    connected: raw.connected !== false,
+    level,
+    charging,
+    status,
+    source,
+  };
+}
+
+export function normalizeBatteryTelemetry(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ok: false,
+      updatedAt: null,
+      lastKnownAt: null,
+      stale: true,
+      intervalMs: null,
+      pc: createUnavailablePcBattery(),
+      devices: [],
+    };
+  }
+  const rawUpdated = raw.updatedAt === null || raw.updatedAt === undefined ? NaN : Number(raw.updatedAt);
+  const rawLastKnown = raw.lastKnownAt === null || raw.lastKnownAt === undefined ? NaN : Number(raw.lastKnownAt);
+  const updatedAt = Number.isFinite(rawUpdated) && rawUpdated > 0 ? Math.round(rawUpdated) : null;
+  const lastKnownAt = Number.isFinite(rawLastKnown) && rawLastKnown > 0 ? Math.round(rawLastKnown) : updatedAt;
+  const intervalMs = clampBatteryIntervalMs(raw.intervalMs);
+  const devices = Array.isArray(raw.devices)
+    ? raw.devices.map(normalizeBatteryDeviceItem).filter(Boolean)
+    : [];
+  return {
+    ok: Boolean(raw.ok),
+    updatedAt,
+    lastKnownAt,
+    stale: Boolean(raw.stale),
+    intervalMs,
+    pc: normalizePcBatteryPayload(raw.pc),
+    devices,
+  };
+}
+
+let cachedBattery = null;
+const batteryListeners = new Set();
+
+export function getCachedBattery() {
+  return cachedBattery;
+}
+
+export function setCachedBattery(next) {
+  const normalized = normalizeBatteryTelemetry(next);
+  cachedBattery = normalized;
+  batteryListeners.forEach((fn) => {
+    try {
+      fn(cachedBattery);
+    } catch (_e) {}
+  });
+  return cachedBattery;
+}
+
+export function subscribeBattery(listener) {
+  batteryListeners.add(listener);
+  return () => batteryListeners.delete(listener);
+}
+
+function buildStaleBatteryFallback() {
+  if (cachedBattery) {
+    return { ...cachedBattery, stale: true };
+  }
+  return normalizeBatteryTelemetry(null);
+}
+
+export async function getBattery(options = {}) {
+  const opts = typeof options === 'boolean' ? { refresh: options } : (options && typeof options === 'object' ? options : {});
+  const refresh = Boolean(opts.refresh);
+  const timeout = typeof opts.timeout === 'number' ? opts.timeout : refresh ? 8000 : 6000;
+  const path = refresh ? '/battery?refresh=1' : '/battery';
+  try {
+    const { ok, data } = await fetchJson(path, { timeout, signal: opts.signal });
+    if (ok && data && typeof data === 'object') {
+      const normalized = normalizeBatteryTelemetry(data);
+      if (normalized.ok || normalized.lastKnownAt !== null) {
+        return setCachedBattery(normalized);
+      }
+      return normalized;
+    }
+    return buildStaleBatteryFallback();
+  } catch (_e) {
+    return buildStaleBatteryFallback();
+  }
+}
+
+export async function refreshBattery(timeout = 8000) {
+  try {
+    const { ok, data } = await fetchJson('/battery/refresh', {
+      method: 'POST',
+      body: {},
+      timeout,
+    });
+    if (ok && data && typeof data === 'object') {
+      const normalized = normalizeBatteryTelemetry(data);
+      if (normalized.ok || normalized.lastKnownAt !== null) {
+        return setCachedBattery(normalized);
+      }
+      return normalized;
+    }
+    return buildStaleBatteryFallback();
+  } catch (_e) {
+    return buildStaleBatteryFallback();
+  }
+}
+
+export async function setBatteryInterval(intervalMs, timeout = 6000) {
+  const clamped = clampBatteryIntervalMs(intervalMs);
+  if (clamped === null) {
+    return { ok: false, intervalMs: null };
+  }
+  try {
+    const { ok, data } = await fetchJson('/battery/config', {
+      method: 'POST',
+      body: { intervalMs: clamped },
+      timeout,
+    });
+    if (ok && data && typeof data === 'object') {
+      return {
+        ok: Boolean(data.ok),
+        intervalMs: clampBatteryIntervalMs(data.intervalMs) ?? clamped,
+      };
+    }
+    return { ok: false, intervalMs: null };
+  } catch (_e) {
+    return { ok: false, intervalMs: null };
+  }
+}
+
+export function buildBatteryWsUrl(serverUrl) {
+  const apiUrl = buildApiUrl('/ws/battery') || '';
+  const qIdx = apiUrl.indexOf('?');
+  const query = qIdx >= 0 ? apiUrl.slice(qIdx) : '';
+  const fallbackBase = (qIdx >= 0 ? apiUrl.slice(0, qIdx) : apiUrl).replace(/\/ws\/battery\/?$/i, '');
+  const rawBase = String(serverUrl || '').trim() || fallbackBase;
+  if (!rawBase) return '';
+
+  let base = rawBase.replace(/\/+$/, '').replace(/\/ws\/battery$/i, '');
+  if (/^https:\/\//i.test(base)) {
+    base = base.replace(/^https:\/\//i, 'wss://');
+  } else if (/^http:\/\//i.test(base)) {
+    base = base.replace(/^http:\/\//i, 'ws://');
+  } else if (!/^wss?:\/\//i.test(base)) {
+    base = `ws://${base}`;
+  }
+  base = base.replace(/\/+$/, '');
+  return withTokenQuery(`${base}/ws/battery${query}`);
+}
+
+export function createBatteryWsPayload(action = 'get', extra) {
+  if (action === 'refresh') return JSON.stringify({ type: 'battery:refresh' });
+  if (action === 'ping') return JSON.stringify({ type: 'ping' });
+  if (action === 'config') {
+    const ms = clampBatteryIntervalMs(extra && typeof extra === 'object' ? extra.intervalMs : extra);
+    return JSON.stringify({ type: 'battery:config', intervalMs: ms });
+  }
+  return JSON.stringify({ type: 'battery:get' });
+}
+
+export function parseBatteryWsMessage(raw) {
+  if (raw === null || raw === undefined) return null;
+  let msg = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.charCodeAt(0) !== 123) return null;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch (_e) {
+      return null;
+    }
+  }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  if (msg.type === 'battery:update') {
+    return {
+      type: 'battery:update',
+      data: normalizeBatteryTelemetry(msg),
+    };
+  }
+  if (msg.type === 'battery:config') {
+    return {
+      type: 'battery:config',
+      ok: Boolean(msg.ok),
+      intervalMs: clampBatteryIntervalMs(msg.intervalMs),
+    };
+  }
+  if (msg.type === 'pong') {
+    return { type: 'pong' };
+  }
+  return null;
+}
+
+export function connectBatteryWs(options = {}) {
+  const {
+    serverUrl,
+    onUpdate,
+    onStateChange,
+    reconnect = true,
+    pingIntervalMs = 25000,
+    intervalMs,
+  } = options || {};
+
+  let ws = null;
+  let closed = false;
+  let state = 'idle';
+  let attempt = 0;
+  let reconnectTimer = null;
+  let pingTimer = null;
+  let currentIntervalMs = clampBatteryIntervalMs(intervalMs);
+
+  const setState = (next) => {
+    if (state === next) return;
+    state = next;
+    if (typeof onStateChange === 'function') {
+      try {
+        onStateChange(next);
+      } catch (_e) {}
+    }
+  };
+
+  const clearTimers = () => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  };
+
+  const sendPayload = (action, extra) => {
+    if (!ws || ws.readyState !== 1) return false;
+    try {
+      ws.send(createBatteryWsPayload(action, extra));
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  };
+
+  const connect = () => {
+    if (closed) return;
+    if (typeof WebSocket === 'undefined') {
+      setState('unavailable');
+      return;
+    }
+    const wsUrl = buildBatteryWsUrl(serverUrl);
+    if (!wsUrl) {
+      setState('closed');
+      return;
+    }
+    clearTimers();
+    setState('connecting');
+    let socket;
+    try {
+      socket = new WebSocket(wsUrl);
+    } catch (_e) {
+      setState('closed');
+      return;
+    }
+    ws = socket;
+
+    socket.onopen = () => {
+      if (closed || ws !== socket) return;
+      attempt = 0;
+      setState('open');
+      if (currentIntervalMs !== null) {
+        sendPayload('config', currentIntervalMs);
+      }
+      if (pingIntervalMs > 0) {
+        pingTimer = setInterval(() => {
+          sendPayload('ping');
+        }, pingIntervalMs);
+      }
+    };
+
+    socket.onmessage = (evt) => {
+      if (closed || ws !== socket) return;
+      const parsed = parseBatteryWsMessage(evt && evt.data);
+      if (parsed && parsed.type === 'battery:update') {
+        const snapshot = setCachedBattery(parsed.data);
+        if (typeof onUpdate === 'function') {
+          try {
+            onUpdate(snapshot);
+          } catch (_e) {}
+        }
+      }
+    };
+
+    socket.onerror = () => {
+      if (closed || ws !== socket) return;
+      setState('error');
+    };
+
+    socket.onclose = () => {
+      if (ws === socket) ws = null;
+      clearTimers();
+      if (closed) {
+        setState('closed');
+        return;
+      }
+      setState('closed');
+      if (reconnect) {
+        const delay = BATTERY_WS_RECONNECT_STEPS[Math.min(attempt, BATTERY_WS_RECONNECT_STEPS.length - 1)];
+        attempt += 1;
+        reconnectTimer = setTimeout(connect, delay);
+      }
+    };
+  };
+
+  connect();
+
+  return {
+    sendGet: () => sendPayload('get'),
+    sendRefresh: () => sendPayload('refresh'),
+    setIntervalMs: (nextMs) => {
+      const clamped = clampBatteryIntervalMs(nextMs);
+      if (clamped === null) return false;
+      currentIntervalMs = clamped;
+      return sendPayload('config', clamped);
+    },
+    getState: () => state,
+    close: () => {
+      closed = true;
+      clearTimers();
+      if (ws) {
+        const target = ws;
+        ws = null;
+        try {
+          target.onopen = null;
+          target.onmessage = null;
+          target.onerror = null;
+          target.onclose = null;
+          target.close();
+        } catch (_e) {}
+      }
+      setState('closed');
+    },
+  };
+}
+
+function resolveExpoBatteryModule() {
+  try {
+    const expoModules = typeof globalThis !== 'undefined' && globalThis.expo && globalThis.expo.modules;
+    if (expoModules && expoModules.ExpoBattery) {
+      return expoModules.ExpoBattery;
+    }
+  } catch (_e) {}
+  try {
+    if (NativeModules && NativeModules.ExpoBattery) {
+      return NativeModules.ExpoBattery;
+    }
+  } catch (_e) {}
+  return null;
+}
+
+const UNSUPPORTED_LOCAL_BATTERY = { supported: false, level: null, charging: false };
+
+function mapExpoBatteryState(rawState) {
+  const num = Number(rawState);
+  if (num === 2) return { charging: true, status: 'charging' };
+  if (num === 3) return { charging: false, status: 'full' };
+  if (num === 1) return { charging: false, status: 'discharging' };
+  return { charging: false, status: 'unavailable' };
+}
+
+export async function getLocalPhoneBattery() {
+  const nativeBattery = resolveExpoBatteryModule();
+  if (nativeBattery) {
+    try {
+      if (typeof nativeBattery.isAvailableAsync === 'function') {
+        const available = await nativeBattery.isAvailableAsync();
+        if (!available) return { ...UNSUPPORTED_LOCAL_BATTERY };
+      }
+      let rawLevel = null;
+      let rawState = 0;
+      if (typeof nativeBattery.getPowerStateAsync === 'function') {
+        const ps = await nativeBattery.getPowerStateAsync();
+        if (ps && typeof ps === 'object') {
+          rawLevel = ps.batteryLevel;
+          rawState = ps.batteryState;
+        }
+      } else {
+        if (typeof nativeBattery.getBatteryLevelAsync === 'function') {
+          rawLevel = await nativeBattery.getBatteryLevelAsync();
+        }
+        if (typeof nativeBattery.getBatteryStateAsync === 'function') {
+          rawState = await nativeBattery.getBatteryStateAsync();
+        }
+      }
+      const numLevel = Number(rawLevel);
+      if (!Number.isFinite(numLevel) || numLevel < 0 || numLevel > 1) {
+        return { ...UNSUPPORTED_LOCAL_BATTERY };
+      }
+      const level = Math.max(0, Math.min(100, Math.round(numLevel * 100)));
+      const mapped = mapExpoBatteryState(rawState);
+      return {
+        supported: true,
+        level,
+        charging: mapped.charging,
+        status: mapped.status,
+        name: Platform.OS === 'ios' ? 'iPhone' : 'Telefon',
+      };
+    } catch (_e) {
+      return { ...UNSUPPORTED_LOCAL_BATTERY };
+    }
+  }
+
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && typeof navigator.getBattery === 'function') {
+    try {
+      const bm = await navigator.getBattery();
+      if (bm && typeof bm.level === 'number' && Number.isFinite(bm.level) && bm.level >= 0 && bm.level <= 1) {
+        const level = Math.max(0, Math.min(100, Math.round(bm.level * 100)));
+        const charging = Boolean(bm.charging);
+        return {
+          supported: true,
+          level,
+          charging,
+          status: charging ? 'charging' : level >= 100 ? 'full' : 'discharging',
+          name: 'Cihaz',
+        };
+      }
+    } catch (_e) {}
+  }
+
+  return { ...UNSUPPORTED_LOCAL_BATTERY };
+}
+
+export function subscribeLocalPhoneBattery(listener) {
+  let alive = true;
+  const subs = [];
+  const emit = () => {
+    getLocalPhoneBattery().then((info) => {
+      if (!alive) return;
+      try {
+        listener(info);
+      } catch (_e) {}
+    });
+  };
+  emit();
+
+  const nativeBattery = resolveExpoBatteryModule();
+  if (nativeBattery && typeof nativeBattery.addListener === 'function') {
+    try {
+      const s1 = nativeBattery.addListener('onBatteryLevelChange', emit);
+      if (s1 && typeof s1.remove === 'function') subs.push(s1);
+    } catch (_e) {}
+    try {
+      const s2 = nativeBattery.addListener('onBatteryStateChange', emit);
+      if (s2 && typeof s2.remove === 'function') subs.push(s2);
+    } catch (_e) {}
+  }
+
+  return () => {
+    alive = false;
+    subs.forEach((s) => {
+      try {
+        s.remove();
+      } catch (_e) {}
+    });
+  };
 }

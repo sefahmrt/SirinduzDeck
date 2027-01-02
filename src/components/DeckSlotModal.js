@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
@@ -17,7 +18,11 @@ import { GlassIconWell } from './widgets';
 import { useTheme, surface, fontOf } from '../themes/theme';
 import { WIDGETS, WIDGET_MAP, CLOCK_STYLES, WORLD_CITIES } from '../data/settings';
 import { METRICS, METRIC_MAP } from '../data/metrics';
-import { useResponsive } from '../utils/responsive';
+import {
+  useResponsive,
+  shouldUpdateLayoutSize,
+  isStaleOrientationLayout,
+} from '../utils/responsive';
 
 const SLOT_COLORS = [
   null,
@@ -271,6 +276,22 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
   const [newScTarget, setNewScTarget] = useState('');
   const [scCmdCat, setScCmdCat] = useState('');
   const [countdownDateInput, setCountdownDateInput] = useState('');
+  const [viewportSize, setViewportSize] = useState(null);
+
+  const handleViewportLayout = useCallback(
+    (e) => {
+      const { width, height } = e.nativeEvent.layout;
+      const nextW = Math.round(width);
+      const nextH = Math.round(height);
+      if (isStaleOrientationLayout(nextW, nextH, r.isLandscape)) return;
+      setViewportSize((prev) =>
+        shouldUpdateLayoutSize(prev, { w: nextW, h: nextH }, 1)
+          ? { w: nextW, h: nextH }
+          : prev
+      );
+    },
+    [r.isLandscape]
+  );
 
   useEffect(() => {
     if (!visible) return;
@@ -528,10 +549,18 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
       ? C.hairline
       : C.line;
   const radius = glassOn ? 24 : classicUi ? 20 : Math.min(shape.card || 18, 22);
-  const padH = Math.max(14, r.insets.left + 12, r.insets.right + 12);
-  const padV = Math.max(14, r.insets.top + 8, r.insets.bottom + 8);
-  const maxW = r.isLandscape ? Math.min(r.width - padH * 2, 620) : Math.min(r.width - padH * 2, 480);
-  const maxH = r.height - padV * 2;
+  const hasValidViewport =
+    viewportSize && !isStaleOrientationLayout(viewportSize.w, viewportSize.h, r.isLandscape);
+  const effW = hasValidViewport ? viewportSize.w : r.width;
+  const effH = hasValidViewport ? viewportSize.h : r.height;
+  const padLeft = Math.max(14, r.edgeInsets.left + 12);
+  const padRight = Math.max(14, r.edgeInsets.right + 12);
+  const padTop = Math.max(12, r.edgeInsets.top + 8);
+  const padBottom = Math.max(12, r.edgeInsets.bottom + 8);
+  const availW = Math.max(260, effW - padLeft - padRight);
+  const availH = Math.max(220, effH - padTop - padBottom);
+  const maxW = r.isLandscape ? Math.min(availW, 640) : Math.min(availW, 480);
+  const maxH = availH;
   const blurTint =
     Platform.OS === 'ios'
       ? isDark
@@ -941,12 +970,16 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
-      <View
+      <KeyboardAvoidingView
+        onLayout={handleViewportLayout}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[
           styles.dim,
           {
-            paddingHorizontal: padH,
-            paddingVertical: padV,
+            paddingLeft: padLeft,
+            paddingRight: padRight,
+            paddingTop: padTop,
+            paddingBottom: padBottom,
             backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.62)',
           },
         ]}
@@ -1023,12 +1056,22 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
               </>
             ) : null}
 
-            <View style={[styles.header, { borderBottomColor: border }]}>
+            <View
+              style={[
+                styles.header,
+                {
+                  borderBottomColor: border,
+                  height: r.isShortLandscape ? 46 : 54,
+                },
+              ]}
+            >
               <View style={styles.headerLeft}>
                 {mode === 'pick' && existingSlot ? (
                   <Pressable
                     onPress={() => setMode('edit')}
                     hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Geri"
                     style={[
                       styles.closeBtn,
                       { marginRight: 10 },
@@ -1063,6 +1106,8 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
               <Pressable
                 onPress={onClose}
                 hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Kapat"
                 style={[
                   styles.closeBtn,
                   glassOn
@@ -1101,7 +1146,11 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
             {mode === 'edit' && draft ? (
               <>
                 <ScrollView
-                  contentContainerStyle={styles.body}
+                  style={styles.listScroll}
+                  contentContainerStyle={[
+                    styles.body,
+                    { padding: r.isShortLandscape ? 12 : 18 },
+                  ]}
                   keyboardShouldPersistTaps="handled"
                   showsVerticalScrollIndicator={false}
                 >
@@ -1223,7 +1272,15 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
                   {renderWidgetOptions()}
                 </ScrollView>
 
-                <View style={[styles.actions, { borderTopColor: border }]}>
+                <View
+                  style={[
+                    styles.actions,
+                    {
+                      borderTopColor: border,
+                      paddingVertical: r.isShortLandscape ? 10 : 14,
+                    },
+                  ]}
+                >
                   <Pressable
                     onPress={onRemove}
                     style={[
@@ -1321,7 +1378,15 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
               </>
             ) : (
               <>
-                <View style={styles.pickerControls}>
+                <View
+                  style={[
+                    styles.pickerControls,
+                    {
+                      paddingTop: r.isShortLandscape ? 8 : 14,
+                      paddingBottom: r.isShortLandscape ? 4 : 8,
+                    },
+                  ]}
+                >
                   <View style={styles.tabRow}>
                     {PICKER_TABS.map((t) => {
                       const active = tab === t.key;
@@ -1682,7 +1747,7 @@ const DeckSlotModal = React.memo(function DeckSlotModal({
             )}
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 });

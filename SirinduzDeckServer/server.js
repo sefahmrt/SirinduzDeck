@@ -1,7 +1,7 @@
 const express = require('express');
 const http = require('http');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -1567,6 +1567,1593 @@ function sendWsJson(socket, obj) {
   } catch (e) {}
 }
 
+const BATTERY_POLL_MIN_MS = 5000;
+const BATTERY_POLL_MAX_MS = 600000;
+const BATTERY_POLL_DEFAULT_MS = 20000;
+const BATTERY_CACHE_TTL_MS = BATTERY_POLL_DEFAULT_MS;
+const BATTERY_PROBE_TIMEOUT_MS = 7500;
+const BATTERY_FAILURE_BACKOFF_MS = 5000;
+const BATTERY_POLL_INTERVAL_MS = BATTERY_POLL_DEFAULT_MS;
+const BATTERY_MAX_REMAINING_SEC = 7 * 86400;
+const BATTERY_BASE_CONTAINER_ID = '00000000-0000-0000-ffff-ffffffffffff';
+const BATTERY_ZERO_CONTAINER_ID = '00000000-0000-0000-0000-000000000000';
+const BATTERY_PROBE_SCRIPT_PATH = path.join(os.tmpdir(), 'sirinduzdeck-battery-probe.ps1');
+
+const BATTERY_PROBE_PS = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+public static class SirinduzBatteryProbe {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct SYSTEM_POWER_STATUS {
+    public byte ACLineStatus;
+    public byte BatteryFlag;
+    public byte BatteryLifePercent;
+    public byte SystemStatusFlag;
+    public int BatteryLifeTime;
+    public int BatteryFullLifeTime;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct SP_DEVINFO_DATA {
+    public uint cbSize;
+    public Guid ClassGuid;
+    public uint DevInst;
+    public IntPtr Reserved;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct SP_DEVICE_INTERFACE_DATA {
+    public uint cbSize;
+    public Guid InterfaceClassGuid;
+    public uint Flags;
+    public IntPtr Reserved;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct DEVPROPKEY {
+    public Guid fmtid;
+    public uint pid;
+    public DEVPROPKEY(string g, uint p) { fmtid = new Guid(g); pid = p; }
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct HIDD_ATTRIBUTES {
+    public uint Size;
+    public ushort VendorID;
+    public ushort ProductID;
+    public ushort VersionNumber;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct HIDP_CAPS {
+    public ushort Usage;
+    public ushort UsagePage;
+    public ushort InputReportByteLength;
+    public ushort OutputReportByteLength;
+    public ushort FeatureReportByteLength;
+    [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
+    public ushort[] Reserved;
+    public ushort NumberLinkCollectionNodes;
+    public ushort NumberInputButtonCaps;
+    public ushort NumberInputValueCaps;
+    public ushort NumberInputDataIndices;
+    public ushort NumberOutputButtonCaps;
+    public ushort NumberOutputValueCaps;
+    public ushort NumberOutputDataIndices;
+    public ushort NumberFeatureButtonCaps;
+    public ushort NumberFeatureValueCaps;
+    public ushort NumberFeatureDataIndices;
+  }
+
+  [StructLayout(LayoutKind.Explicit, Size = 72)]
+  struct HIDP_VALUE_CAPS {
+    [FieldOffset(0)] public ushort UsagePage;
+    [FieldOffset(2)] public byte ReportID;
+    [FieldOffset(12)] public byte IsRange;
+    [FieldOffset(18)] public ushort BitSize;
+    [FieldOffset(20)] public ushort ReportCount;
+    [FieldOffset(40)] public int LogicalMin;
+    [FieldOffset(44)] public int LogicalMax;
+    [FieldOffset(56)] public ushort UsageMin;
+    [FieldOffset(58)] public ushort UsageMax;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct XINPUT_BATTERY_INFORMATION {
+    public byte BatteryType;
+    public byte BatteryLevel;
+  }
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS sps);
+
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern SafeFileHandle CreateFile(string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool ReadFile(SafeFileHandle hFile, byte[] lpBuffer, uint nNumberOfBytesToRead, out uint lpNumberOfBytesRead, ref NativeOverlapped lpOverlapped);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool WriteFile(SafeFileHandle hFile, byte[] lpBuffer, uint nNumberOfBytesToWrite, out uint lpNumberOfBytesWritten, ref NativeOverlapped lpOverlapped);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetOverlappedResult(SafeFileHandle hFile, ref NativeOverlapped lpOverlapped, out uint lpNumberOfBytesTransferred, bool bWait);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool CancelIoEx(SafeFileHandle hFile, ref NativeOverlapped lpOverlapped);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern IntPtr CreateEvent(IntPtr lpEventAttributes, bool bManualReset, bool bInitialState, string lpName);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool CloseHandle(IntPtr hObject);
+
+  [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr SetupDiGetClassDevs(IntPtr ClassGuid, string Enumerator, IntPtr hwndParent, uint Flags);
+
+  [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr SetupDiGetClassDevs(ref Guid ClassGuid, string Enumerator, IntPtr hwndParent, uint Flags);
+
+  [DllImport("setupapi.dll", SetLastError = true)]
+  static extern bool SetupDiEnumDeviceInfo(IntPtr DeviceInfoSet, uint MemberIndex, ref SP_DEVINFO_DATA DeviceInfoData);
+
+  [DllImport("setupapi.dll", SetLastError = true)]
+  static extern bool SetupDiEnumDeviceInterfaces(IntPtr DeviceInfoSet, IntPtr DeviceInfoData, ref Guid InterfaceClassGuid, uint MemberIndex, ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData);
+
+  [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr DeviceInfoSet, ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData, IntPtr DeviceInterfaceDetailData, uint DeviceInterfaceDetailDataSize, out uint RequiredSize, IntPtr DeviceInfoData);
+
+  [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool SetupDiGetDeviceProperty(IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, ref DEVPROPKEY PropertyKey, out uint PropertyType, byte[] PropertyBuffer, uint PropertyBufferSize, out uint RequiredSize, uint Flags);
+
+  [DllImport("setupapi.dll", SetLastError = true)]
+  static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
+
+  [DllImport("hid.dll")]
+  static extern void HidD_GetHidGuid(out Guid hidGuid);
+
+  [DllImport("hid.dll", SetLastError = true)]
+  static extern bool HidD_GetAttributes(SafeFileHandle hidDeviceObject, ref HIDD_ATTRIBUTES attributes);
+
+  [DllImport("hid.dll", SetLastError = true)]
+  static extern bool HidD_GetPreparsedData(SafeFileHandle hidDeviceObject, out IntPtr preparsedData);
+
+  [DllImport("hid.dll", SetLastError = true)]
+  static extern bool HidD_FreePreparsedData(IntPtr preparsedData);
+
+  [DllImport("hid.dll")]
+  static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
+
+  [DllImport("hid.dll")]
+  static extern int HidP_GetValueCaps(int reportType, [Out] HIDP_VALUE_CAPS[] valueCaps, ref ushort valueCapsLength, IntPtr preparsedData);
+
+  [DllImport("hid.dll")]
+  static extern int HidP_GetUsageValue(int reportType, ushort usagePage, ushort linkCollection, ushort usage, out uint usageValue, IntPtr preparsedData, byte[] report, uint reportLength);
+
+  [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool HidD_GetProductString(SafeFileHandle hidDeviceObject, StringBuilder buffer, int bufferLength);
+
+  [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool HidD_GetManufacturerString(SafeFileHandle hidDeviceObject, StringBuilder buffer, int bufferLength);
+
+  [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool HidD_GetSerialNumberString(SafeFileHandle hidDeviceObject, StringBuilder buffer, int bufferLength);
+
+  [DllImport("hid.dll", SetLastError = true)]
+  static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, int reportBufferLength);
+
+  [DllImport("hid.dll", SetLastError = true)]
+  static extern bool HidD_SetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, int reportBufferLength);
+
+  [DllImport("hid.dll", SetLastError = true)]
+  static extern bool HidD_GetInputReport(SafeFileHandle hidDeviceObject, byte[] reportBuffer, int reportBufferLength);
+
+  [DllImport("xinput1_4.dll")]
+  static extern uint XInputGetBatteryInformation(uint dwUserIndex, byte devType, out XINPUT_BATTERY_INFORMATION pBatteryInformation);
+
+  static DEVPROPKEY K_FRIENDLY = new DEVPROPKEY("A45C254E-DF1C-4EFD-8020-67D146A850E0", 14);
+  static DEVPROPKEY K_DESC = new DEVPROPKEY("A45C254E-DF1C-4EFD-8020-67D146A850E0", 2);
+  static DEVPROPKEY K_CLASS = new DEVPROPKEY("A45C254E-DF1C-4EFD-8020-67D146A850E0", 9);
+  static DEVPROPKEY K_ENUM = new DEVPROPKEY("A45C254E-DF1C-4EFD-8020-67D146A850E0", 24);
+  static DEVPROPKEY K_INSTANCE = new DEVPROPKEY("78C34FC8-104A-4ACA-9EA4-524D52996E57", 256);
+  static DEVPROPKEY K_CONTAINER = new DEVPROPKEY("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C", 2);
+  static DEVPROPKEY K_CONNECTED = new DEVPROPKEY("83DA6326-97A6-4088-9453-A1923F573B29", 15);
+  static DEVPROPKEY K_BT_BAT = new DEVPROPKEY("104EA319-6EE2-4701-BD47-8DDBF425BBE5", 2);
+  static DEVPROPKEY K_ALT_BAT = new DEVPROPKEY("F12D3CF8-B11D-457E-8641-BE2AF2D6D204", 10);
+  static DEVPROPKEY K_BT_ADDR = new DEVPROPKEY("2BD67D8B-8BEB-48D5-87E0-6CDA3428040A", 1);
+
+  static byte[] ReadRaw(IntPtr set, ref SP_DEVINFO_DATA d, DEVPROPKEY k) {
+    uint t, req;
+    SetupDiGetDeviceProperty(set, ref d, ref k, out t, null, 0, out req, 0);
+    if (req == 0 || req > 4096) return null;
+    byte[] buf = new byte[req];
+    if (!SetupDiGetDeviceProperty(set, ref d, ref k, out t, buf, req, out req, 0)) return null;
+    return buf;
+  }
+
+  static string ReadStr(IntPtr set, ref SP_DEVINFO_DATA d, DEVPROPKEY k) {
+    byte[] buf = ReadRaw(set, ref d, k);
+    if (buf == null) return null;
+    return Encoding.Unicode.GetString(buf).TrimEnd('\0');
+  }
+
+  static string ReadGuid(IntPtr set, ref SP_DEVINFO_DATA d, DEVPROPKEY k) {
+    byte[] buf = ReadRaw(set, ref d, k);
+    if (buf == null || buf.Length < 16) return null;
+    return new Guid(buf).ToString("D");
+  }
+
+  static int ReadBat(IntPtr set, ref SP_DEVINFO_DATA d, DEVPROPKEY k) {
+    byte[] buf = ReadRaw(set, ref d, k);
+    if (buf == null || buf.Length == 0) return -1;
+    int v = buf.Length == 1 ? buf[0] : (buf.Length >= 4 ? BitConverter.ToInt32(buf, 0) : -1);
+    return (v >= 0 && v <= 100) ? v : -1;
+  }
+
+  static int ReadBool(IntPtr set, ref SP_DEVINFO_DATA d, DEVPROPKEY k) {
+    byte[] buf = ReadRaw(set, ref d, k);
+    if (buf == null || buf.Length == 0) return -1;
+    return buf[0] != 0 ? 1 : 0;
+  }
+
+  static bool WriteOverlapped(SafeFileHandle h, byte[] data, uint timeoutMs) {
+    IntPtr ev = CreateEvent(IntPtr.Zero, true, false, null);
+    if (ev == IntPtr.Zero) return false;
+    try {
+      NativeOverlapped ov = new NativeOverlapped();
+      ov.EventHandle = ev;
+      uint written;
+      bool ok = WriteFile(h, data, (uint)data.Length, out written, ref ov);
+      if (!ok) {
+        int err = Marshal.GetLastWin32Error();
+        if (err != 997) return false;
+        uint w = WaitForSingleObject(ev, timeoutMs);
+        if (w != 0) {
+          CancelIoEx(h, ref ov);
+          GetOverlappedResult(h, ref ov, out written, true);
+          return false;
+        }
+        ok = GetOverlappedResult(h, ref ov, out written, false);
+      }
+      return ok && written > 0;
+    } finally {
+      CloseHandle(ev);
+    }
+  }
+
+  static int ReadOverlapped(SafeFileHandle h, byte[] buf, uint timeoutMs) {
+    IntPtr ev = CreateEvent(IntPtr.Zero, true, false, null);
+    if (ev == IntPtr.Zero) return 0;
+    try {
+      NativeOverlapped ov = new NativeOverlapped();
+      ov.EventHandle = ev;
+      uint read;
+      bool ok = ReadFile(h, buf, (uint)buf.Length, out read, ref ov);
+      if (!ok) {
+        int err = Marshal.GetLastWin32Error();
+        if (err != 997) return 0;
+        uint w = WaitForSingleObject(ev, timeoutMs);
+        if (w != 0) {
+          CancelIoEx(h, ref ov);
+          GetOverlappedResult(h, ref ov, out read, true);
+          return 0;
+        }
+        ok = GetOverlappedResult(h, ref ov, out read, false);
+      }
+      return ok ? (int)read : 0;
+    } finally {
+      CloseHandle(ev);
+    }
+  }
+
+  static byte[] HidppExchange(SafeFileHandle h, int outLen, int inLen, byte devIdx, byte featIdx, byte fnSw, byte p0, byte p1, byte p2) {
+    byte reportId = outLen >= 20 ? (byte)0x11 : (byte)0x10;
+    int txLen = reportId == 0x11 ? 20 : 7;
+    if (txLen > outLen) return null;
+    byte[] req = new byte[outLen];
+    req[0] = reportId;
+    req[1] = devIdx;
+    req[2] = featIdx;
+    req[3] = fnSw;
+    if (txLen > 4) req[4] = p0;
+    if (txLen > 5) req[5] = p1;
+    if (txLen > 6) req[6] = p2;
+    if (!WriteOverlapped(h, req, 120)) return null;
+    byte[] resp = new byte[inLen];
+    for (int attempt = 0; attempt < 4; attempt++) {
+      int n = ReadOverlapped(h, resp, 120);
+      if (n < 7) return null;
+      if ((resp[0] == 0x10 || resp[0] == 0x11) && resp[1] == devIdx) {
+        if (resp[2] == 0xFF || resp[2] == 0x8F) return null;
+        if (resp[2] == featIdx && (resp[3] & 0x0F) == (fnSw & 0x0F)) return resp;
+      }
+    }
+    return null;
+  }
+
+  static string CombineHidName(string man, string prod, ushort vid, ushort pid) {
+    string m = (man ?? "").Trim();
+    string p = (prod ?? "").Trim();
+    if (p.Length > 0 && m.Length > 0 && !p.StartsWith(m, StringComparison.OrdinalIgnoreCase) && !m.Equals("Microsoft", StringComparison.OrdinalIgnoreCase)) {
+      return (m + " " + p).Trim();
+    }
+    if (p.Length > 0) return p;
+    if (m.Length > 0) return m;
+    return string.Format("USB HID {0:X4}:{1:X4}", vid, pid);
+  }
+
+  static bool IsGloriousWirelessPid(ushort pid) {
+    return pid == 0x2022 || pid == 0x2023 || pid == 0x2024 || pid == 0x2025 || pid == 0x2026 || pid == 0x2027 || pid == 0x2036 || pid == 0x2037;
+  }
+
+  static bool IsGloriousWiredPid(ushort pid) {
+    return pid == 0x2011 || pid == 0x2012 || pid == 0x2013 || pid == 0x2014 || pid == 0x2015 || pid == 0x2016 || pid == 0x2017 || pid == 0x2018;
+  }
+
+  static bool IsLogitechReceiverPid(ushort pid) {
+    return pid == 0xC52B || pid == 0xC52F || pid == 0xC534 || pid == 0xC539 || pid == 0xC53A || pid == 0xC53F || pid == 0xC545 || pid == 0xC547 || pid == 0xC548;
+  }
+
+  static bool IsSonyControllerPid(ushort pid) {
+    return pid == 0x0CE6 || pid == 0x0DF2 || pid == 0x05C4 || pid == 0x09CC || pid == 0x0BA0;
+  }
+
+  static bool ProbeStandardHidBattery(SafeFileHandle h, IntPtr pp, HIDP_CAPS caps, out int pct) {
+    pct = -1;
+    int[] reportTypes = new int[] { 2, 0 };
+    ushort[] capCounts = new ushort[] { caps.NumberFeatureValueCaps, caps.NumberInputValueCaps };
+    int[] reportLens = new int[] { caps.FeatureReportByteLength, caps.InputReportByteLength };
+    for (int t = 0; t < 2; t++) {
+      ushort cnt = capCounts[t];
+      int rlen = reportLens[t];
+      if (cnt == 0 || rlen <= 0 || rlen > 512) continue;
+      HIDP_VALUE_CAPS[] vcaps = new HIDP_VALUE_CAPS[cnt];
+      if (HidP_GetValueCaps(reportTypes[t], vcaps, ref cnt, pp) != 0x00110000) continue;
+      for (int i = 0; i < cnt; i++) {
+        ushort up = vcaps[i].UsagePage;
+        ushort u = vcaps[i].UsageMin;
+        bool isBatCap = (up == 0x0085 && (u == 0x0066 || u == 0x0020 || u == 0x0065 || u == 0x0067)) || (up == 0x0006 && u == 0x0020);
+        if (!isBatCap) continue;
+        byte[] buf = new byte[rlen];
+        buf[0] = vcaps[i].ReportID;
+        bool got = reportTypes[t] == 2 ? HidD_GetFeature(h, buf, rlen) : HidD_GetInputReport(h, buf, rlen);
+        if (!got) continue;
+        uint val;
+        if (HidP_GetUsageValue(reportTypes[t], up, 0, u, out val, pp, buf, (uint)rlen) == 0x00110000) {
+          int minV = vcaps[i].LogicalMin;
+          int maxV = vcaps[i].LogicalMax;
+          int iv = (int)val;
+          if (maxV > minV && maxV != 100) {
+            iv = (int)Math.Round(((double)(iv - minV) * 100.0) / (double)(maxV - minV));
+          }
+          if (iv >= 0 && iv <= 100) {
+            pct = iv;
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  public static Dictionary<string, object> ReadPower() {
+    SYSTEM_POWER_STATUS s;
+    bool ok = GetSystemPowerStatus(out s);
+    return new Dictionary<string, object> {
+      { "ok", ok },
+      { "ac", (int)s.ACLineStatus },
+      { "flag", (int)s.BatteryFlag },
+      { "pct", (int)s.BatteryLifePercent },
+      { "saver", (int)s.SystemStatusFlag },
+      { "life", s.BatteryLifeTime },
+      { "full", s.BatteryFullLifeTime }
+    };
+  }
+
+  public static object[] ScanDevices() {
+    var list = new List<object>();
+    IntPtr set = SetupDiGetClassDevs(IntPtr.Zero, null, IntPtr.Zero, 0x00000004 | 0x00000002);
+    if (set == IntPtr.Zero || set == new IntPtr(-1)) return list.ToArray();
+    try {
+      SP_DEVINFO_DATA d = new SP_DEVINFO_DATA();
+      d.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+      for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref d); i++) {
+        string cls = ReadStr(set, ref d, K_CLASS) ?? "";
+        string en = ReadStr(set, ref d, K_ENUM) ?? "";
+        int bat = ReadBat(set, ref d, K_BT_BAT);
+        if (bat < 0) bat = ReadBat(set, ref d, K_ALT_BAT);
+        string btAddr = ReadStr(set, ref d, K_BT_ADDR);
+        bool interesting = bat >= 0 ||
+          !string.IsNullOrEmpty(btAddr) ||
+          cls.Equals("Bluetooth", StringComparison.OrdinalIgnoreCase) ||
+          cls.Equals("AudioEndpoint", StringComparison.OrdinalIgnoreCase) ||
+          cls.Equals("XboxComposite", StringComparison.OrdinalIgnoreCase) ||
+          en.StartsWith("BTH", StringComparison.OrdinalIgnoreCase);
+        if (!interesting) continue;
+        list.Add(new Dictionary<string, object> {
+          { "name", ReadStr(set, ref d, K_FRIENDLY) ?? "" },
+          { "desc", ReadStr(set, ref d, K_DESC) ?? "" },
+          { "cls", cls },
+          { "en", en },
+          { "id", ReadStr(set, ref d, K_INSTANCE) ?? "" },
+          { "cid", ReadGuid(set, ref d, K_CONTAINER) ?? "" },
+          { "conn", ReadBool(set, ref d, K_CONNECTED) },
+          { "bat", bat },
+          { "btAddr", btAddr ?? "" }
+        });
+      }
+    } finally {
+      SetupDiDestroyDeviceInfoList(set);
+    }
+    return list.ToArray();
+  }
+
+  public static object[] ScanHidDevices() {
+    var results = new List<object>();
+    var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    Guid hidGuid;
+    HidD_GetHidGuid(out hidGuid);
+    IntPtr set = SetupDiGetClassDevs(ref hidGuid, null, IntPtr.Zero, 0x00000010 | 0x00000002);
+    if (set == IntPtr.Zero || set == new IntPtr(-1)) return results.ToArray();
+    try {
+      SP_DEVICE_INTERFACE_DATA did = new SP_DEVICE_INTERFACE_DATA();
+      did.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
+      for (uint i = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref hidGuid, i, ref did); i++) {
+        uint req;
+        SetupDiGetDeviceInterfaceDetail(set, ref did, IntPtr.Zero, 0, out req, IntPtr.Zero);
+        if (req < 8 || req > 4096) continue;
+        IntPtr detailBuf = Marshal.AllocHGlobal((int)req);
+        string devPath = null;
+        try {
+          Marshal.WriteInt32(detailBuf, IntPtr.Size == 8 ? 8 : 6);
+          if (SetupDiGetDeviceInterfaceDetail(set, ref did, detailBuf, req, out req, IntPtr.Zero)) {
+            devPath = Marshal.PtrToStringUni(new IntPtr(detailBuf.ToInt64() + 4));
+          }
+        } finally {
+          Marshal.FreeHGlobal(detailBuf);
+        }
+        if (string.IsNullOrEmpty(devPath)) continue;
+
+        SafeFileHandle h = CreateFile(devPath, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        bool hasRw = !h.IsInvalid;
+        if (!hasRw) {
+          h.Dispose();
+          h = CreateFile(devPath, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        }
+        if (h.IsInvalid) {
+          h.Dispose();
+          continue;
+        }
+        try {
+          HIDD_ATTRIBUTES attr = new HIDD_ATTRIBUTES();
+          attr.Size = (uint)Marshal.SizeOf(typeof(HIDD_ATTRIBUTES));
+          if (!HidD_GetAttributes(h, ref attr)) continue;
+          if (attr.VendorID == 0 || attr.VendorID == 0x04F3) continue;
+
+          IntPtr pp;
+          if (!HidD_GetPreparsedData(h, out pp)) continue;
+          HIDP_CAPS caps = new HIDP_CAPS();
+          int capsOk = HidP_GetCaps(pp, out caps);
+          try {
+            if (capsOk != 0x00110000) continue;
+            var sb = new StringBuilder(256);
+            string prod = HidD_GetProductString(h, sb, 512) ? sb.ToString().Trim() : "";
+            sb.Clear();
+            string man = HidD_GetManufacturerString(h, sb, 512) ? sb.ToString().Trim() : "";
+            sb.Clear();
+            string ser = HidD_GetSerialNumberString(h, sb, 512) ? sb.ToString().Trim() : "";
+            string vidHex = attr.VendorID.ToString("x4");
+            string pidHex = attr.ProductID.ToString("x4");
+            string fullName = CombineHidName(man, prod, attr.VendorID, attr.ProductID);
+            bool isBtPath = devPath.IndexOf("bth", StringComparison.OrdinalIgnoreCase) >= 0 || devPath.IndexOf("00001124", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (attr.VendorID == 0x258A && hasRw && caps.FeatureReportByteLength >= 65 && (caps.UsagePage == 0xFFFF || caps.UsagePage == 0xFF00)) {
+              string gKey = "glorious:" + vidHex + ":" + pidHex + ":" + ser;
+              if (seenKeys.Contains(gKey)) continue;
+              byte[] reqBuf = new byte[65];
+              reqBuf[3] = 0x02;
+              reqBuf[4] = 0x02;
+              reqBuf[6] = 0x83;
+              if (HidD_SetFeature(h, reqBuf, 65)) {
+                Thread.Sleep(50);
+                byte[] respBuf = new byte[65];
+                if (HidD_GetFeature(h, respBuf, 65) && respBuf[1] == 0xA1 && respBuf[6] == 0x83) {
+                  bool asleep = respBuf[7] == 0x03;
+                  int pct = (!asleep && respBuf[8] >= 1 && respBuf[8] <= 100) ? (int)respBuf[8] : -1;
+                  bool wired = IsGloriousWiredPid(attr.ProductID);
+                  bool dongle = !wired && (IsGloriousWirelessPid(attr.ProductID) || fullName.IndexOf("wireless", StringComparison.OrdinalIgnoreCase) >= 0);
+                  if (!wired && (asleep || pct < 0)) {
+                    seenKeys.Add(gKey);
+                    continue;
+                  }
+                  int chg = asleep ? -1 : ((respBuf[7] == 0x01 || wired) ? 1 : 0);
+                  seenKeys.Add(gKey);
+                  results.Add(new Dictionary<string, object> {
+                    { "vid", vidHex },
+                    { "pid", pidHex },
+                    { "serial", ser },
+                    { "name", fullName },
+                    { "category", "mouse" },
+                    { "transport", wired ? "usb" : (dongle ? "dongle" : "usb") },
+                    { "bat", pct },
+                    { "charging", chg },
+                    { "connected", asleep ? 0 : 1 },
+                    { "source", "hid-glorious" },
+                    { "path", devPath }
+                  });
+                  continue;
+                }
+              }
+            }
+
+            if (attr.VendorID == 0x046D && hasRw && caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength >= 7 && caps.InputReportByteLength >= 7) {
+              string lKey = "logi:" + vidHex + ":" + pidHex + ":" + caps.OutputReportByteLength;
+              if (!seenKeys.Contains(lKey)) {
+                seenKeys.Add(lKey);
+                SafeFileHandle ovh = CreateFile(devPath, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+                if (!ovh.IsInvalid) {
+                  try {
+                    bool isRecv = IsLogitechReceiverPid(attr.ProductID);
+                    byte[] slots = isRecv ? new byte[] { 1, 2, 3, 4, 5, 6 } : new byte[] { 0xFF };
+                    foreach (byte slot in slots) {
+                      byte[] fResp = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, 0x00, 0x01, 0x10, 0x04, 0x00);
+                      int batPct = -1;
+                      int chg = -1;
+                      if (fResp != null && fResp[4] > 0) {
+                        byte[] bResp = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, fResp[4], 0x11, 0x00, 0x00, 0x00);
+                        if (bResp != null && bResp[4] <= 100) {
+                          batPct = bResp[4];
+                          chg = (bResp[6] == 1 || bResp[6] == 2 || bResp[6] == 3) ? 1 : 0;
+                        }
+                      } else {
+                        fResp = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, 0x00, 0x02, 0x10, 0x00, 0x00);
+                        if (fResp != null && fResp[4] > 0) {
+                          byte[] bResp = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, fResp[4], 0x02, 0x00, 0x00, 0x00);
+                          if (bResp != null && bResp[4] <= 100) {
+                            batPct = bResp[4];
+                            chg = (bResp[6] == 1 || bResp[6] == 2 || bResp[6] == 3) ? 1 : 0;
+                          }
+                        }
+                      }
+                      if (batPct >= 0) {
+                        string slotName = fullName;
+                        byte[] nFeat = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, 0x00, 0x03, 0x00, 0x05, 0x00);
+                        if (nFeat != null && nFeat[4] > 0) {
+                          byte[] lenResp = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, nFeat[4], 0x03, 0x00, 0x00, 0x00);
+                          if (lenResp != null && lenResp[4] > 0 && lenResp[4] <= 48) {
+                            int targetLen = lenResp[4];
+                            var nameBytes = new List<byte>();
+                            for (int off = 0; off < targetLen; off += 14) {
+                              byte[] chResp = HidppExchange(ovh, caps.OutputReportByteLength, caps.InputReportByteLength, slot, nFeat[4], 0x13, (byte)off, 0x00, 0x00);
+                              if (chResp == null) break;
+                              for (int k = 4; k < chResp.Length && nameBytes.Count < targetLen; k++) {
+                                if (chResp[k] == 0) break;
+                                nameBytes.Add(chResp[k]);
+                              }
+                            }
+                            if (nameBytes.Count > 0) slotName = Encoding.UTF8.GetString(nameBytes.ToArray()).Trim();
+                          }
+                        }
+                        results.Add(new Dictionary<string, object> {
+                          { "vid", vidHex },
+                          { "pid", pidHex },
+                          { "serial", isRecv ? (ser + "_slot" + slot) : ser },
+                          { "name", slotName },
+                          { "category", "peripheral" },
+                          { "transport", isBtPath ? "bluetooth" : (isRecv ? "dongle" : "usb") },
+                          { "bat", batPct },
+                          { "charging", chg },
+                          { "connected", 1 },
+                          { "source", "hid-logitech" },
+                          { "path", devPath }
+                        });
+                      }
+                    }
+                  } finally {
+                    ovh.Dispose();
+                  }
+                }
+                continue;
+              }
+            }
+
+            if (attr.VendorID == 0x054C && IsSonyControllerPid(attr.ProductID) && caps.UsagePage == 0x0001 && caps.Usage == 0x0005 && caps.InputReportByteLength >= 32) {
+              string sKey = "sony:" + vidHex + ":" + pidHex + ":" + ser;
+              if (!seenKeys.Contains(sKey)) {
+                SafeFileHandle ovh = CreateFile(devPath, 0x80000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+                if (!ovh.IsInvalid) {
+                  try {
+                    byte[] ibuf = new byte[caps.InputReportByteLength];
+                    int n = ReadOverlapped(ovh, ibuf, 120);
+                    int batPct = -1;
+                    int chg = -1;
+                    bool isDualSense = attr.ProductID == 0x0CE6 || attr.ProductID == 0x0DF2;
+                    if (isDualSense && n >= 55) {
+                      int idx = ibuf[0] == 0x31 ? 54 : (ibuf[0] == 0x01 ? 53 : -1);
+                      if (idx > 0 && idx < n) {
+                        int lvl = ibuf[idx] & 0x0F;
+                        int st = (ibuf[idx] >> 4) & 0x0F;
+                        if (st == 0x02) { batPct = 100; chg = 0; }
+                        else if (st == 0x00 || st == 0x01) {
+                          batPct = Math.Min(100, lvl * 10 + 5);
+                          chg = st == 0x01 ? 1 : 0;
+                        }
+                      }
+                    } else if (!isDualSense && n >= 31) {
+                      int idx = ibuf[0] == 0x11 ? 32 : (ibuf[0] == 0x01 ? 30 : -1);
+                      if (idx > 0 && idx < n) {
+                        int lvl = ibuf[idx] & 0x0F;
+                        bool cable = (ibuf[idx] & 0x10) != 0;
+                        batPct = Math.Min(100, lvl * 10);
+                        chg = cable && batPct < 100 ? 1 : 0;
+                      }
+                    }
+                    if (batPct >= 0) {
+                      seenKeys.Add(sKey);
+                      results.Add(new Dictionary<string, object> {
+                        { "vid", vidHex },
+                        { "pid", pidHex },
+                        { "serial", ser },
+                        { "name", fullName },
+                        { "category", "controller" },
+                        { "transport", isBtPath ? "bluetooth" : "usb" },
+                        { "bat", batPct },
+                        { "charging", chg },
+                        { "connected", 1 },
+                        { "source", "hid-gamepad" },
+                        { "path", devPath }
+                      });
+                    }
+                  } finally {
+                    ovh.Dispose();
+                  }
+                }
+                continue;
+              }
+            }
+
+            if (hasRw && (caps.UsagePage == 0x0085 || caps.UsagePage == 0x0084 || caps.UsagePage == 0x0006 || caps.NumberFeatureValueCaps > 0 || caps.NumberInputValueCaps > 0)) {
+              string bKey = "std:" + vidHex + ":" + pidHex + ":" + ser;
+              if (!seenKeys.Contains(bKey)) {
+                int stdPct;
+                if (ProbeStandardHidBattery(h, pp, caps, out stdPct)) {
+                  seenKeys.Add(bKey);
+                  results.Add(new Dictionary<string, object> {
+                    { "vid", vidHex },
+                    { "pid", pidHex },
+                    { "serial", ser },
+                    { "name", fullName },
+                    { "category", "peripheral" },
+                    { "transport", isBtPath ? "bluetooth" : (fullName.IndexOf("wireless", StringComparison.OrdinalIgnoreCase) >= 0 ? "dongle" : "usb") },
+                    { "bat", stdPct },
+                    { "charging", -1 },
+                    { "connected", 1 },
+                    { "source", "hid-battery" },
+                    { "path", devPath }
+                  });
+                }
+              }
+            }
+          } finally {
+            HidD_FreePreparsedData(pp);
+          }
+        } finally {
+          h.Dispose();
+        }
+      }
+    } finally {
+      SetupDiDestroyDeviceInfoList(set);
+    }
+    return results.ToArray();
+  }
+
+  public static object[] ScanXInput() {
+    var list = new List<object>();
+    try {
+      for (uint idx = 0; idx < 4; idx++) {
+        XINPUT_BATTERY_INFORMATION info;
+        uint res = XInputGetBatteryInformation(idx, 0, out info);
+        if (res != 0 || info.BatteryType == 0) continue;
+        int pct = -1;
+        int chg = -1;
+        string tr = "wireless";
+        if (info.BatteryType == 1) {
+          tr = "usb";
+          chg = 1;
+        } else if (info.BatteryType == 2 || info.BatteryType == 3) {
+          chg = 0;
+          if (info.BatteryLevel == 0) pct = 10;
+          else if (info.BatteryLevel == 1) pct = 25;
+          else if (info.BatteryLevel == 2) pct = 60;
+          else if (info.BatteryLevel == 3) pct = 100;
+        }
+        list.Add(new Dictionary<string, object> {
+          { "slot", (int)idx },
+          { "name", "Xbox Controller " + (idx + 1) },
+          { "category", "controller" },
+          { "transport", tr },
+          { "bat", pct },
+          { "charging", chg },
+          { "connected", 1 },
+          { "source", "xinput" }
+        });
+      }
+    } catch {}
+    return list.ToArray();
+  }
+}
+'@
+$pwr = [SirinduzBatteryProbe]::ReadPower()
+$cimBat = $null
+if (-not $pwr.ok -or ($pwr.pct -eq 255 -and (($pwr.flag -band 128) -eq 0))) {
+  try {
+    $b = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($b) {
+      $cimBat = @{
+        pct = $b.EstimatedChargeRemaining
+        status = $b.BatteryStatus
+        runMin = $b.EstimatedRunTime
+      }
+    }
+  } catch {}
+}
+$devs = [SirinduzBatteryProbe]::ScanDevices()
+$hidDevs = [SirinduzBatteryProbe]::ScanHidDevices()
+$xinputDevs = [SirinduzBatteryProbe]::ScanXInput()
+$bleGatt = @()
+$needBle = $false
+foreach ($d in $devs) {
+  if ($d.conn -eq 1 -and $d.bat -lt 0 -and ($d.en -like 'BTHLE*')) {
+    $needBle = $true
+    break
+  }
+}
+if ($needBle) {
+  try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1') })[0]
+    $awaitOp = {
+      param($op, $resultType)
+      $t = $asTaskGeneric.MakeGenericMethod($resultType).Invoke($null, @($op))
+      if ($t.Wait(1200)) { return $t.Result }
+      return $null
+    }
+    [Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices.Bluetooth, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Devices.Bluetooth.BluetoothCacheMode, Windows.Devices.Bluetooth, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceService, Windows.Devices.Bluetooth, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceServicesResult, Windows.Devices.Bluetooth, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Devices.Bluetooth.GenericAttributeProfile.GattCharacteristicsResult, Windows.Devices.Bluetooth, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Devices.Bluetooth.GenericAttributeProfile.GattReadResult, Windows.Devices.Bluetooth, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+    $batSvcUuid = [Guid]'0000180f-0000-1000-8000-00805f9b34fb'
+    $batChrUuid = [Guid]'00002a19-0000-1000-8000-00805f9b34fb'
+    $seenMacs = @{}
+    foreach ($d in $devs) {
+      if ($d.conn -ne 1 -or $d.bat -ge 0 -or -not ($d.en -like 'BTHLE*')) { continue }
+      $mac = ($d.btAddr -replace '[^0-9A-Fa-f]', '').ToLower()
+      if ($mac.Length -ne 12 -or $seenMacs.ContainsKey($mac)) { continue }
+      $seenMacs[$mac] = $true
+      $addrVal = [Convert]::ToUInt64($mac, 16)
+      $bleDev = & $awaitOp ([Windows.Devices.Bluetooth.BluetoothLEDevice]::FromBluetoothAddressAsync($addrVal)) ([Windows.Devices.Bluetooth.BluetoothLEDevice])
+      if ($null -eq $bleDev) { continue }
+      try {
+        $svcRes = & $awaitOp ($bleDev.GetGattServicesForUuidAsync($batSvcUuid, [Windows.Devices.Bluetooth.BluetoothCacheMode]::Cached)) ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceServicesResult])
+        if ($svcRes -and $svcRes.Services -and $svcRes.Services.Count -gt 0) {
+          $svc = $svcRes.Services[0]
+          $chrRes = & $awaitOp ($svc.GetCharacteristicsForUuidAsync($batChrUuid, [Windows.Devices.Bluetooth.BluetoothCacheMode]::Cached)) ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattCharacteristicsResult])
+          if ($chrRes -and $chrRes.Characteristics -and $chrRes.Characteristics.Count -gt 0) {
+            $rdRes = & $awaitOp ($chrRes.Characteristics[0].ReadValueAsync([Windows.Devices.Bluetooth.BluetoothCacheMode]::Cached)) ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattReadResult])
+            if ($rdRes -and $rdRes.Value -and $rdRes.Value.Length -gt 0) {
+              $dr = [Windows.Storage.Streams.DataReader]::FromBuffer($rdRes.Value)
+              $lvl = [int]$dr.ReadByte()
+              if ($lvl -ge 0 -and $lvl -le 100) {
+                $bleGatt += @{ btAddr = $mac; bat = $lvl; name = $bleDev.Name }
+              }
+            }
+          }
+          $svc.Dispose()
+        }
+      } finally {
+        $bleDev.Dispose()
+      }
+    }
+  } catch {}
+}
+$payload = @{
+  pc = $pwr
+  cimBat = $cimBat
+  rawDevices = $devs
+  hidDevices = $hidDevs
+  xinputDevices = $xinputDevs
+  bleGatt = $bleGatt
+}
+[Console]::Out.WriteLine(($payload | ConvertTo-Json -Depth 4 -Compress))
+`;
+
+const batteryState = {
+  lastKnownAt: 0,
+  lastAttemptAt: 0,
+  snapshot: null,
+  inFlight: null,
+  pollTimer: null,
+  probeChild: null,
+  scriptWritten: false,
+  pollIntervalMs: BATTERY_POLL_DEFAULT_MS,
+};
+
+function clampBatteryPollIntervalMs(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(BATTERY_POLL_MIN_MS, Math.min(BATTERY_POLL_MAX_MS, Math.round(num)));
+}
+
+function setBatteryPollIntervalMs(value) {
+  const clamped = clampBatteryPollIntervalMs(value);
+  if (clamped === null) return null;
+  const changed = batteryState.pollIntervalMs !== clamped;
+  batteryState.pollIntervalMs = clamped;
+  if (changed && !shuttingDown && wsClients.size > 0) {
+    stopBatteryPollTimer();
+    ensureBatteryPollTimer();
+  }
+  return clamped;
+}
+
+function createUnavailablePcBattery() {
+  return {
+    hasBattery: false,
+    level: null,
+    charging: false,
+    acConnected: null,
+    powerSource: 'unknown',
+    status: 'unavailable',
+    remainingSeconds: null,
+    remainingMinutes: null,
+    batterySaver: false,
+  };
+}
+
+function createBatteryPayload(snapshot, overrideStale) {
+  if (!snapshot) {
+    return {
+      ok: false,
+      updatedAt: null,
+      lastKnownAt: null,
+      stale: true,
+      intervalMs: batteryState.pollIntervalMs,
+      pc: createUnavailablePcBattery(),
+      devices: [],
+    };
+  }
+  const stale = typeof overrideStale === 'boolean' ? overrideStale : Boolean(snapshot.stale);
+  const lastKnownAt = snapshot.lastKnownAt || snapshot.updatedAt || null;
+  return {
+    ok: Boolean(snapshot.ok),
+    updatedAt: lastKnownAt,
+    lastKnownAt,
+    stale,
+    intervalMs: batteryState.pollIntervalMs,
+    pc: snapshot.pc,
+    devices: snapshot.devices,
+  };
+}
+
+function createBatteryWsMessage(snapshot, overrideStale) {
+  return {
+    type: 'battery:update',
+    ...createBatteryPayload(snapshot, overrideStale),
+  };
+}
+
+function normalizePcBattery(rawPc, cimBat) {
+  if (rawPc && rawPc.ok === true) {
+    const ac = Number(rawPc.ac);
+    const flag = Number(rawPc.flag);
+    const pct = Number(rawPc.pct);
+    const saver = Number(rawPc.saver);
+    const life = Number(rawPc.life);
+    const acConnected = ac === 1 ? true : ac === 0 ? false : null;
+    const powerSource = acConnected === true ? 'ac' : acConnected === false ? 'battery' : 'unknown';
+    const noBattery = Number.isFinite(flag) && flag !== 255 && (flag & 128) !== 0;
+    const batterySaver = saver === 1;
+
+    if (noBattery) {
+      return {
+        hasBattery: false,
+        level: null,
+        charging: false,
+        acConnected,
+        powerSource,
+        status: 'no_battery',
+        remainingSeconds: null,
+        remainingMinutes: null,
+        batterySaver,
+      };
+    }
+
+    const charging = Number.isFinite(flag) && flag !== 255 && (flag & 8) !== 0;
+    let level = Number.isFinite(pct) && pct >= 0 && pct <= 100 ? Math.round(pct) : null;
+    if (level === null && cimBat && Number.isFinite(Number(cimBat.pct))) {
+      const cimPct = Math.round(Number(cimBat.pct));
+      if (cimPct >= 0 && cimPct <= 100) level = cimPct;
+    }
+
+    let remainingSeconds = null;
+    if (!charging && acConnected !== true && Number.isFinite(life) && life > 0 && life <= BATTERY_MAX_REMAINING_SEC) {
+      remainingSeconds = Math.round(life);
+    } else if (
+      !charging &&
+      acConnected !== true &&
+      cimBat &&
+      Number.isFinite(Number(cimBat.runMin))
+    ) {
+      const runMin = Math.round(Number(cimBat.runMin));
+      if (runMin > 0 && runMin <= Math.floor(BATTERY_MAX_REMAINING_SEC / 60)) {
+        remainingSeconds = runMin * 60;
+      }
+    }
+    const remainingMinutes = remainingSeconds !== null ? Math.round(remainingSeconds / 60) : null;
+
+    let status = 'unavailable';
+    if (level !== null) {
+      if (charging) status = 'charging';
+      else if (acConnected === true && level >= 99) status = 'full';
+      else if (acConnected === true) status = 'ac';
+      else status = 'discharging';
+    }
+
+    return {
+      hasBattery: true,
+      level,
+      charging,
+      acConnected,
+      powerSource,
+      status,
+      remainingSeconds,
+      remainingMinutes,
+      batterySaver,
+    };
+  }
+
+  if (cimBat && typeof cimBat === 'object') {
+    const rawPct = Number(cimBat.pct);
+    const level = Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 100 ? Math.round(rawPct) : null;
+    const rawSt = Number(cimBat.status);
+    const charging = [6, 7, 8, 9].includes(rawSt);
+    const acConnected = [2, 3, 6, 7, 8, 9].includes(rawSt) ? true : [1, 4, 5, 11].includes(rawSt) ? false : null;
+    const powerSource = acConnected === true ? 'ac' : acConnected === false ? 'battery' : 'unknown';
+    const runMin = Number(cimBat.runMin);
+    const remainingSeconds =
+      !charging &&
+      acConnected !== true &&
+      Number.isFinite(runMin) &&
+      runMin > 0 &&
+      runMin <= Math.floor(BATTERY_MAX_REMAINING_SEC / 60)
+        ? Math.round(runMin) * 60
+        : null;
+    const remainingMinutes = remainingSeconds !== null ? Math.round(remainingSeconds / 60) : null;
+    let status = 'unavailable';
+    if (level !== null) {
+      if (charging) status = 'charging';
+      else if (acConnected === true && level >= 99) status = 'full';
+      else if (acConnected === true) status = 'ac';
+      else status = 'discharging';
+    }
+    return {
+      hasBattery: true,
+      level,
+      charging,
+      acConnected,
+      powerSource,
+      status,
+      remainingSeconds,
+      remainingMinutes,
+      batterySaver: false,
+    };
+  }
+
+  return null;
+}
+
+const IGNORED_BT_HOST_RE =
+  /^(microsoft bluetooth|bluetooth (device|radio|adapter|enumerator|le generic|le enumerator)|generic bluetooth|intel.*wireless bluetooth|realtek bluetooth|qualcomm.*bluetooth|mediatek.*bluetooth|broadcom.*bluetooth|service discovery|avrcp transport|device information service|generic access profile|generic attribute profile|local device)/i;
+const IGNORED_DISPLAY_AUDIO_RE =
+  /(nvidia high definition audio|amd high definition audio|intel\(r\) display audio|realtek\(r\) audio|high definition audio device)/i;
+const BT_SERVICE_NAME_RE =
+  /(hands-free|avrcp|service discovery|gatt|device information|generic access|generic attribute|rfcomm|enumerator|transport|hid over gatt|battery service)/i;
+
+function cleanPeripheralName(rawName) {
+  let name = String(rawName || '').trim();
+  if (!name) return '';
+  const parenMatch = /^(?:kulaklık|hoparlör|mikrofon|headphones?|headset|speakers?|microphone)\s*\((.+)\)$/i.exec(name);
+  if (parenMatch && parenMatch[1]) {
+    name = parenMatch[1].trim();
+  }
+  name = name
+    .replace(/\s+(hands-free(?:\s+ag)?(?:\s+audio)?|stereo|avrcp\s+transport)$/i, '')
+    .trim();
+  return name.slice(0, 80);
+}
+
+function inferPeripheralCategory(name, classes) {
+  const lowerName = String(name || '').toLowerCase();
+  if (
+    classes.has('audioendpoint') ||
+    classes.has('media') ||
+    /(headset|headphone|earbud|airpods|buds|audio|speaker|kulakl|hoparl|mikrofon|mic\b|jbl|sony wh|sony wf|bose|beats|sennheiser|hyperx|arctis|kraken|barracuda|cloud)/i.test(
+      lowerName
+    )
+  ) {
+    return 'audio';
+  }
+  if (
+    classes.has('mouse') ||
+    /(mouse|fare|trackpad|mx master|mx anywhere|g pro|deathadder|viper|basilisk|superlight|aerox|model [odi]\b|glorious|lamzu|pulsar|razer|g305|g502|g703|g903)/i.test(
+      lowerName
+    )
+  ) {
+    return 'mouse';
+  }
+  if (classes.has('keyboard') || /(keyboard|klavye|keychron|mx keys|gmmk)/i.test(lowerName)) {
+    return 'keyboard';
+  }
+  if (
+    classes.has('xboxcomposite') ||
+    /(xbox|dualsense|dualshock|controller|gamepad|joy-con|pro controller|8bitdo)/i.test(lowerName)
+  ) {
+    return 'controller';
+  }
+  if (classes.has('bluetooth')) return 'bluetooth';
+  return 'peripheral';
+}
+
+function extractBtMac(rawAddr, rawInstanceId) {
+  const direct = String(rawAddr || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+  if (direct.length === 12) return direct;
+  const inst = String(rawInstanceId || '');
+  const m = /(?:DEV_|BLUETOOTHDEVICE_|&)([0-9a-f]{12})(?:_|$)/i.exec(inst);
+  return m && m[1] ? m[1].toLowerCase() : '';
+}
+
+const GLORIOUS_WIRED_TO_CANONICAL_PID = {
+  '2011': '2022',
+  '2012': '2023',
+  '2013': '2024',
+  '2014': '2025',
+  '2015': '2026',
+  '2016': '2027',
+  '2017': '2036',
+  '2018': '2037',
+};
+
+function buildStableHidId(vid, pid, serial) {
+  const v = String(vid || '').replace(/[^0-9a-f]/gi, '').toLowerCase().padStart(4, '0');
+  let p = String(pid || '').replace(/[^0-9a-f]/gi, '').toLowerCase().padStart(4, '0');
+  if (v === '258a' && GLORIOUS_WIRED_TO_CANONICAL_PID[p]) {
+    p = GLORIOUS_WIRED_TO_CANONICAL_PID[p];
+  }
+  const cleanSer = String(serial || '').trim().replace(/[^0-9a-zA-Z_-]/g, '').toLowerCase();
+  if (cleanSer && !/^0+$/.test(cleanSer)) {
+    return `hid:${v}:${p}:${cleanSer}`;
+  }
+  return `hid:${v}:${p}`;
+}
+
+function normalizeBatteryDevices(rawDevices, hidDevices, xinputDevices, bleGatt) {
+  const list = Array.isArray(rawDevices) ? rawDevices : [];
+  const bleMap = new Map();
+  if (Array.isArray(bleGatt)) {
+    for (let i = 0; i < bleGatt.length; i++) {
+      const b = bleGatt[i];
+      if (!b || typeof b !== 'object') continue;
+      const mac = extractBtMac(b.btAddr, '');
+      const lvl = Number(b.bat);
+      if (mac && Number.isFinite(lvl) && lvl >= 0 && lvl <= 100) {
+        bleMap.set(mac, Math.round(lvl));
+      }
+    }
+  }
+
+  const groups = new Map();
+
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    if (!item || typeof item !== 'object') continue;
+    const rawCls = String(item.cls || '').trim();
+    const clsLower = rawCls.toLowerCase();
+    const enUpper = String(item.en || '').trim().toUpperCase();
+    const rawId = String(item.id || '').trim();
+    const rawName = String(item.name || '').trim() || String(item.desc || '').trim();
+    const rawCid = String(item.cid || '').trim().toLowerCase();
+    const rawBat = Number(item.bat);
+    const hasValidBat = Number.isFinite(rawBat) && rawBat >= 0 && rawBat <= 100;
+    const isBtHostRadio =
+      clsLower === 'bluetooth' &&
+      (enUpper === 'USB' || enUpper === 'PCI' || enUpper === 'ACPI' || IGNORED_BT_HOST_RE.test(rawName));
+    if (isBtHostRadio && !hasValidBat) continue;
+
+    const isBaseContainer =
+      !rawCid || rawCid === BATTERY_BASE_CONTAINER_ID || rawCid === BATTERY_ZERO_CONTAINER_ID;
+    if (isBaseContainer && !hasValidBat) continue;
+
+    if (clsLower === 'audioendpoint' && IGNORED_DISPLAY_AUDIO_RE.test(rawName) && !hasValidBat) {
+      continue;
+    }
+
+    const btMac = extractBtMac(item.btAddr, rawId);
+    const groupKey = !isBaseContainer ? `cid:${rawCid}` : btMac ? `bt:${btMac}` : `inst:${rawId.toLowerCase()}`;
+    if (!groupKey || groupKey === 'inst:') continue;
+
+    let group = groups.get(groupKey);
+    if (!group) {
+      group = {
+        cid: isBaseContainer ? '' : rawCid,
+        btMac,
+        instanceId: rawId.toLowerCase(),
+        nodes: [],
+        classes: new Set(),
+        enumerators: new Set(),
+        isBluetooth: false,
+        hasConnectedOne: false,
+        hasConnectedZero: false,
+        level: null,
+        charging: null,
+        source: 'none',
+        bestName: '',
+        bestNameScore: -1,
+      };
+      groups.set(groupKey, group);
+    }
+
+    group.nodes.push(item);
+    if (!group.btMac && btMac) group.btMac = btMac;
+    if (clsLower) group.classes.add(clsLower);
+    if (enUpper) group.enumerators.add(enUpper);
+    if (enUpper.startsWith('BTH') || clsLower === 'bluetooth' || Boolean(btMac)) {
+      group.isBluetooth = true;
+    }
+    const connVal = Number(item.conn);
+    if (connVal === 1) group.hasConnectedOne = true;
+    else if (connVal === 0) group.hasConnectedZero = true;
+
+    if (hasValidBat) {
+      const roundedBat = Math.round(rawBat);
+      if (group.level === null || connVal === 1) {
+        group.level = roundedBat;
+        group.source = 'pnp';
+      }
+    }
+
+    const cleaned = cleanPeripheralName(rawName);
+    if (cleaned && !IGNORED_BT_HOST_RE.test(cleaned)) {
+      let score = 10;
+      if (clsLower === 'bluetooth' && !BT_SERVICE_NAME_RE.test(rawName)) score = 40;
+      else if (clsLower === 'audioendpoint' && !BT_SERVICE_NAME_RE.test(rawName)) score = 30;
+      else if (clsLower === 'xboxcomposite') score = 35;
+      else if (BT_SERVICE_NAME_RE.test(rawName)) score = 5;
+      if (item.name && String(item.name).trim()) score += 5;
+      if (score > group.bestNameScore) {
+        group.bestNameScore = score;
+        group.bestName = cleaned;
+      }
+    }
+  }
+
+  const devices = [];
+  const devicesById = new Map();
+
+  for (const group of groups.values()) {
+    if (!group.bestName) continue;
+    if (group.isBluetooth) {
+      if (!group.hasConnectedOne) continue;
+    } else if (group.hasConnectedZero && !group.hasConnectedOne) {
+      continue;
+    }
+    if (group.level === null && group.btMac && bleMap.has(group.btMac)) {
+      group.level = bleMap.get(group.btMac);
+      group.source = 'ble-gatt';
+    }
+    const category = inferPeripheralCategory(group.bestName, group.classes);
+    let transport = 'other';
+    if (group.isBluetooth) transport = 'bluetooth';
+    else if (/dongle|receiver|lightspeed|unifying|bolt|slipstream|hyperspeed/i.test(group.bestName)) transport = 'dongle';
+    else if (/wireless|2\.4g/i.test(group.bestName)) transport = 'wireless';
+    else if (group.enumerators.has('USB') || group.enumerators.has('HID') || group.enumerators.has('SWD')) transport = 'usb';
+
+    const stableId = group.btMac
+      ? `bt:${group.btMac}`
+      : group.cid
+        ? `cid:${group.cid}`
+        : `pnp:${group.instanceId}`;
+    const level = typeof group.level === 'number' && Number.isFinite(group.level) ? group.level : null;
+    const entry = {
+      id: stableId,
+      name: group.bestName,
+      category,
+      transport,
+      connected: true,
+      level,
+      charging: typeof group.charging === 'boolean' ? group.charging : null,
+      status: level !== null ? 'available' : 'unavailable',
+      source: level !== null ? group.source : 'none',
+    };
+    devices.push(entry);
+    devicesById.set(stableId, entry);
+  }
+
+  const hidList = Array.isArray(hidDevices) ? hidDevices : [];
+  for (let i = 0; i < hidList.length; i++) {
+    const h = hidList[i];
+    if (!h || typeof h !== 'object') continue;
+    if (Number(h.connected) === 0) continue;
+    const cleanedName = cleanPeripheralName(h.name);
+    if (!cleanedName) continue;
+    const rawBat = Number(h.bat);
+    const level = Number.isFinite(rawBat) && rawBat >= 0 && rawBat <= 100 ? Math.round(rawBat) : null;
+    const chgVal = Number(h.charging);
+    const charging = chgVal === 1 ? true : chgVal === 0 ? false : null;
+    const rawTr = String(h.transport || '').trim().toLowerCase();
+    const transport = ['bluetooth', 'dongle', 'usb', 'wireless', 'other'].includes(rawTr) ? rawTr : 'usb';
+    const rawCat = String(h.category || '').trim().toLowerCase();
+    const category =
+      rawCat && rawCat !== 'peripheral' && ['audio', 'mouse', 'keyboard', 'controller', 'bluetooth'].includes(rawCat)
+        ? rawCat
+        : inferPeripheralCategory(cleanedName, new Set());
+    const source = typeof h.source === 'string' && h.source.trim() ? h.source.trim() : 'hid-battery';
+    const stableId = buildStableHidId(h.vid, h.pid, h.serial);
+
+    if (transport === 'bluetooth') {
+      const existingBt = devices.find(
+        (d) =>
+          d.transport === 'bluetooth' &&
+          (d.name.toLowerCase() === cleanedName.toLowerCase() || (category === 'controller' && d.category === 'controller'))
+      );
+      if (existingBt) {
+        if (level !== null && existingBt.level === null) {
+          existingBt.level = level;
+          existingBt.status = 'available';
+          existingBt.source = source;
+        }
+        if (charging !== null) existingBt.charging = charging;
+        continue;
+      }
+    }
+
+    if (devicesById.has(stableId)) {
+      const prev = devicesById.get(stableId);
+      const nextIsWired = transport === 'usb';
+      const prevIsWired = prev.transport === 'usb';
+      if (nextIsWired && !prevIsWired) {
+        prev.transport = 'usb';
+        prev.charging = charging !== null ? charging : true;
+        if (level !== null) {
+          prev.level = level;
+          prev.status = 'available';
+          prev.source = source;
+        }
+      } else if (prevIsWired && !nextIsWired) {
+        if (level !== null && prev.level === null) {
+          prev.level = level;
+          prev.status = 'available';
+          prev.source = source;
+        }
+      } else {
+        if (level !== null && prev.level === null) {
+          prev.level = level;
+          prev.status = 'available';
+          prev.source = source;
+        }
+        if (charging === true || (prev.charging === null && charging !== null)) {
+          prev.charging = charging;
+        }
+      }
+      continue;
+    }
+
+    const entry = {
+      id: stableId,
+      name: cleanedName,
+      category,
+      transport,
+      connected: true,
+      level,
+      charging,
+      status: level !== null ? 'available' : 'unavailable',
+      source: level !== null ? source : 'none',
+    };
+    devices.push(entry);
+    devicesById.set(stableId, entry);
+  }
+
+  const xiList = Array.isArray(xinputDevices) ? xinputDevices : [];
+  for (let i = 0; i < xiList.length; i++) {
+    const x = xiList[i];
+    if (!x || typeof x !== 'object') continue;
+    const slot = Number(x.slot);
+    if (!Number.isFinite(slot) || slot < 0 || slot > 3) continue;
+    const stableId = `xinput:gamepad_${Math.round(slot)}`;
+    const rawBat = Number(x.bat);
+    const level = Number.isFinite(rawBat) && rawBat >= 0 && rawBat <= 100 ? Math.round(rawBat) : null;
+    const chgVal = Number(x.charging);
+    const charging = chgVal === 1 ? true : chgVal === 0 ? false : null;
+    const rawTr = String(x.transport || '').trim().toLowerCase();
+    const transport = ['bluetooth', 'dongle', 'usb', 'wireless', 'other'].includes(rawTr) ? rawTr : 'wireless';
+    const name = cleanPeripheralName(x.name) || `Xbox Controller ${Math.round(slot) + 1}`;
+    const entry = {
+      id: stableId,
+      name,
+      category: 'controller',
+      transport,
+      connected: true,
+      level,
+      charging,
+      status: level !== null ? 'available' : 'unavailable',
+      source: level !== null ? 'xinput' : 'none',
+    };
+    if (!devicesById.has(stableId)) {
+      devices.push(entry);
+      devicesById.set(stableId, entry);
+    }
+  }
+
+  devices.sort((a, b) => {
+    const aHas = a.level !== null ? 0 : 1;
+    const bHas = b.level !== null ? 0 : 1;
+    if (aHas !== bHas) return aHas - bHas;
+    return a.name.localeCompare(b.name, 'tr');
+  });
+
+  return devices;
+}
+
+async function ensureBatteryProbeScript() {
+  if (batteryState.scriptWritten && fs.existsSync(BATTERY_PROBE_SCRIPT_PATH)) {
+    return BATTERY_PROBE_SCRIPT_PATH;
+  }
+  await fs.promises.writeFile(BATTERY_PROBE_SCRIPT_PATH, BATTERY_PROBE_PS, 'utf8');
+  batteryState.scriptWritten = true;
+  return BATTERY_PROBE_SCRIPT_PATH;
+}
+
+async function probeWindowsBatteryTelemetry() {
+  if (process.platform !== 'win32') {
+    throw new Error('Windows dışı platform desteklenmiyor');
+  }
+  const scriptPath = await ensureBatteryProbeScript();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const child = execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+      {
+        windowsHide: true,
+        timeout: BATTERY_PROBE_TIMEOUT_MS,
+        maxBuffer: 2 * 1024 * 1024,
+        encoding: 'utf8',
+      },
+      (err, stdout) => {
+        if (batteryState.probeChild === child) {
+          batteryState.probeChild = null;
+        }
+        if (settled) return;
+        settled = true;
+        if (err) {
+          return reject(err);
+        }
+        const rawText = String(stdout || '').replace(/^\uFEFF/, '').trim();
+        const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const jsonLine = lines.length ? lines[lines.length - 1] : '';
+        if (!jsonLine) {
+          return reject(new Error('Pil telemetri çıktısı boş'));
+        }
+        try {
+          resolve(JSON.parse(jsonLine));
+        } catch (parseErr) {
+          reject(parseErr);
+        }
+      }
+    );
+    batteryState.probeChild = child;
+    if (child.stdin) child.stdin.end();
+  });
+}
+
+async function collectBatteryTelemetry(options = {}) {
+  const force = Boolean(options && options.force);
+  const now = Date.now();
+
+  if (!force && batteryState.snapshot && batteryState.lastKnownAt > 0) {
+    if (now - batteryState.lastKnownAt < batteryState.pollIntervalMs) {
+      return createBatteryPayload(batteryState.snapshot, false);
+    }
+    if (batteryState.lastAttemptAt > 0 && now - batteryState.lastAttemptAt < BATTERY_FAILURE_BACKOFF_MS) {
+      return createBatteryPayload(batteryState.snapshot, true);
+    }
+  } else if (
+    !force &&
+    !batteryState.snapshot &&
+    batteryState.lastAttemptAt > 0 &&
+    now - batteryState.lastAttemptAt < BATTERY_FAILURE_BACKOFF_MS
+  ) {
+    return createBatteryPayload(null, true);
+  }
+
+  if (batteryState.inFlight) {
+    return batteryState.inFlight;
+  }
+
+  const task = (async () => {
+    try {
+      const raw = await probeWindowsBatteryTelemetry();
+      const pc = normalizePcBattery(raw && raw.pc, raw && raw.cimBat);
+      if (!pc) {
+        throw new Error('PC pil verisi ayrıştırılamadı');
+      }
+      const devices = normalizeBatteryDevices(
+        raw && raw.rawDevices,
+        raw && raw.hidDevices,
+        raw && raw.xinputDevices,
+        raw && raw.bleGatt
+      );
+      const ts = Date.now();
+      const snapshot = {
+        ok: true,
+        updatedAt: ts,
+        lastKnownAt: ts,
+        stale: false,
+        pc,
+        devices,
+      };
+      batteryState.snapshot = snapshot;
+      batteryState.lastKnownAt = ts;
+      batteryState.lastAttemptAt = ts;
+      return createBatteryPayload(snapshot, false);
+    } catch (e) {
+      batteryState.lastAttemptAt = Date.now();
+      if (batteryState.snapshot && batteryState.lastKnownAt > 0) {
+        return createBatteryPayload(batteryState.snapshot, true);
+      }
+      return createBatteryPayload(null, true);
+    }
+  })().finally(() => {
+    if (batteryState.inFlight === task) {
+      batteryState.inFlight = null;
+    }
+  });
+
+  batteryState.inFlight = task;
+  return task;
+}
+
+function broadcastBatteryUpdate(snapshot) {
+  if (!wsClients.size) return;
+  const msg = createBatteryWsMessage(snapshot);
+  const frame = buildWsFrame(0x1, JSON.stringify(msg));
+  wsClients.forEach((socket) => {
+    if (!socket || socket.destroyed || !socket.writable) return;
+    try {
+      socket.write(frame);
+    } catch (e) {}
+  });
+}
+
+function stopBatteryPollTimer() {
+  if (batteryState.pollTimer) {
+    clearInterval(batteryState.pollTimer);
+    batteryState.pollTimer = null;
+  }
+}
+
+function ensureBatteryPollTimer() {
+  if (shuttingDown || batteryState.pollTimer || wsClients.size === 0) return;
+  batteryState.pollTimer = setInterval(() => {
+    if (shuttingDown || wsClients.size === 0) {
+      stopBatteryPollTimer();
+      return;
+    }
+    collectBatteryTelemetry({ force: true })
+      .then((snapshot) => {
+        if (!shuttingDown && wsClients.size > 0) {
+          broadcastBatteryUpdate(snapshot);
+        }
+      })
+      .catch(() => {});
+  }, batteryState.pollIntervalMs);
+  if (typeof batteryState.pollTimer.unref === 'function') {
+    batteryState.pollTimer.unref();
+  }
+}
+
+function sendInitialBatterySnapshot(socket) {
+  if (!socket || socket.destroyed || !socket.writable) return;
+  const now = Date.now();
+  if (batteryState.snapshot && batteryState.lastKnownAt > 0) {
+    const isFresh = now - batteryState.lastKnownAt < batteryState.pollIntervalMs;
+    sendWsJson(socket, createBatteryWsMessage(batteryState.snapshot, !isFresh));
+    if (!isFresh) {
+      collectBatteryTelemetry({ force: false })
+        .then((snapshot) => {
+          if (!shuttingDown && wsClients.size > 0) {
+            broadcastBatteryUpdate(snapshot);
+          }
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+  collectBatteryTelemetry({ force: false })
+    .then((snapshot) => {
+      if (!shuttingDown && wsClients.has(socket) && !socket.destroyed && socket.writable) {
+        sendWsJson(socket, createBatteryWsMessage(snapshot));
+      }
+    })
+    .catch(() => {});
+}
+
+async function handleBatteryGetRoute(req, res) {
+  const rawRefresh = req.query ? req.query.refresh ?? req.query.fresh : undefined;
+  const force = rawRefresh === '1' || rawRefresh === 'true';
+  try {
+    const snapshot = await collectBatteryTelemetry({ force });
+    if (force && wsClients.size > 0) {
+      broadcastBatteryUpdate(snapshot);
+    }
+    res.json(snapshot);
+  } catch (e) {
+    const fallback = batteryState.snapshot
+      ? createBatteryPayload(batteryState.snapshot, true)
+      : createBatteryPayload(null, true);
+    res.json(fallback);
+  }
+}
+
+async function handleBatteryRefreshRoute(req, res) {
+  try {
+    const snapshot = await collectBatteryTelemetry({ force: true });
+    if (wsClients.size > 0) {
+      broadcastBatteryUpdate(snapshot);
+    }
+    res.json(snapshot);
+  } catch (e) {
+    const fallback = batteryState.snapshot
+      ? createBatteryPayload(batteryState.snapshot, true)
+      : createBatteryPayload(null, true);
+    res.json(fallback);
+  }
+}
+
+function handleBatteryConfigRoute(req, res) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const rawInterval = body.intervalMs !== undefined ? body.intervalMs : body.pollIntervalMs;
+  const updated = setBatteryPollIntervalMs(rawInterval);
+  if (updated === null) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Geçersiz yenileme aralığı (5000-600000 ms).',
+      intervalMs: batteryState.pollIntervalMs,
+    });
+  }
+  return res.json({ ok: true, intervalMs: updated });
+}
+
+app.get('/battery', handleBatteryGetRoute);
+app.get('/api/battery', handleBatteryGetRoute);
+app.post('/battery/refresh', handleBatteryRefreshRoute);
+app.post('/api/battery/refresh', handleBatteryRefreshRoute);
+app.post('/battery/config', handleBatteryConfigRoute);
+app.post('/api/battery/config', handleBatteryConfigRoute);
+
 function handleWsMessage(socket, text, heldButtons) {
   if (!text) return;
   const trimmed = text.trim();
@@ -1608,6 +3195,45 @@ function handleWsMessage(socket, text, heldButtons) {
     sendWsJson(socket, { type: 'pong' });
     return;
   }
+  if (
+    msg.type === 'battery:refresh' ||
+    (msg.type === 'battery' && msg.action === 'refresh')
+  ) {
+    collectBatteryTelemetry({ force: true })
+      .then((snapshot) => {
+        if (!shuttingDown) {
+          broadcastBatteryUpdate(snapshot);
+        }
+      })
+      .catch(() => {});
+    return;
+  }
+  if (
+    msg.type === 'battery:config' ||
+    (msg.type === 'battery' && msg.action === 'config')
+  ) {
+    const rawInterval = msg.intervalMs !== undefined ? msg.intervalMs : msg.pollIntervalMs;
+    const updated = setBatteryPollIntervalMs(rawInterval);
+    sendWsJson(socket, {
+      type: 'battery:config',
+      ok: updated !== null,
+      intervalMs: batteryState.pollIntervalMs,
+    });
+    return;
+  }
+  if (
+    msg.type === 'battery:get' ||
+    (msg.type === 'battery' && msg.action === 'get')
+  ) {
+    collectBatteryTelemetry({ force: false })
+      .then((snapshot) => {
+        if (!shuttingDown && wsClients.has(socket) && !socket.destroyed && socket.writable) {
+          sendWsJson(socket, createBatteryWsMessage(snapshot));
+        }
+      })
+      .catch(() => {});
+    return;
+  }
   if (msg.type === 'mouse' || (msg.type === undefined && typeof msg.action === 'string')) {
     const result = handleMousePayload(msg, heldButtons, false);
     if (!result.ok) {
@@ -1629,7 +3255,14 @@ function attachMouseWebSocket(httpServer) {
       socket.destroy();
       return;
     }
-    if (parsedUrl.pathname !== '/ws/mouse' && parsedUrl.pathname !== '/ws/mouse/' && parsedUrl.pathname !== '/ws') {
+    const wsPath = parsedUrl.pathname;
+    const isAllowedWsPath =
+      wsPath === '/ws/mouse' ||
+      wsPath === '/ws/mouse/' ||
+      wsPath === '/ws/battery' ||
+      wsPath === '/ws/battery/' ||
+      wsPath === '/ws';
+    if (!isAllowedWsPath) {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -1671,8 +3304,12 @@ function attachMouseWebSocket(httpServer) {
     socket.setTimeout(0);
     socket.write(responseLines.join('\r\n') + '\r\n\r\n');
 
-    ensureMouseWorker();
+    if (wsPath !== '/ws/battery' && wsPath !== '/ws/battery/') {
+      ensureMouseWorker();
+    }
     wsClients.add(socket);
+    ensureBatteryPollTimer();
+    sendInitialBatterySnapshot(socket);
     const remoteAddr = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : '';
     console.log(remoteAddr ? `[mouse-ws] connected (${remoteAddr})` : '[mouse-ws] connected');
 
@@ -1692,6 +3329,9 @@ function attachMouseWebSocket(httpServer) {
         heldButtons.clear();
       }
       wsClients.delete(socket);
+      if (wsClients.size === 0) {
+        stopBatteryPollTimer();
+      }
       buffer = Buffer.alloc(0);
       fragChunks = [];
       fragBytes = 0;
@@ -4184,6 +5824,13 @@ function cleanupWorkers() {
     clearInterval(mediaWatchdogTimer);
     mediaWatchdogTimer = null;
   }
+  stopBatteryPollTimer();
+  if (batteryState.probeChild) {
+    try {
+      batteryState.probeChild.kill();
+    } catch (e) {}
+    batteryState.probeChild = null;
+  }
   lastMediaEmitAt = 0;
   clearAllHttpHeldButtons();
   if (mousePs) {
@@ -4248,6 +5895,7 @@ server.listen(PORT, '0.0.0.0', () => {
   startSeekWorker();
   ensureMouseWorker();
   startBackground();
+  collectBatteryTelemetry({ force: false }).catch(() => {});
   console.log(`Sirinduz Deck sunucusu çalışıyor: ${PORT}`);
   console.log(`Sunucu tokenı aktif (dosya: ${TOKEN_FILE})`);
 });

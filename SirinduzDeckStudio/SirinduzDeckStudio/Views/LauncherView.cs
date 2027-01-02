@@ -11,12 +11,18 @@ namespace SirinduzDeckStudio.Views
     {
         private const string VirtualHost = "launcher.local";
         private const int MaxLogLines = 500;
+        private const int BatteryPollIntervalMs = 15000;
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         };
 
         private readonly WebView2 _webView = new();
+        private readonly StudioApiClient _batteryApiClient = new();
+        private readonly System.Windows.Forms.Timer _batteryPollTimer = new() { Interval = BatteryPollIntervalMs };
+        private CancellationTokenSource? _batteryPollCts;
+        private bool _batteryPolling;
+        private int _batteryRequestSeq;
         private Task? _initTask;
         private bool _webReady;
         private string _activeTab = "server";
@@ -56,8 +62,25 @@ namespace SirinduzDeckStudio.Views
             _webView.DefaultBackgroundColor = Theme.BgMain;
             Controls.Add(_webView);
 
+            InitializeBatteryStrip();
+            pnlBatteryStripHost.BackColor = Theme.BgMain;
+            btnBatteryRefresh.Click += (_, _) => _ = PollBatteryAsync(forceRefresh: true);
+            _batteryPollTimer.Tick += (_, _) => _ = PollBatteryAsync(forceRefresh: false);
+
             AppendLog("server", "SirinduzDeckServer başlatılmaya hazır.", "#f3f4f6");
             AppendLog("expo", "Expo geliştirme sunucusu hazır.", "#949cac");
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            UpdateBatteryPollingState(triggerImmediate: true);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UpdateBatteryPollingState(triggerImmediate: true);
         }
 
         public async Task PrewarmAsync(string serverProjectPath)
@@ -215,14 +238,21 @@ namespace SirinduzDeckStudio.Views
 
         public void SetServerInfo(int port, string ip, string? serverDir = null)
         {
+            bool portChanged = _serverPort != port;
             _serverPort = port;
             _localIp = ip;
             if (!string.IsNullOrWhiteSpace(serverDir))
             {
                 _serverDir = serverDir;
             }
+            _batteryApiClient.ServerPort = port;
+            _batteryApiClient.ServerDir = !string.IsNullOrWhiteSpace(_stdoutTokenDir) ? _stdoutTokenDir : _serverDir;
             PushStateToWeb();
             PushServerQr();
+            if (portChanged && ShouldPollBattery)
+            {
+                _ = PollBatteryAsync(forceRefresh: false);
+            }
         }
 
         public void SetServerState(ServiceState state)
@@ -235,6 +265,7 @@ namespace SirinduzDeckStudio.Views
             }
             PushStateToWeb();
             PushServerQr();
+            UpdateBatteryPollingState(triggerImmediate: state == ServiceState.Running);
             if (state == ServiceState.Running)
             {
                 _ = Task.Delay(2000).ContinueWith(_ =>
@@ -309,6 +340,7 @@ namespace SirinduzDeckStudio.Views
 
             if (isServer && TryCaptureServerTokenFromLog(message))
             {
+                _batteryApiClient.ServerDir = !string.IsNullOrWhiteSpace(_stdoutTokenDir) ? _stdoutTokenDir : _serverDir;
                 PushServerQr();
             }
         }
@@ -444,6 +476,284 @@ namespace SirinduzDeckStudio.Views
             using QRCodeData data = generator.CreateQrCode(content, QRCodeGenerator.ECCLevel.Q);
             using PngByteQRCode qr = new(data);
             return Convert.ToBase64String(qr.GetGraphic(8));
+        }
+
+        private bool ShouldPollBattery => !IsDisposed && _serverState == ServiceState.Running && Visible && IsHandleCreated;
+
+        private void UpdateBatteryPollingState(bool triggerImmediate)
+        {
+            if (IsDisposed) return;
+
+            if (_serverState != ServiceState.Running)
+            {
+                StopBatteryPolling();
+                string pcText = _serverState == ServiceState.Starting ? "Sunucu başlatılıyor..." : "Sunucu kapalı";
+                Color pcColor = _serverState == ServiceState.Starting ? Color.FromArgb(245, 158, 11) : Color.FromArgb(148, 156, 172);
+                RunOnUiThread(() =>
+                {
+                    lblBatteryPc.Text = pcText;
+                    lblBatteryPc.ForeColor = pcColor;
+                    lblBatteryDevices.Text = "Bluetooth: —";
+                    lblBatteryDevices.ForeColor = Color.FromArgb(148, 156, 172);
+                    batteryToolTip.SetToolTip(lblBatteryDevices, string.Empty);
+                    btnBatteryRefresh.Enabled = false;
+                });
+                return;
+            }
+
+            if (!Visible || !IsHandleCreated)
+            {
+                StopBatteryPolling();
+                return;
+            }
+
+            RunOnUiThread(() =>
+            {
+                btnBatteryRefresh.Enabled = !_batteryPolling;
+                if (lblBatteryPc.Text == "Sunucu kapalı" || lblBatteryPc.Text == "Sunucu başlatılıyor...")
+                {
+                    lblBatteryPc.Text = "Pil verisi bekleniyor...";
+                    lblBatteryPc.ForeColor = Color.FromArgb(148, 156, 172);
+                }
+            });
+
+            if (!_batteryPollTimer.Enabled)
+            {
+                _batteryPollTimer.Start();
+            }
+
+            if (triggerImmediate)
+            {
+                _ = PollBatteryAsync(forceRefresh: false);
+            }
+        }
+
+        private void StopBatteryPolling()
+        {
+            _batteryPollTimer.Stop();
+            _batteryRequestSeq++;
+            _batteryPolling = false;
+            CancelBatteryPollCts();
+        }
+
+        private void CancelBatteryPollCts()
+        {
+            CancellationTokenSource? cts = _batteryPollCts;
+            _batteryPollCts = null;
+            if (cts == null) return;
+            try
+            {
+                cts.Cancel();
+            }
+            catch
+            {
+            }
+            try
+            {
+                cts.Dispose();
+            }
+            catch
+            {
+            }
+        }
+
+        private async Task PollBatteryAsync(bool forceRefresh)
+        {
+            if (!ShouldPollBattery) return;
+            if (_batteryPolling && !forceRefresh) return;
+
+            CancelBatteryPollCts();
+            CancellationTokenSource cts = new();
+            _batteryPollCts = cts;
+            int seq = ++_batteryRequestSeq;
+            _batteryPolling = true;
+
+            RunOnUiThread(() =>
+            {
+                if (seq == _batteryRequestSeq)
+                {
+                    btnBatteryRefresh.Enabled = false;
+                }
+            });
+
+            _batteryApiClient.ServerPort = _serverPort;
+            _batteryApiClient.ServerDir = !string.IsNullOrWhiteSpace(_stdoutTokenDir) ? _stdoutTokenDir : _serverDir;
+
+            BatteryStatusResponse? data = null;
+            try
+            {
+                data = await _batteryApiClient.GetBatteryAsync(forceRefresh, cts.Token);
+            }
+            catch
+            {
+                data = null;
+            }
+            finally
+            {
+                RunOnUiThread(() =>
+                {
+                    if (seq != _batteryRequestSeq) return;
+                    _batteryPolling = false;
+                    btnBatteryRefresh.Enabled = ShouldPollBattery;
+                    if (!ShouldPollBattery) return;
+                    ApplyBatteryTelemetry(data);
+                });
+            }
+        }
+
+        private void ApplyBatteryTelemetry(BatteryStatusResponse? data)
+        {
+            Color mutedColor = Color.FromArgb(148, 156, 172);
+            Color primaryColor = Color.FromArgb(243, 244, 246);
+            Color greenColor = Color.FromArgb(34, 197, 94);
+            Color amberColor = Color.FromArgb(245, 158, 11);
+            Color redColor = Color.FromArgb(239, 68, 68);
+
+            if (data == null || !data.Ok)
+            {
+                lblBatteryPc.Text = "Pil bilgisi alınamadı";
+                lblBatteryPc.ForeColor = amberColor;
+                lblBatteryDevices.Text = "Bluetooth: Bilinmiyor";
+                lblBatteryDevices.ForeColor = mutedColor;
+                batteryToolTip.SetToolTip(lblBatteryDevices, string.Empty);
+                return;
+            }
+
+            PcBatteryInfo? pc = data.Pc;
+            if (pc == null)
+            {
+                lblBatteryPc.Text = "PC: Bilinmiyor";
+                lblBatteryPc.ForeColor = mutedColor;
+            }
+            else if (!pc.HasBattery ||
+                     string.Equals(pc.Status, "desktop", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(pc.PowerSource, "desktop", StringComparison.OrdinalIgnoreCase))
+            {
+                string desktopText = pc.AcConnected == false ? "PC: Masaüstü" : "PC: Masaüstü (Prizde)";
+                if (data.Stale) desktopText += " • Eski veri";
+                lblBatteryPc.Text = desktopText;
+                lblBatteryPc.ForeColor = data.Stale ? amberColor : primaryColor;
+            }
+            else
+            {
+                string levelText = pc.Level.HasValue ? $"%{(int)Math.Round(pc.Level.Value)}" : "Bilinmiyor";
+                bool isCharging = pc.Charging == true || string.Equals(pc.Status, "charging", StringComparison.OrdinalIgnoreCase);
+                bool isAc = pc.AcConnected == true || string.Equals(pc.PowerSource, "ac", StringComparison.OrdinalIgnoreCase);
+                string stateText = isCharging ? "Şarj oluyor" : (isAc ? "Prizde" : "Pil");
+                string remainingText = (!isCharging && pc.RemainingMinutes.HasValue && pc.RemainingMinutes.Value > 0)
+                    ? $" ({FormatRemainingMinutes(pc.RemainingMinutes.Value)})"
+                    : string.Empty;
+                string staleText = data.Stale ? " • Eski veri" : string.Empty;
+
+                lblBatteryPc.Text = $"PC: {levelText} • {stateText}{remainingText}{staleText}";
+                if (isCharging)
+                {
+                    lblBatteryPc.ForeColor = greenColor;
+                }
+                else if (pc.Level.HasValue && pc.Level.Value <= 15)
+                {
+                    lblBatteryPc.ForeColor = redColor;
+                }
+                else if (data.Stale || (pc.Level.HasValue && pc.Level.Value <= 25))
+                {
+                    lblBatteryPc.ForeColor = amberColor;
+                }
+                else
+                {
+                    lblBatteryPc.ForeColor = primaryColor;
+                }
+            }
+
+            List<BatteryDeviceInfo> connectedDevices = (data.Devices ?? new List<BatteryDeviceInfo>())
+                .Where(d => d != null && d.Connected)
+                .ToList();
+
+            if (connectedDevices.Count == 0)
+            {
+                lblBatteryDevices.Text = "Bluetooth: Bağlı cihaz yok";
+                lblBatteryDevices.ForeColor = mutedColor;
+                batteryToolTip.SetToolTip(lblBatteryDevices, string.Empty);
+                return;
+            }
+
+            List<string> availableSummaries = new();
+            List<string> tooltipLines = new();
+            foreach (BatteryDeviceInfo device in connectedDevices)
+            {
+                string name = string.IsNullOrWhiteSpace(device.Name) ? "Cihaz" : device.Name.Trim();
+                bool isAvailable = string.Equals(device.Status, "available", StringComparison.OrdinalIgnoreCase);
+                string levelStr = device.Level.HasValue ? $"%{(int)Math.Round(device.Level.Value)}" : "Bilinmiyor";
+                if (isAvailable)
+                {
+                    availableSummaries.Add($"{name} {levelStr}");
+                    tooltipLines.Add($"{name}: {levelStr}");
+                }
+                else
+                {
+                    tooltipLines.Add($"{name}: Bilinmiyor");
+                }
+            }
+
+            if (availableSummaries.Count > 0)
+            {
+                const int maxInline = 3;
+                string inline = string.Join("  •  ", availableSummaries.Take(maxInline));
+                if (availableSummaries.Count > maxInline)
+                {
+                    inline += $"  +{availableSummaries.Count - maxInline}";
+                }
+                lblBatteryDevices.Text = $"Bluetooth ({connectedDevices.Count}): {inline}";
+                lblBatteryDevices.ForeColor = primaryColor;
+            }
+            else
+            {
+                lblBatteryDevices.Text = $"Bluetooth: {connectedDevices.Count} bağlı cihaz";
+                lblBatteryDevices.ForeColor = mutedColor;
+            }
+
+            batteryToolTip.SetToolTip(lblBatteryDevices, string.Join(Environment.NewLine, tooltipLines));
+        }
+
+        private static string FormatRemainingMinutes(double minutes)
+        {
+            int total = (int)Math.Round(minutes);
+            if (total < 60) return $"{total} dk";
+            int hours = total / 60;
+            int rem = total % 60;
+            return rem == 0 ? $"{hours} sa" : $"{hours} sa {rem} dk";
+        }
+
+        private void RunOnUiThread(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try
+            {
+                if (InvokeRequired)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (IsDisposed) return;
+                        action();
+                    }));
+                }
+                else
+                {
+                    action();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        private void DisposeBatteryTelemetry()
+        {
+            StopBatteryPolling();
+            _batteryPollTimer.Dispose();
+            _batteryApiClient.Dispose();
         }
     }
 }

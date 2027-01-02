@@ -49,6 +49,72 @@ namespace SirinduzDeckStudio.Services
         public List<DeviceInfo> Devices { get; set; } = new();
     }
 
+    public sealed class PcBatteryInfo
+    {
+        [JsonPropertyName("hasBattery")]
+        public bool HasBattery { get; set; }
+
+        [JsonPropertyName("level")]
+        public double? Level { get; set; }
+
+        [JsonPropertyName("charging")]
+        public bool? Charging { get; set; }
+
+        [JsonPropertyName("acConnected")]
+        public bool? AcConnected { get; set; }
+
+        [JsonPropertyName("powerSource")]
+        public string? PowerSource { get; set; }
+
+        [JsonPropertyName("status")]
+        public string? Status { get; set; }
+
+        [JsonPropertyName("remainingMinutes")]
+        public double? RemainingMinutes { get; set; }
+    }
+
+    public sealed class BatteryDeviceInfo
+    {
+        [JsonPropertyName("id")]
+        public string Id { get; set; } = string.Empty;
+
+        [JsonPropertyName("name")]
+        public string Name { get; set; } = string.Empty;
+
+        [JsonPropertyName("category")]
+        public string? Category { get; set; }
+
+        [JsonPropertyName("connected")]
+        public bool Connected { get; set; }
+
+        [JsonPropertyName("level")]
+        public double? Level { get; set; }
+
+        [JsonPropertyName("status")]
+        public string? Status { get; set; }
+    }
+
+    public sealed class BatteryStatusResponse
+    {
+        [JsonPropertyName("ok")]
+        public bool Ok { get; set; }
+
+        [JsonPropertyName("updatedAt")]
+        public long? UpdatedAt { get; set; }
+
+        [JsonPropertyName("lastKnownAt")]
+        public long? LastKnownAt { get; set; }
+
+        [JsonPropertyName("stale")]
+        public bool Stale { get; set; }
+
+        [JsonPropertyName("pc")]
+        public PcBatteryInfo? Pc { get; set; }
+
+        [JsonPropertyName("devices")]
+        public List<BatteryDeviceInfo> Devices { get; set; } = new();
+    }
+
     public sealed class ServerIdentityResult
     {
         public bool IsSirinduzServer { get; init; }
@@ -90,6 +156,20 @@ namespace SirinduzDeckStudio.Services
         private const string TokenFileName = "sirinduzdeck-token.txt";
         private string _token = string.Empty;
         public string? ServerDir { get; set; }
+        public int ServerPort { get; set; } = 3000;
+
+        private static int ResolveFallbackPort()
+        {
+            try
+            {
+                int configured = AppConfig.Load().ServerPort;
+                if (configured > 0) return configured;
+            }
+            catch
+            {
+            }
+            return 3000;
+        }
 
         private static string ReadDotEnvToken(string serverDir)
         {
@@ -306,6 +386,35 @@ namespace SirinduzDeckStudio.Services
             catch
             {
                 return new ServerIdentityResult { IsSirinduzServer = true, IsIdentityVerified = false, Pid = null };
+            }
+        }
+
+        public Task<BatteryStatusResponse?> GetBatteryAsync(bool forceRefresh = false, CancellationToken ct = default)
+        {
+            int port = ServerPort > 0 ? ServerPort : ResolveFallbackPort();
+            return GetBatteryAsync(port, forceRefresh, ct);
+        }
+
+        public async Task<BatteryStatusResponse?> GetBatteryAsync(int port, bool forceRefresh = false, CancellationToken ct = default)
+        {
+            if (port <= 0) return null;
+
+            try
+            {
+                string path = forceRefresh ? "/battery?refresh=1" : "/battery";
+                string url = $"http://127.0.0.1:{port}{path}";
+                using HttpResponseMessage res = await SendWithTokenAsync(
+                    () => new HttpRequestMessage(HttpMethod.Get, url),
+                    ct);
+                if (!res.IsSuccessStatusCode) return null;
+                BatteryStatusResponse? payload = await res.Content.ReadFromJsonAsync<BatteryStatusResponse>(cancellationToken: ct);
+                if (payload == null) return null;
+                payload.Devices ??= new List<BatteryDeviceInfo>();
+                return payload;
+            }
+            catch
+            {
+                return null;
             }
         }
 

@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Circle } from 'react-native-svg';
 import { Pressable } from './Press';
 import {
+  LiquidGlass,
   LiquidGlassOverlay,
   LiquidGlassCircleOverlay,
   LiquidGlassDroplet,
@@ -10,11 +12,22 @@ import {
 } from './LiquidGlass';
 import { useGlassPress, GlassPressLight } from './useGlassPress';
 import { GLASS } from '../themes/theme';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { WORLD_CITIES } from '../data/settings';
 import { METRIC_MAP, readMetric, fmtUptime } from '../data/metrics';
 import { useClock } from '../utils/clock';
-import { fetchJson, getCachedMacros, getCachedMacroStatus, subscribeMacros, subscribeMacroStatus, toggleMacro } from '../utils/api';
+import {
+  fetchJson,
+  getBattery,
+  getCachedBattery,
+  getCachedMacros,
+  getCachedMacroStatus,
+  subscribeBattery,
+  subscribeLocalPhoneBattery,
+  subscribeMacros,
+  subscribeMacroStatus,
+  toggleMacro,
+} from '../utils/api';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
@@ -3003,3 +3016,2115 @@ export const ClipboardWidget = React.memo(function ClipboardWidget({
     </Pressable>
   );
 });
+
+const AMBER_WARN = '#F59E0B';
+
+function fmtBatteryRemaining(remainingMinutes, remainingSeconds) {
+  let mins = null;
+  if (typeof remainingMinutes === 'number' && Number.isFinite(remainingMinutes) && remainingMinutes > 0) {
+    mins = Math.round(remainingMinutes);
+  } else if (typeof remainingSeconds === 'number' && Number.isFinite(remainingSeconds) && remainingSeconds > 0) {
+    mins = Math.round(remainingSeconds / 60);
+  }
+  if (!mins || mins <= 0) return null;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0) return m > 0 ? `${h} sa ${m} dk` : `${h} sa`;
+  return `${m} dk`;
+}
+
+function resolveLowThreshold(pref) {
+  if (!pref || typeof pref !== 'object') return 20;
+  const hasVal = pref.lowThreshold !== null && pref.lowThreshold !== undefined && pref.lowThreshold !== '';
+  const n = hasVal ? Number(pref.lowThreshold) : NaN;
+  return Number.isFinite(n) ? clamp(Math.round(n), 1, 99) : 20;
+}
+
+function resolveBatteryAccent(level, status, C, ACCENT, RED, lowThreshold = 20) {
+  const green = (C && C.green) || '#30D158';
+  const red = RED || '#FF453A';
+  const hasLevel = typeof level === 'number' && Number.isFinite(level);
+  if (status === 'no_battery' || status === 'unavailable' || !hasLevel) {
+    if (status === 'ac') return ACCENT;
+    if (status === 'charging' || status === 'full') return green;
+    return (C && C.sub) || '#9BA3B4';
+  }
+  if (level < lowThreshold) return red;
+  if (status === 'charging' || status === 'full') return green;
+  if (status === 'ac') return ACCENT;
+  if (level <= Math.min(99, lowThreshold + 15)) return AMBER_WARN;
+  return green;
+}
+
+function describePcBattery(pc, showRemainingTime, C, ACCENT, RED, lowThreshold = 20) {
+  const safePc = pc && typeof pc === 'object' ? pc : null;
+  const status = safePc && typeof safePc.status === 'string' ? safePc.status : 'unavailable';
+  const level =
+    safePc && typeof safePc.level === 'number' && Number.isFinite(safePc.level)
+      ? clamp(Math.round(safePc.level), 0, 100)
+      : null;
+  const hasBattery = Boolean(safePc && safePc.hasBattery);
+  const isLow = level !== null && level < lowThreshold;
+  const color = resolveBatteryAccent(level, status, C, ACCENT, RED, lowThreshold);
+  const rem = showRemainingTime && safePc ? fmtBatteryRemaining(safePc.remainingMinutes, safePc.remainingSeconds) : null;
+
+  if (status === 'charging') {
+    return {
+      status,
+      level,
+      isLow,
+      valueText: level !== null ? `${level}%` : '—',
+      shortValue: level !== null ? `${level}%` : '—',
+      subText: '',
+      shortSub: '',
+      charging: true,
+      passive: level === null,
+      color,
+      iconKind: hasBattery ? 'pc_laptop' : 'pc_desktop',
+      batterySaver: Boolean(safePc && safePc.batterySaver),
+    };
+  }
+  if (status === 'full') {
+    return {
+      status,
+      level,
+      isLow,
+      valueText: level !== null ? `${level}%` : 'Dolu',
+      shortValue: level !== null ? `${level}%` : 'Dolu',
+      subText: 'Tam dolu',
+      shortSub: 'Dolu',
+      charging: false,
+      passive: level === null,
+      color,
+      iconKind: 'pc_laptop',
+      batterySaver: Boolean(safePc && safePc.batterySaver),
+    };
+  }
+  if (status === 'ac') {
+    return {
+      status,
+      level,
+      isLow,
+      valueText: level !== null ? `${level}%` : 'Prizde',
+      shortValue: level !== null ? `${level}%` : 'Prizde',
+      subText: 'Prizde',
+      shortSub: 'Prizde',
+      charging: false,
+      passive: level === null,
+      color,
+      iconKind: hasBattery ? 'pc_laptop' : 'pc_desktop',
+      batterySaver: Boolean(safePc && safePc.batterySaver),
+    };
+  }
+  if (status === 'discharging') {
+    return {
+      status,
+      level,
+      isLow,
+      valueText: level !== null ? `${level}%` : '—',
+      shortValue: level !== null ? `${level}%` : '—',
+      subText: rem ? rem : safePc && safePc.batterySaver ? 'Tasarruf' : 'Pilde',
+      shortSub: rem || 'Pilde',
+      charging: false,
+      passive: level === null,
+      color,
+      iconKind: 'pc_laptop',
+      batterySaver: Boolean(safePc && safePc.batterySaver),
+    };
+  }
+  if (status === 'no_battery') {
+    const isAc = Boolean(safePc && safePc.acConnected === true);
+    return {
+      status: isAc ? 'ac' : 'no_battery',
+      level: null,
+      isLow: false,
+      valueText: isAc ? 'Prizde' : 'Pil yok',
+      shortValue: isAc ? 'Prizde' : 'Pil yok',
+      subText: isAc ? 'Prizde' : 'Pil yok',
+      shortSub: isAc ? 'Prizde' : 'Pil yok',
+      charging: false,
+      passive: true,
+      color,
+      iconKind: 'pc_desktop',
+      batterySaver: false,
+    };
+  }
+  return {
+    status: 'unavailable',
+    level: null,
+    isLow: false,
+    valueText: '—',
+    shortValue: '—',
+    subText: 'Veri yok',
+    shortSub: '—',
+    charging: false,
+    passive: true,
+    color: (C && C.dim) || '#535B6E',
+    iconKind: 'pc_desktop',
+    batterySaver: false,
+  };
+}
+
+export const BatteryDeviceGlyph = React.memo(function BatteryDeviceGlyph({ category, transport, size = 16, color }) {
+  if (category === 'mouse') {
+    return <MaterialCommunityIcons name="mouse" size={size} color={color} />;
+  }
+  if (category === 'keyboard') {
+    return <MaterialCommunityIcons name="keyboard-outline" size={size} color={color} />;
+  }
+  if (category === 'usb') {
+    return <MaterialCommunityIcons name="usb" size={size} color={color} />;
+  }
+  if (category === 'dongle') {
+    return <MaterialCommunityIcons name="usb-flash-drive-outline" size={size} color={color} />;
+  }
+  let name = null;
+  if (category === 'pc_laptop') name = 'laptop-outline';
+  else if (category === 'pc_desktop' || category === 'pc') name = 'desktop-outline';
+  else if (category === 'phone') name = 'phone-portrait-outline';
+  else if (category === 'audio') name = 'headset-outline';
+  else if (category === 'controller') name = 'game-controller-outline';
+  else if (category === 'bluetooth') name = 'bluetooth-outline';
+
+  if (name) {
+    return <Ionicons name={name} size={size} color={color} />;
+  }
+  if (transport === 'usb') {
+    return <MaterialCommunityIcons name="usb" size={size} color={color} />;
+  }
+  if (transport === 'dongle') {
+    return <MaterialCommunityIcons name="usb-flash-drive-outline" size={size} color={color} />;
+  }
+  if (transport === 'bluetooth') {
+    return <Ionicons name="bluetooth-outline" size={size} color={color} />;
+  }
+  return <Ionicons name="hardware-chip-outline" size={size} color={color} />;
+});
+
+const BatteryRing = React.memo(function BatteryRing({
+  size = 44,
+  strokeWidth = 3.5,
+  level = null,
+  color,
+  trackColor,
+  charging = false,
+  passive = false,
+  children,
+}) {
+  const r = Math.max(4, (size - strokeWidth) / 2);
+  const cx = size / 2;
+  const cy = size / 2;
+  const circ = 2 * Math.PI * r;
+  const hasPct = typeof level === 'number' && Number.isFinite(level) && !passive;
+  const clamped = hasPct ? clamp(level, 0, 100) : 0;
+  const dashOffset = circ * (1 - clamped / 100);
+  const badgeSize = Math.max(11, Math.round(size * 0.34));
+
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={StyleSheet.absoluteFill}>
+        <Circle
+          cx={cx}
+          cy={cy}
+          r={r}
+          stroke={trackColor}
+          strokeWidth={strokeWidth}
+          strokeDasharray={passive ? '3,3' : undefined}
+          fill="none"
+        />
+        {hasPct && clamped > 0 ? (
+          <Circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={`${circ} ${circ}`}
+            strokeDashoffset={dashOffset}
+            rotation={-90}
+            originX={cx}
+            originY={cy}
+            fill="none"
+          />
+        ) : null}
+      </Svg>
+      {children}
+      {charging ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            right: -1,
+            bottom: -1,
+            width: badgeSize,
+            height: badgeSize,
+            borderRadius: 999,
+            backgroundColor: color,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name="flash" size={Math.max(7, Math.round(badgeSize * 0.62))} color="#FFFFFF" />
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const BatteryIconBadge = React.memo(function BatteryIconBadge({
+  size = 28,
+  category,
+  transport,
+  color,
+  charging = false,
+  passive = false,
+  dark = true,
+  C,
+}) {
+  const glyphColor = passive ? (C && C.sub) || '#9BA3B4' : color;
+  const bg = passive
+    ? dark
+      ? 'rgba(255,255,255,0.08)'
+      : 'rgba(15,23,42,0.07)'
+    : withAlpha(color, dark ? 0.16 : 0.12);
+  const badgeSize = Math.max(11, Math.round(size * 0.38));
+
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.34),
+        backgroundColor: bg,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+      }}
+    >
+      <BatteryDeviceGlyph category={category} transport={transport} size={Math.max(12, Math.round(size * 0.56))} color={glyphColor} />
+      {charging ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            right: -2,
+            bottom: -2,
+            width: badgeSize,
+            height: badgeSize,
+            borderRadius: 999,
+            backgroundColor: color,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Ionicons name="flash" size={Math.max(7, Math.round(badgeSize * 0.64))} color="#FFFFFF" />
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const BatteryFillBar = React.memo(function BatteryFillBar({
+  level = null,
+  status = 'unavailable',
+  color,
+  trackColor,
+  passive = false,
+  height = 6,
+  style,
+}) {
+  const hasPct = typeof level === 'number' && Number.isFinite(level) && !passive;
+  const pct = hasPct ? clamp(level, 0, 100) : status === 'ac' || status === 'full' ? 100 : 0;
+  const fillColor = hasPct ? color : withAlpha(color, 0.55);
+
+  return (
+    <View
+      style={[
+        {
+          height,
+          borderRadius: 999,
+          backgroundColor: trackColor,
+          overflow: 'hidden',
+          width: '100%',
+        },
+        style,
+      ]}
+    >
+      {pct > 0 ? (
+        <View
+          style={{
+            height: '100%',
+            width: `${pct}%`,
+            borderRadius: 999,
+            backgroundColor: fillColor,
+          }}
+        />
+      ) : null}
+    </View>
+  );
+});
+
+const BatteryBentoTile = React.memo(function BatteryBentoTile({
+  glassOn,
+  dark,
+  C,
+  radius = 14,
+  fill = false,
+  accentTint = null,
+  style,
+  contentStyle,
+  children,
+}) {
+  if (glassOn) {
+    const baseBg = dark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.50)';
+    const borderAccent = accentTint ? withAlpha(accentTint, dark ? 0.28 : 0.22) : undefined;
+    return (
+      <View
+        style={[
+          {
+            borderRadius: radius,
+            backgroundColor: baseBg,
+            overflow: 'hidden',
+          },
+          getLiquidGlassBorder(dark, borderAccent),
+          fill && { flex: 1 },
+          style,
+          contentStyle,
+        ]}
+      >
+        <LinearGradient
+          pointerEvents="none"
+          colors={
+            accentTint
+              ? [
+                  withAlpha(accentTint, dark ? 0.14 : 0.10),
+                  withAlpha(accentTint, dark ? 0.05 : 0.04),
+                ]
+              : dark
+                ? ['rgba(255,255,255,0.07)', 'rgba(255,255,255,0.015)']
+                : ['rgba(255,255,255,0.72)', 'rgba(255,255,255,0.28)']
+          }
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+        />
+        {children}
+      </View>
+    );
+  }
+  return (
+    <View
+      style={[
+        {
+          borderRadius: radius,
+          backgroundColor: C.subtle || C.key,
+          borderWidth: 1,
+          borderColor: accentTint ? withAlpha(accentTint, dark ? 0.30 : 0.24) : (C.hairline || C.line),
+          overflow: 'hidden',
+        },
+        fill && { flex: 1 },
+        style,
+        contentStyle,
+      ]}
+    >
+      {accentTint ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: radius,
+              backgroundColor: withAlpha(accentTint, dark ? 0.08 : 0.06),
+            },
+          ]}
+        />
+      ) : null}
+      {children}
+    </View>
+  );
+});
+
+export const BatteryHub = React.memo(function BatteryHub({
+  w,
+  h,
+  battery,
+  localBattery,
+  cfg,
+  stats,
+  preview = false,
+  st,
+  C,
+  ACCENT,
+  RED,
+  shape,
+  isLight,
+}) {
+  const [selfBattery, setSelfBattery] = useState(() => getCachedBattery());
+  const [selfLocal, setSelfLocal] = useState({ supported: false, level: null, charging: false });
+
+  const isControlledBattery = battery !== undefined;
+  const isControlledLocal = localBattery !== undefined;
+
+  useEffect(() => {
+    if (isControlledBattery) return undefined;
+    const unsub = subscribeBattery(setSelfBattery);
+    if (!preview && !getCachedBattery()) {
+      getBattery().then((snap) => {
+        if (snap) setSelfBattery(snap);
+      });
+    }
+    return unsub;
+  }, [isControlledBattery, preview]);
+
+  useEffect(() => {
+    if (isControlledLocal) return undefined;
+    return subscribeLocalPhoneBattery(setSelfLocal);
+  }, [isControlledLocal]);
+
+  const effectiveBattery = useMemo(() => {
+    if (isControlledBattery && battery && typeof battery === 'object') return battery;
+    if (selfBattery && typeof selfBattery === 'object') return selfBattery;
+    if (stats && stats.battery && typeof stats.battery.percent === 'number') {
+      const pct = clamp(Math.round(stats.battery.percent), 0, 100);
+      const chg = Boolean(stats.battery.charging);
+      return {
+        ok: true,
+        updatedAt: null,
+        lastKnownAt: null,
+        stale: false,
+        pc: {
+          hasBattery: true,
+          level: pct,
+          charging: chg,
+          acConnected: chg ? true : null,
+          powerSource: chg ? 'ac' : 'battery',
+          status: chg ? 'charging' : 'discharging',
+          remainingSeconds: null,
+          remainingMinutes: null,
+          batterySaver: false,
+        },
+        devices: [],
+      };
+    }
+    return {
+      ok: false,
+      updatedAt: null,
+      lastKnownAt: null,
+      stale: false,
+      pc: {
+        hasBattery: false,
+        level: null,
+        charging: false,
+        acConnected: null,
+        powerSource: 'unknown',
+        status: 'unavailable',
+        remainingSeconds: null,
+        remainingMinutes: null,
+        batterySaver: false,
+      },
+      devices: [],
+    };
+  }, [isControlledBattery, battery, selfBattery, stats]);
+
+  const effectiveLocal = isControlledLocal ? localBattery : selfLocal;
+
+  const opts = cfg && typeof cfg === 'object' ? cfg : {};
+  const showPhone = opts.showPhone !== false;
+  const showUnavailable = opts.showUnavailable !== false;
+  const showRemainingTime = opts.showRemainingTime !== false;
+  const displayMode = ['both', 'percent', 'bar'].includes(opts.displayMode) ? opts.displayMode : 'both';
+  const barStyle = ['line', 'ring'].includes(opts.barStyle) ? opts.barStyle : 'line';
+  const isBarLine = displayMode === 'bar' && barStyle === 'line';
+  const isBarRing = displayMode === 'bar' && barStyle === 'ring';
+  const maxDevices =
+    typeof opts.maxDevices === 'number' && Number.isFinite(opts.maxDevices)
+      ? clamp(Math.round(opts.maxDevices), 1, 12)
+      : 4;
+  const devicePrefs = opts.devicePrefs && typeof opts.devicePrefs === 'object' ? opts.devicePrefs : {};
+
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C && C.isLiquidGlass && !hasBitmapTexture);
+  const dark = isDarkTheme(C, isLight);
+  const trackColor = glassOn
+    ? dark
+      ? 'rgba(255,255,255,0.14)'
+      : 'rgba(15,23,42,0.12)'
+    : C.track || 'rgba(255,255,255,0.12)';
+  const tileRadius = shape && shape.card === 0 ? 0 : 14;
+
+  const { visibleDevices, hasAnyDevice } = useMemo(() => {
+    const getPref = (id) => (devicePrefs[id] && typeof devicePrefs[id] === 'object' ? devicePrefs[id] : null);
+    const isHidden = (id) => Boolean(getPref(id) && getPref(id).hidden === true);
+    const resolveName = (id, fallback) => {
+      const pref = getPref(id);
+      const alias = pref && typeof pref.alias === 'string' ? pref.alias.trim() : '';
+      return alias || fallback;
+    };
+
+    const list = [];
+    let anyDevice = false;
+
+    const pcThreshold = resolveLowThreshold(getPref('pc'));
+    const pcInfo = describePcBattery(effectiveBattery.pc, showRemainingTime, C, ACCENT, RED, pcThreshold);
+    anyDevice = true;
+    if (!isHidden('pc')) {
+      list.push({
+        id: 'pc',
+        name: resolveName('pc', 'PC'),
+        category: pcInfo.iconKind,
+        transport: 'pc',
+        status: pcInfo.status,
+        level: pcInfo.level,
+        isLow: pcInfo.isLow,
+        charging: pcInfo.charging,
+        passive: pcInfo.passive,
+        valueText: pcInfo.valueText,
+        shortValue: pcInfo.shortValue,
+        subText: pcInfo.subText,
+        shortSub: pcInfo.shortSub,
+        color: pcInfo.color,
+        batterySaver: pcInfo.batterySaver,
+      });
+    }
+
+    if (showPhone && effectiveLocal && effectiveLocal.supported) {
+      anyDevice = true;
+      if (!isHidden('phone')) {
+        const lvl =
+          typeof effectiveLocal.level === 'number' && Number.isFinite(effectiveLocal.level)
+            ? clamp(Math.round(effectiveLocal.level), 0, 100)
+            : null;
+        const stKey = effectiveLocal.charging
+          ? 'charging'
+          : effectiveLocal.status === 'full'
+            ? 'full'
+            : lvl !== null
+              ? 'discharging'
+              : 'unavailable';
+        const phoneThreshold = resolveLowThreshold(getPref('phone'));
+        const isLow = lvl !== null && lvl < phoneThreshold;
+        const rawPhoneName = effectiveLocal.name || (Platform.OS === 'ios' ? 'iPhone' : 'Telefon');
+        list.push({
+          id: 'phone',
+          name: resolveName('phone', rawPhoneName),
+          category: 'phone',
+          transport: 'local',
+          status: stKey,
+          level: lvl,
+          isLow,
+          charging: Boolean(effectiveLocal.charging),
+          passive: lvl === null,
+          valueText: lvl !== null ? `${lvl}%` : '—',
+          shortValue: lvl !== null ? `${lvl}%` : '—',
+          subText: effectiveLocal.charging ? '' : stKey === 'full' ? 'Dolu' : lvl !== null ? 'Pilde' : 'Veri yok',
+          shortSub: effectiveLocal.charging ? '' : stKey === 'full' ? 'Dolu' : lvl !== null ? 'Pilde' : '',
+          color: resolveBatteryAccent(lvl, stKey, C, ACCENT, RED, phoneThreshold),
+          batterySaver: false,
+        });
+      }
+    }
+
+    const rawList = Array.isArray(effectiveBattery.devices) ? effectiveBattery.devices : [];
+    const peripherals = [];
+    for (let i = 0; i < rawList.length; i += 1) {
+      const d = rawList[i];
+      if (!d || typeof d !== 'object') continue;
+      const devId = typeof d.id === 'string' && d.id.trim() ? d.id.trim() : `dev_${i}`;
+      const lvl =
+        typeof d.level === 'number' && Number.isFinite(d.level) && d.status !== 'unavailable'
+          ? clamp(Math.round(d.level), 0, 100)
+          : null;
+      if (lvl === null && !showUnavailable) continue;
+      anyDevice = true;
+      if (isHidden(devId)) continue;
+      const isCharging = d.charging === true;
+      const stKey = isCharging ? 'charging' : lvl !== null ? 'discharging' : 'unavailable';
+      const transport = typeof d.transport === 'string' ? d.transport.toLowerCase() : 'other';
+      const devThreshold = resolveLowThreshold(getPref(devId));
+      const isLow = lvl !== null && lvl < devThreshold;
+      peripherals.push({
+        id: devId,
+        name: resolveName(devId, d.name || 'Bağlı Cihaz'),
+        category: d.category || 'peripheral',
+        transport,
+        status: stKey,
+        level: lvl,
+        isLow,
+        charging: isCharging,
+        passive: lvl === null && !isCharging,
+        valueText: lvl !== null ? `${lvl}%` : '—',
+        shortValue: lvl !== null ? `${lvl}%` : '—',
+        subText: isCharging ? '' : lvl !== null ? '' : 'Veri yok',
+        shortSub: '',
+        color: resolveBatteryAccent(lvl, stKey, C, ACCENT, RED, devThreshold),
+        batterySaver: false,
+      });
+    }
+
+    return {
+      visibleDevices: [...list, ...peripherals.slice(0, maxDevices)],
+      hasAnyDevice: anyDevice,
+    };
+  }, [effectiveBattery.pc, effectiveBattery.devices, effectiveLocal, showPhone, showUnavailable, showRemainingTime, maxDevices, devicePrefs, C, ACCENT, RED]);
+
+  const L = lay(w, h);
+  const { iw, ih } = dims(w, h);
+
+  const rootStyle = { width: '100%', height: '100%', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' };
+
+  if (visibleDevices.length === 0) {
+    return (
+      <View
+        style={[
+          L.tier !== 'micro' ? rootStyle : { flex: 1, overflow: 'hidden' },
+          { alignItems: 'center', justifyContent: 'center', gap: 5, padding: 6 },
+        ]}
+      >
+        <Ionicons name="battery-dead-outline" size={L.tier === 'micro' ? 18 : 22} color={C.dim} />
+        {L.tier !== 'micro' ? (
+          <Text style={[st.tinyText, { fontSize: 11, color: C.artist, textAlign: 'center' }]} numberOfLines={2}>
+            {hasAnyDevice ? 'Tüm cihazlar gizli' : 'Pil verisi yok'}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  const primary = visibleDevices[0];
+  const secondary = visibleDevices.slice(1);
+
+  const renderDeviceRow = (dev, optsRow = {}) => {
+    const { compact = false, fillRow = false, featured = false, showSub = false } = optsRow;
+    const padH = compact ? 8 : 10;
+    const padV = compact ? 5 : 7;
+    const radius = shape && shape.card === 0 ? 0 : compact ? 10 : 12;
+    const tileTint = !dev.passive ? dev.color : null;
+    const hasShortSub = Boolean(showSub && dev.shortSub && dev.shortSub !== '—');
+
+    if (isBarLine) {
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={radius}
+          fill={fillRow}
+          accentTint={tileTint}
+          style={fillRow ? { flex: 1, minHeight: 0 } : { flexShrink: 0 }}
+          contentStyle={{
+            justifyContent: 'center',
+            paddingHorizontal: padH,
+            paddingVertical: padV,
+            gap: compact ? 4 : 5,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            <BatteryDeviceGlyph
+              category={dev.category}
+              transport={dev.transport}
+              size={compact ? 12 : 14}
+              color={dev.passive ? C.sub : dev.color}
+            />
+            <Text
+              style={[
+                st.barLabel,
+                {
+                  flex: 1,
+                  minWidth: 0,
+                  marginRight: 0,
+                  fontSize: compact ? 11 : 12,
+                  color: featured ? C.title : C.text,
+                },
+              ]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {dev.name}
+            </Text>
+            {dev.charging ? (
+              <Ionicons name="flash" size={11} color={dev.color} style={{ flexShrink: 0 }} />
+            ) : hasShortSub ? (
+              <Text style={[st.tinyText, { fontSize: 9.5, color: C.artist, flexShrink: 0 }]} numberOfLines={1}>
+                {dev.shortSub}
+              </Text>
+            ) : null}
+          </View>
+          <BatteryFillBar
+            level={dev.level}
+            status={dev.status}
+            color={dev.color}
+            trackColor={trackColor}
+            passive={dev.passive}
+            height={compact ? 5 : 6}
+          />
+        </BatteryBentoTile>
+      );
+    }
+
+    if (isBarRing) {
+      const ringSize = compact ? 24 : 28;
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={radius}
+          fill={fillRow}
+          accentTint={tileTint}
+          style={fillRow ? { flex: 1, minHeight: 0 } : { flexShrink: 0 }}
+          contentStyle={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: padH,
+            paddingVertical: padV,
+            gap: 8,
+          }}
+        >
+          <BatteryRing
+            size={ringSize}
+            strokeWidth={compact ? 2.6 : 3}
+            level={dev.level}
+            color={dev.color}
+            trackColor={trackColor}
+            charging={dev.charging}
+            passive={dev.passive}
+          >
+            <BatteryDeviceGlyph
+              category={dev.category}
+              transport={dev.transport}
+              size={compact ? 11 : 13}
+              color={dev.passive ? C.sub : dev.color}
+            />
+          </BatteryRing>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              style={[
+                st.barLabel,
+                {
+                  marginRight: 0,
+                  fontSize: compact ? 11.5 : 12.5,
+                  color: featured ? C.title : C.text,
+                },
+              ]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {dev.name}
+            </Text>
+            {hasShortSub ? (
+              <Text style={[st.tinyText, { fontSize: 10, color: C.artist }]} numberOfLines={1}>
+                {dev.shortSub}
+              </Text>
+            ) : null}
+          </View>
+        </BatteryBentoTile>
+      );
+    }
+
+    if (displayMode === 'percent') {
+      const iconSize = compact ? 22 : 26;
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={radius}
+          fill={fillRow}
+          accentTint={tileTint}
+          style={fillRow ? { flex: 1, minHeight: 0 } : { flexShrink: 0 }}
+          contentStyle={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: padH,
+            paddingVertical: padV,
+            gap: 8,
+          }}
+        >
+          <BatteryIconBadge
+            size={iconSize}
+            category={dev.category}
+            transport={dev.transport}
+            color={dev.color}
+            charging={dev.charging}
+            passive={dev.passive}
+            dark={dark}
+            C={C}
+          />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              style={[
+                st.barLabel,
+                {
+                  marginRight: 0,
+                  fontSize: compact ? 11.5 : 12.5,
+                  color: featured ? C.title : C.text,
+                },
+              ]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {dev.name}
+            </Text>
+            {hasShortSub ? (
+              <Text style={[st.tinyText, { fontSize: 10, color: C.artist }]} numberOfLines={1}>
+                {dev.shortSub}
+              </Text>
+            ) : null}
+          </View>
+          <Text
+            style={[
+              st.num,
+              {
+                fontSize: compact ? 12.5 : 14,
+                color: dev.passive ? C.artist : dev.color,
+                flexShrink: 0,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {dev.valueText}
+          </Text>
+        </BatteryBentoTile>
+      );
+    }
+
+    const ringSize = compact ? 24 : 28;
+    return (
+      <BatteryBentoTile
+        key={dev.id}
+        glassOn={glassOn}
+        dark={dark}
+        C={C}
+        radius={radius}
+        fill={fillRow}
+        accentTint={tileTint}
+        style={fillRow ? { flex: 1, minHeight: 0 } : { flexShrink: 0 }}
+        contentStyle={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: padH,
+          paddingVertical: padV,
+          gap: 8,
+        }}
+      >
+        <BatteryRing
+          size={ringSize}
+          strokeWidth={compact ? 2.4 : 2.7}
+          level={dev.level}
+          color={dev.color}
+          trackColor={trackColor}
+          charging={dev.charging}
+          passive={dev.passive}
+        >
+          <BatteryDeviceGlyph
+            category={dev.category}
+            transport={dev.transport}
+            size={compact ? 11 : 13}
+            color={dev.passive ? C.sub : dev.color}
+          />
+        </BatteryRing>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={[
+              st.barLabel,
+              {
+                marginRight: 0,
+                fontSize: compact ? 11.5 : 12.5,
+                color: featured ? C.title : C.text,
+              },
+            ]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {dev.name}
+          </Text>
+          {hasShortSub ? (
+            <Text style={[st.tinyText, { fontSize: 10, color: C.artist }]} numberOfLines={1}>
+              {dev.shortSub}
+            </Text>
+          ) : null}
+        </View>
+        <Text
+          style={[
+            st.num,
+            {
+              fontSize: compact ? 11.5 : 12.5,
+              color: dev.passive ? C.artist : dev.color,
+              flexShrink: 0,
+            },
+          ]}
+          numberOfLines={1}
+        >
+          {dev.valueText}
+        </Text>
+      </BatteryBentoTile>
+    );
+  };
+
+  const renderHeroCard = (dev, optsCard = {}) => {
+    const { stacked = false, fillCard = false, cardH = 90 } = optsCard;
+    const tileTint = !dev.passive ? dev.color : null;
+    const hasSub = Boolean(dev.subText);
+    const valColor = dev.passive ? C.sub : dev.isLow ? dev.color : C.title;
+
+    if (isBarLine) {
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={tileRadius}
+          fill={fillCard}
+          accentTint={tileTint}
+          style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+          contentStyle={{
+            justifyContent: 'center',
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            gap: 7,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <BatteryIconBadge
+              size={stacked ? 28 : 32}
+              category={dev.category}
+              transport={dev.transport}
+              color={dev.color}
+              charging={dev.charging}
+              passive={dev.passive}
+              dark={dark}
+              C={C}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={[st.barLabel, { fontSize: 12.5, color: C.title, marginRight: 0 }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {dev.name}
+              </Text>
+              {hasSub ? (
+                <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub }]} numberOfLines={1}>
+                  {dev.subText}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+          <BatteryFillBar
+            level={dev.level}
+            status={dev.status}
+            color={dev.color}
+            trackColor={trackColor}
+            passive={dev.passive}
+            height={7}
+          />
+        </BatteryBentoTile>
+      );
+    }
+
+    if (isBarRing) {
+      const ringSize = clamp(Math.round(cardH * (stacked ? 0.44 : 0.52)), 34, 52);
+      if (stacked) {
+        return (
+          <BatteryBentoTile
+            key={dev.id}
+            glassOn={glassOn}
+            dark={dark}
+            C={C}
+            radius={tileRadius}
+            fill={fillCard}
+            accentTint={tileTint}
+            style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+            contentStyle={{
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingHorizontal: 11,
+              paddingVertical: 9,
+              gap: 6,
+            }}
+          >
+            <BatteryRing
+              size={ringSize}
+              strokeWidth={3.6}
+              level={dev.level}
+              color={dev.color}
+              trackColor={trackColor}
+              charging={dev.charging}
+              passive={dev.passive}
+            >
+              <BatteryDeviceGlyph
+                category={dev.category}
+                transport={dev.transport}
+                size={Math.round(ringSize * 0.44)}
+                color={dev.passive ? C.sub : dev.color}
+              />
+            </BatteryRing>
+            <View style={{ alignItems: 'center', width: '100%', minWidth: 0 }}>
+              <Text
+                style={[st.barLabel, { fontSize: 12.5, color: C.title, marginRight: 0, textAlign: 'center' }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {dev.name}
+              </Text>
+              {hasSub ? (
+                <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub, textAlign: 'center' }]} numberOfLines={1}>
+                  {dev.subText}
+                </Text>
+              ) : null}
+            </View>
+          </BatteryBentoTile>
+        );
+      }
+
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={tileRadius}
+          fill={fillCard}
+          accentTint={tileTint}
+          style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+          contentStyle={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            gap: 11,
+          }}
+        >
+          <BatteryRing
+            size={ringSize}
+            strokeWidth={3.8}
+            level={dev.level}
+            color={dev.color}
+            trackColor={trackColor}
+            charging={dev.charging}
+            passive={dev.passive}
+          >
+            <BatteryDeviceGlyph
+              category={dev.category}
+              transport={dev.transport}
+              size={Math.round(ringSize * 0.44)}
+              color={dev.passive ? C.sub : dev.color}
+            />
+          </BatteryRing>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              style={[st.barLabel, { fontSize: 13, color: C.title, marginRight: 0 }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {dev.name}
+            </Text>
+            {hasSub ? (
+              <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub, marginTop: 2 }]} numberOfLines={1}>
+                {dev.subText}
+              </Text>
+            ) : null}
+          </View>
+        </BatteryBentoTile>
+      );
+    }
+
+    if (displayMode === 'percent') {
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={tileRadius}
+          fill={fillCard}
+          accentTint={tileTint}
+          style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+          contentStyle={{
+            justifyContent: 'center',
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            gap: stacked ? 5 : 4,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <BatteryIconBadge
+              size={stacked ? 28 : 32}
+              category={dev.category}
+              transport={dev.transport}
+              color={dev.color}
+              charging={dev.charging}
+              passive={dev.passive}
+              dark={dark}
+              C={C}
+            />
+            <Text
+              style={[
+                st.bigNum,
+                {
+                  fontSize: clamp(cardH * 0.28, 18, 28),
+                  color: valColor,
+                  flexShrink: 1,
+                },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
+              {dev.valueText}
+            </Text>
+          </View>
+          <View style={{ minWidth: 0 }}>
+            <Text
+              style={[st.barLabel, { fontSize: 12.5, color: C.title, marginRight: 0 }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {dev.name}
+            </Text>
+            {hasSub ? (
+              <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub }]} numberOfLines={1}>
+                {dev.subText}
+              </Text>
+            ) : null}
+          </View>
+        </BatteryBentoTile>
+      );
+    }
+
+    const ringSize = clamp(Math.round(cardH * (stacked ? 0.36 : 0.48)), 32, 46);
+
+    if (stacked) {
+      return (
+        <BatteryBentoTile
+          key={dev.id}
+          glassOn={glassOn}
+          dark={dark}
+          C={C}
+          radius={tileRadius}
+          fill={fillCard}
+          accentTint={tileTint}
+          style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+          contentStyle={{
+            justifyContent: 'center',
+            paddingHorizontal: 11,
+            paddingVertical: 9,
+            gap: 6,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <BatteryRing
+              size={ringSize}
+              strokeWidth={3.2}
+              level={dev.level}
+              color={dev.color}
+              trackColor={trackColor}
+              charging={dev.charging}
+              passive={dev.passive}
+            >
+              <BatteryDeviceGlyph
+                category={dev.category}
+                transport={dev.transport}
+                size={Math.round(ringSize * 0.44)}
+                color={dev.passive ? C.sub : dev.color}
+              />
+            </BatteryRing>
+            <Text
+              style={[
+                st.bigNum,
+                {
+                  fontSize: clamp(cardH * 0.24, 17, 25),
+                  color: valColor,
+                  flexShrink: 1,
+                },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
+              {dev.valueText}
+            </Text>
+          </View>
+          <View style={{ minWidth: 0 }}>
+            <Text
+              style={[st.barLabel, { fontSize: 12.5, color: C.title, marginRight: 0 }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {dev.name}
+            </Text>
+            {hasSub ? (
+              <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub }]} numberOfLines={1}>
+                {dev.subText}
+              </Text>
+            ) : null}
+          </View>
+        </BatteryBentoTile>
+      );
+    }
+
+    return (
+      <BatteryBentoTile
+        key={dev.id}
+        glassOn={glassOn}
+        dark={dark}
+        C={C}
+        radius={tileRadius}
+        fill={fillCard}
+        accentTint={tileTint}
+        style={{ flex: 1, minWidth: 0 }}
+        contentStyle={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          gap: 11,
+        }}
+      >
+        <BatteryRing
+          size={ringSize}
+          strokeWidth={3.6}
+          level={dev.level}
+          color={dev.color}
+          trackColor={trackColor}
+          charging={dev.charging}
+          passive={dev.passive}
+        >
+          <BatteryDeviceGlyph
+            category={dev.category}
+            transport={dev.transport}
+            size={Math.round(ringSize * 0.44)}
+            color={dev.passive ? C.sub : dev.color}
+          />
+        </BatteryRing>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text
+            style={[st.barLabel, { fontSize: 12, color: C.sub, marginRight: 0 }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {dev.name}
+          </Text>
+          <Text
+            style={[
+              st.bigNum,
+              {
+                fontSize: clamp(cardH * 0.26, 18, 28),
+                color: valColor,
+              },
+            ]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+          >
+            {dev.valueText}
+          </Text>
+          {hasSub ? (
+            <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub }]} numberOfLines={1}>
+              {dev.subText}
+            </Text>
+          ) : null}
+        </View>
+      </BatteryBentoTile>
+    );
+  };
+
+  if (L.tier === 'micro') {
+    const innerU = Math.min(iw, ih);
+    const primaryValColor = primary.passive ? C.sub : primary.isLow ? primary.color : C.title;
+
+    if (isBarLine) {
+      const iconSize = clamp(Math.round(innerU * 0.44), 18, 28);
+      return (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 2, overflow: 'hidden' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }}>
+            <BatteryDeviceGlyph
+              category={primary.category}
+              transport={primary.transport}
+              size={iconSize}
+              color={primary.passive ? C.sub : primary.color}
+            />
+            {primary.charging ? <Ionicons name="flash" size={12} color={primary.color} /> : null}
+          </View>
+          <BatteryFillBar
+            level={primary.level}
+            status={primary.status}
+            color={primary.color}
+            trackColor={trackColor}
+            passive={primary.passive}
+            height={6}
+            style={{ width: '90%' }}
+          />
+        </View>
+      );
+    }
+
+    if (isBarRing) {
+      const ringSize = clamp(Math.round(innerU * 0.78), 30, 52);
+      return (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+          <BatteryRing
+            size={ringSize}
+            strokeWidth={3.4}
+            level={primary.level}
+            color={primary.color}
+            trackColor={trackColor}
+            charging={primary.charging}
+            passive={primary.passive}
+          >
+            <BatteryDeviceGlyph
+              category={primary.category}
+              transport={primary.transport}
+              size={Math.max(13, Math.round(ringSize * 0.46))}
+              color={primary.passive ? C.sub : primary.color}
+            />
+          </BatteryRing>
+        </View>
+      );
+    }
+
+    if (displayMode === 'percent') {
+      const badgeSz = clamp(Math.round(innerU * 0.48), 22, 34);
+      const numFs = clamp(Math.round(ih * 0.27), 12, 18);
+      return (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, overflow: 'hidden' }}>
+          <BatteryIconBadge
+            size={badgeSz}
+            category={primary.category}
+            transport={primary.transport}
+            color={primary.color}
+            charging={primary.charging}
+            passive={primary.passive}
+            dark={dark}
+            C={C}
+          />
+          <Text
+            style={[
+              st.bigNum,
+              {
+                fontSize: numFs,
+                lineHeight: numFs + 2,
+                color: primaryValColor,
+                textAlign: 'center',
+              },
+            ]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.65}
+          >
+            {primary.shortValue}
+          </Text>
+        </View>
+      );
+    }
+
+    const ringSize = clamp(Math.round(innerU * 0.54), 26, 40);
+    const numFs = clamp(Math.round(ih * 0.24), 11, 16);
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, overflow: 'hidden' }}>
+        <BatteryRing
+          size={ringSize}
+          strokeWidth={3}
+          level={primary.level}
+          color={primary.color}
+          trackColor={trackColor}
+          charging={primary.charging}
+          passive={primary.passive}
+        >
+          <BatteryDeviceGlyph
+            category={primary.category}
+            transport={primary.transport}
+            size={Math.max(12, Math.round(ringSize * 0.46))}
+            color={primary.passive ? C.sub : primary.color}
+          />
+        </BatteryRing>
+        <Text
+          style={[
+            st.bigNum,
+            {
+              fontSize: numFs,
+              lineHeight: numFs + 2,
+              color: primaryValColor,
+              textAlign: 'center',
+            },
+          ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.65}
+        >
+          {primary.shortValue}
+        </Text>
+      </View>
+    );
+  }
+
+  if (L.tier === 'stripH') {
+    const stripRadius = shape && shape.card === 0 ? 0 : 10;
+    if (isBarLine) {
+      const maxCols = clamp(Math.floor(iw / 74), 1, 4);
+      const shown = visibleDevices.slice(0, maxCols);
+      const extraCount = Math.max(0, visibleDevices.length - shown.length);
+      return (
+        <View style={[rootStyle, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+          {shown.map((dev) => (
+            <BatteryBentoTile
+              key={dev.id}
+              glassOn={glassOn}
+              dark={dark}
+              C={C}
+              radius={stripRadius}
+              fill
+              accentTint={!dev.passive ? dev.color : null}
+              style={{ flex: 1, minWidth: 0, minHeight: 0, height: '100%' }}
+              contentStyle={{ justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 5, gap: 5 }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                <BatteryDeviceGlyph
+                  category={dev.category}
+                  transport={dev.transport}
+                  size={13}
+                  color={dev.passive ? C.sub : dev.color}
+                />
+                <Text style={[st.barLabel, { flex: 1, fontSize: 11, color: C.title, marginRight: 0 }]} numberOfLines={1}>
+                  {dev.name}
+                </Text>
+                {dev.charging ? <Ionicons name="flash" size={10} color={dev.color} /> : null}
+              </View>
+              <BatteryFillBar
+                level={dev.level}
+                status={dev.status}
+                color={dev.color}
+                trackColor={trackColor}
+                passive={dev.passive}
+                height={5}
+              />
+            </BatteryBentoTile>
+          ))}
+          {extraCount > 0 ? (
+            <Text style={[st.tinyText, { fontSize: 10, color: C.artist, flexShrink: 0 }]} numberOfLines={1}>
+              +{extraCount}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+
+    if (isBarRing) {
+      const maxCols = clamp(Math.floor(iw / 68), 1, 4);
+      const shown = visibleDevices.slice(0, maxCols);
+      const extraCount = Math.max(0, visibleDevices.length - shown.length);
+      const ringSz = clamp(Math.round(ih * 0.56), 24, 34);
+      const showLabel = iw / Math.max(1, shown.length) >= 88;
+      return (
+        <View style={[rootStyle, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+          {shown.map((dev) => (
+            <BatteryBentoTile
+              key={dev.id}
+              glassOn={glassOn}
+              dark={dark}
+              C={C}
+              radius={stripRadius}
+              fill
+              accentTint={!dev.passive ? dev.color : null}
+              style={{ flex: 1, minWidth: 0, minHeight: 0, height: '100%' }}
+              contentStyle={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: showLabel ? 'flex-start' : 'center',
+                paddingHorizontal: 8,
+                paddingVertical: 5,
+                gap: 6,
+              }}
+            >
+              <BatteryRing
+                size={ringSz}
+                strokeWidth={2.8}
+                level={dev.level}
+                color={dev.color}
+                trackColor={trackColor}
+                charging={dev.charging}
+                passive={dev.passive}
+              >
+                <BatteryDeviceGlyph
+                  category={dev.category}
+                  transport={dev.transport}
+                  size={Math.max(11, Math.round(ringSz * 0.44))}
+                  color={dev.passive ? C.sub : dev.color}
+                />
+              </BatteryRing>
+              {showLabel ? (
+                <Text
+                  style={[st.barLabel, { flex: 1, fontSize: 11, color: C.title, marginRight: 0 }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {dev.name}
+                </Text>
+              ) : null}
+            </BatteryBentoTile>
+          ))}
+          {extraCount > 0 ? (
+            <Text style={[st.tinyText, { fontSize: 10, color: C.artist, flexShrink: 0 }]} numberOfLines={1}>
+              +{extraCount}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+
+    const ringSize = clamp(Math.round(ih * 0.68), 26, 38);
+    const maxPills = iw >= 170 ? Math.max(1, Math.floor((iw - 115) / 68)) : 0;
+    const shownPills = secondary.slice(0, maxPills);
+    const extraCount = Math.max(0, secondary.length - shownPills.length);
+    const primaryValColor = primary.passive ? C.sub : primary.isLow ? primary.color : C.title;
+
+    return (
+      <View style={[rootStyle, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, minWidth: 0 }}>
+          {displayMode === 'both' ? (
+            <BatteryRing
+              size={ringSize}
+              strokeWidth={3}
+              level={primary.level}
+              color={primary.color}
+              trackColor={trackColor}
+              charging={primary.charging}
+              passive={primary.passive}
+            >
+              <BatteryDeviceGlyph
+                category={primary.category}
+                transport={primary.transport}
+                size={Math.round(ringSize * 0.44)}
+                color={primary.passive ? C.sub : primary.color}
+              />
+            </BatteryRing>
+          ) : (
+            <BatteryIconBadge
+              size={clamp(Math.round(ih * 0.60), 24, 34)}
+              category={primary.category}
+              transport={primary.transport}
+              color={primary.color}
+              charging={primary.charging}
+              passive={primary.passive}
+              dark={dark}
+              C={C}
+            />
+          )}
+          <View style={{ minWidth: 0, flexShrink: 1 }}>
+            <Text
+              style={[st.bigNum, { fontSize: clamp(ih * 0.34, 14, 21), color: primaryValColor }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
+              {primary.valueText}
+            </Text>
+            <Text style={[st.tinyText, { fontSize: 10, color: C.sub }]} numberOfLines={1}>
+              {primary.name}
+            </Text>
+          </View>
+        </View>
+        {shownPills.length > 0 ? (
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+            {shownPills.map((dev) => (
+              <BatteryBentoTile
+                key={dev.id}
+                glassOn={glassOn}
+                dark={dark}
+                C={C}
+                radius={stripRadius}
+                accentTint={!dev.passive ? dev.color : null}
+                contentStyle={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 5 }}
+              >
+                <BatteryDeviceGlyph
+                  category={dev.category}
+                  transport={dev.transport}
+                  size={13}
+                  color={dev.passive ? C.sub : dev.color}
+                />
+                {dev.charging ? <Ionicons name="flash" size={10} color={dev.color} /> : null}
+                <Text
+                  style={[st.barText, { fontSize: 11.5, color: dev.passive ? C.sub : dev.isLow ? dev.color : C.title }]}
+                  numberOfLines={1}
+                >
+                  {dev.shortValue}
+                </Text>
+              </BatteryBentoTile>
+            ))}
+            {extraCount > 0 ? (
+              <Text style={[st.tinyText, { fontSize: 10, color: C.artist, flexShrink: 0 }]} numberOfLines={1}>
+                +{extraCount}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <View style={{ flex: 1 }} />
+        )}
+      </View>
+    );
+  }
+
+  if (L.tier === 'stripV') {
+    const ringSize = clamp(Math.round(iw * 0.56), 28, 40);
+    const chipRadius = shape && shape.card === 0 ? 0 : 9;
+    const maxChips = Math.max(0, Math.floor((ih - 78) / 30));
+    const shownChips = secondary.slice(0, maxChips);
+    const extraCount = Math.max(0, secondary.length - shownChips.length);
+    const primaryValColor = primary.passive ? C.sub : primary.isLow ? primary.color : C.title;
+
+    return (
+      <View style={[rootStyle, { alignItems: 'center', justifyContent: 'space-between', gap: 6 }]}>
+        <View style={{ alignItems: 'center', width: '100%' }}>
+          {displayMode === 'both' || isBarRing ? (
+            <BatteryRing
+              size={ringSize}
+              strokeWidth={3}
+              level={primary.level}
+              color={primary.color}
+              trackColor={trackColor}
+              charging={primary.charging}
+              passive={primary.passive}
+            >
+              <BatteryDeviceGlyph
+                category={primary.category}
+                transport={primary.transport}
+                size={Math.round(ringSize * 0.44)}
+                color={primary.passive ? C.sub : primary.color}
+              />
+            </BatteryRing>
+          ) : (
+            <BatteryIconBadge
+              size={clamp(Math.round(iw * 0.48), 24, 34)}
+              category={primary.category}
+              transport={primary.transport}
+              color={primary.color}
+              charging={primary.charging}
+              passive={primary.passive}
+              dark={dark}
+              C={C}
+            />
+          )}
+          {isBarLine ? (
+            <BatteryFillBar
+              level={primary.level}
+              status={primary.status}
+              color={primary.color}
+              trackColor={trackColor}
+              passive={primary.passive}
+              height={6}
+              style={{ marginTop: 6 }}
+            />
+          ) : isBarRing ? null : (
+            <Text
+              style={[
+                st.bigNum,
+                { fontSize: clamp(iw * 0.24, 13, 19), color: primaryValColor, marginTop: 4 },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
+            >
+              {primary.shortValue}
+            </Text>
+          )}
+          <Text style={[st.tinyText, { fontSize: 9.5, color: C.sub, marginTop: isBarRing ? 4 : 1 }]} numberOfLines={1}>
+            {primary.name}
+          </Text>
+        </View>
+        {shownChips.length > 0 ? (
+          <View style={{ width: '100%', gap: 6 }}>
+            {shownChips.map((dev) => (
+              <BatteryBentoTile
+                key={dev.id}
+                glassOn={glassOn}
+                dark={dark}
+                C={C}
+                radius={chipRadius}
+                accentTint={!dev.passive ? dev.color : null}
+                contentStyle={
+                  isBarLine
+                    ? { paddingVertical: 5, paddingHorizontal: 6, gap: 4 }
+                    : isBarRing
+                      ? { alignItems: 'center', justifyContent: 'center', paddingVertical: 4, paddingHorizontal: 4 }
+                      : { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 5, paddingHorizontal: 5 }
+                }
+              >
+                {isBarLine ? (
+                  <>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 }}>
+                      <BatteryDeviceGlyph
+                        category={dev.category}
+                        transport={dev.transport}
+                        size={11}
+                        color={dev.passive ? C.sub : dev.color}
+                      />
+                      {dev.charging ? <Ionicons name="flash" size={9} color={dev.color} /> : null}
+                    </View>
+                    <BatteryFillBar
+                      level={dev.level}
+                      status={dev.status}
+                      color={dev.color}
+                      trackColor={trackColor}
+                      passive={dev.passive}
+                      height={4}
+                    />
+                  </>
+                ) : isBarRing ? (
+                  <BatteryRing
+                    size={22}
+                    strokeWidth={2.4}
+                    level={dev.level}
+                    color={dev.color}
+                    trackColor={trackColor}
+                    charging={dev.charging}
+                    passive={dev.passive}
+                  >
+                    <BatteryDeviceGlyph
+                      category={dev.category}
+                      transport={dev.transport}
+                      size={10}
+                      color={dev.passive ? C.sub : dev.color}
+                    />
+                  </BatteryRing>
+                ) : (
+                  <>
+                    <BatteryDeviceGlyph
+                      category={dev.category}
+                      transport={dev.transport}
+                      size={12}
+                      color={dev.passive ? C.sub : dev.color}
+                    />
+                    {dev.charging ? <Ionicons name="flash" size={9} color={dev.color} /> : null}
+                    <Text
+                      style={[st.barText, { fontSize: 10.5, color: dev.passive ? C.sub : dev.isLow ? dev.color : C.title }]}
+                      numberOfLines={1}
+                    >
+                      {dev.shortValue}
+                    </Text>
+                  </>
+                )}
+              </BatteryBentoTile>
+            ))}
+            {extraCount > 0 ? (
+              <Text style={[st.tinyText, { fontSize: 9.5, color: C.artist, textAlign: 'center' }]} numberOfLines={1}>
+                +{extraCount}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (L.tier === 'standard') {
+    if (visibleDevices.length === 1) {
+      const dev = primary;
+      const ringSize = clamp(Math.round(Math.min(iw, ih) * (isBarRing ? 0.44 : 0.36)), 34, 52);
+      const valColor = dev.passive ? C.sub : dev.isLow ? dev.color : C.title;
+      const stdCaption = dev.shortSub && dev.shortSub !== '—' ? `${dev.name} · ${dev.shortSub}` : dev.name;
+      return (
+        <View style={rootStyle}>
+          <BatteryBentoTile
+            glassOn={glassOn}
+            dark={dark}
+            C={C}
+            radius={tileRadius}
+            fill
+            accentTint={!dev.passive ? dev.color : null}
+            style={{ width: '100%', height: '100%', flex: 1, minWidth: 0, minHeight: 0 }}
+            contentStyle={{ alignItems: 'center', justifyContent: 'center', padding: 10, gap: 5 }}
+          >
+            {displayMode === 'both' || isBarRing ? (
+              <BatteryRing
+                size={ringSize}
+                strokeWidth={3.6}
+                level={dev.level}
+                color={dev.color}
+                trackColor={trackColor}
+                charging={dev.charging}
+                passive={dev.passive}
+              >
+                <BatteryDeviceGlyph
+                  category={dev.category}
+                  transport={dev.transport}
+                  size={Math.round(ringSize * 0.44)}
+                  color={dev.passive ? C.sub : dev.color}
+                />
+              </BatteryRing>
+            ) : (
+              <BatteryIconBadge
+                size={clamp(Math.round(Math.min(iw, ih) * 0.28), 28, 38)}
+                category={dev.category}
+                transport={dev.transport}
+                color={dev.color}
+                charging={dev.charging}
+                passive={dev.passive}
+                dark={dark}
+                C={C}
+              />
+            )}
+            {isBarLine ? (
+              <>
+                <Text
+                  style={[st.barLabel, { fontSize: 12.5, color: C.title, marginRight: 0, textAlign: 'center' }]}
+                  numberOfLines={1}
+                >
+                  {dev.name}
+                </Text>
+                <BatteryFillBar
+                  level={dev.level}
+                  status={dev.status}
+                  color={dev.color}
+                  trackColor={trackColor}
+                  passive={dev.passive}
+                  height={7}
+                  style={{ width: '92%', marginTop: 2 }}
+                />
+                {dev.subText ? (
+                  <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub, textAlign: 'center' }]} numberOfLines={1}>
+                    {dev.subText}
+                  </Text>
+                ) : null}
+              </>
+            ) : isBarRing ? (
+              <>
+                <Text
+                  style={[st.barLabel, { fontSize: 12.5, color: C.title, marginRight: 0, textAlign: 'center', marginTop: 2 }]}
+                  numberOfLines={1}
+                >
+                  {dev.name}
+                </Text>
+                {dev.subText ? (
+                  <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub, textAlign: 'center' }]} numberOfLines={1}>
+                    {dev.subText}
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <Text
+                  style={[
+                    st.bigNum,
+                    {
+                      fontSize: clamp(ih * (displayMode === 'percent' ? 0.24 : 0.20), 17, 28),
+                      lineHeight: clamp(ih * (displayMode === 'percent' ? 0.27 : 0.23), 20, 32),
+                      color: valColor,
+                    },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
+                >
+                  {dev.valueText}
+                </Text>
+                <Text style={[st.tinyText, { fontSize: 10.5, color: C.sub, textAlign: 'center' }]} numberOfLines={1}>
+                  {stdCaption}
+                </Text>
+              </>
+            )}
+          </BatteryBentoTile>
+        </View>
+      );
+    }
+
+    const maxRows = visibleDevices.length === 2 ? 2 : ih >= 126 ? 3 : 2;
+    const shown = visibleDevices.slice(0, maxRows);
+    const overflowCount = Math.max(0, visibleDevices.length - shown.length);
+
+    return (
+      <View style={[rootStyle, { gap: shown.length >= 3 ? 6 : 7 }]}>
+        {shown.map((dev, idx) =>
+          renderDeviceRow(dev, {
+            compact: shown.length >= 3,
+            fillRow: true,
+            featured: idx === 0,
+            showSub: shown.length === 2 && ih >= 120,
+          })
+        )}
+        {overflowCount > 0 ? (
+          <Text style={[st.tinyText, { fontSize: 9.5, lineHeight: 12, textAlign: 'right', color: C.artist }]} numberOfLines={1}>
+            +{overflowCount} cihaz daha
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (L.tier === 'wide') {
+    if (visibleDevices.length === 1) {
+      return (
+        <View style={rootStyle}>
+          {renderHeroCard(primary, { stacked: false, fillCard: true, cardH: ih, featured: true })}
+        </View>
+      );
+    }
+
+    if (visibleDevices.length === 2) {
+      const stackedDual = iw < 320;
+      return (
+        <View style={[rootStyle, { flexDirection: 'row', gap: 8 }]}>
+          {visibleDevices.map((dev) =>
+            renderHeroCard(dev, { stacked: stackedDual, fillCard: true, cardH: ih, featured: true })
+          )}
+        </View>
+      );
+    }
+
+    const useTwoColRight = iw >= 430 && secondary.length >= 3;
+    const maxList = useTwoColRight ? 4 : ih >= 132 ? 3 : 2;
+    const shownRight = secondary.slice(0, maxList);
+    const overflowCount = Math.max(0, secondary.length - shownRight.length);
+    const rightPairs = [];
+    if (useTwoColRight) {
+      for (let i = 0; i < shownRight.length; i += 2) {
+        rightPairs.push(shownRight.slice(i, i + 2));
+      }
+    }
+
+    return (
+      <View style={[rootStyle, { flexDirection: 'row', gap: 8 }]}>
+        <View style={{ flex: 0.78, minWidth: 106, minHeight: 0, overflow: 'hidden' }}>
+          {renderHeroCard(primary, { stacked: true, fillCard: true, cardH: ih, featured: true })}
+        </View>
+        <View style={{ flex: 1.22, minWidth: 0, minHeight: 0, gap: shownRight.length >= 3 ? 5 : 6, overflow: 'hidden' }}>
+          {useTwoColRight
+            ? rightPairs.map((pair, idx) => (
+                <View key={idx} style={{ flex: 1, flexDirection: 'row', gap: 6, minHeight: 0 }}>
+                  {pair.map((dev) => (
+                    <View key={dev.id} style={{ flex: 1, minWidth: 0 }}>
+                      {renderDeviceRow(dev, { compact: true, fillRow: true })}
+                    </View>
+                  ))}
+                  {pair.length === 1 ? <View style={{ flex: 1 }} /> : null}
+                </View>
+              ))
+            : shownRight.map((dev) =>
+                renderDeviceRow(dev, {
+                  compact: shownRight.length >= 3,
+                  fillRow: true,
+                  showSub: shownRight.length <= 2 && ih >= 120,
+                })
+              )}
+          {overflowCount > 0 ? (
+            <Text style={[st.tinyText, { fontSize: 9.5, lineHeight: 12, textAlign: 'right', color: C.artist }]} numberOfLines={1}>
+              +{overflowCount} cihaz daha
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  if (L.tier === 'tall') {
+    const heroH = clamp(Math.round(ih * 0.34), 86, 118);
+    const maxList = Math.max(2, Math.floor((ih - heroH - 12) / 46));
+    const shownList = secondary.slice(0, maxList);
+    const overflowCount = Math.max(0, secondary.length - shownList.length);
+
+    return (
+      <View style={[rootStyle, { gap: 8 }]}>
+        <View style={{ height: secondary.length === 0 ? undefined : heroH, flex: secondary.length === 0 ? 1 : 0, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
+          {renderHeroCard(primary, { stacked: iw < 165, fillCard: true, cardH: heroH, featured: true })}
+        </View>
+        {shownList.length > 0 ? (
+          <View style={{ flex: 1, gap: 6, minHeight: 0 }}>
+            {shownList.map((dev) =>
+              renderDeviceRow(dev, {
+                compact: shownList.length >= 4,
+                fillRow: shownList.length <= 3,
+                showSub: shownList.length <= 3,
+              })
+            )}
+            {overflowCount > 0 ? (
+              <Text style={[st.tinyText, { fontSize: 10, textAlign: 'right', color: C.artist }]} numberOfLines={1}>
+                +{overflowCount} cihaz daha
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (visibleDevices.length === 1) {
+    return (
+      <View style={rootStyle}>
+        {renderHeroCard(primary, { stacked: false, fillCard: true, cardH: ih * 0.65, featured: true })}
+      </View>
+    );
+  }
+
+  if (visibleDevices.length === 2) {
+    const sideBySide = iw >= 240;
+    const eachW = sideBySide ? (iw - 8) / 2 : iw;
+    return (
+      <View style={[rootStyle, { flexDirection: sideBySide ? 'row' : 'column', gap: 8 }]}>
+        {visibleDevices.map((dev) =>
+          renderHeroCard(dev, {
+            stacked: eachW < 180,
+            fillCard: true,
+            cardH: sideBySide ? ih * 0.65 : ih / 2,
+            featured: true,
+          })
+        )}
+      </View>
+    );
+  }
+
+  const topTwo = iw >= 230 ? visibleDevices.slice(0, 2) : visibleDevices.slice(0, 1);
+  const restDevices = visibleDevices.slice(topTwo.length);
+  const topCardW = topTwo.length === 2 ? (iw - 8) / 2 : iw;
+  const topRowH = clamp(Math.round(ih * 0.42), 92, 124);
+  const cols = iw >= 290 ? 2 : 1;
+  const availGridH = Math.max(48, ih - topRowH - 10);
+  const maxGridRows = Math.max(1, Math.floor(availGridH / 48));
+  const shownGrid = restDevices.slice(0, cols * maxGridRows);
+  const gridOverflow = Math.max(0, restDevices.length - shownGrid.length);
+  const gridChunks = [];
+  for (let i = 0; i < shownGrid.length; i += cols) {
+    gridChunks.push(shownGrid.slice(i, i + cols));
+  }
+
+  return (
+    <View style={[rootStyle, { gap: 8 }]}>
+      <View style={{ height: topRowH, flexDirection: 'row', gap: 8, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
+        {topTwo.map((dev) =>
+          renderHeroCard(dev, {
+            stacked: topCardW < 178,
+            fillCard: true,
+            cardH: topRowH,
+            featured: true,
+          })
+        )}
+      </View>
+      <View style={{ flex: 1, gap: 6, minHeight: 0 }}>
+        {gridChunks.map((rowItems, ri) => (
+          <View key={ri} style={{ flex: gridChunks.length <= 2 ? 1 : 0, flexDirection: 'row', gap: 7, minHeight: 0 }}>
+            {rowItems.map((dev) => (
+              <View key={dev.id} style={{ flex: 1, minWidth: 0 }}>
+                {renderDeviceRow(dev, {
+                  compact: gridChunks.length >= 3,
+                  fillRow: gridChunks.length <= 2,
+                  showSub: gridChunks.length <= 2 && cols === 1,
+                })}
+              </View>
+            ))}
+            {rowItems.length < cols ? <View style={{ flex: 1 }} /> : null}
+          </View>
+        ))}
+        {gridOverflow > 0 ? (
+          <Text style={[st.tinyText, { fontSize: 10, textAlign: 'right', color: C.artist }]} numberOfLines={1}>
+            +{gridOverflow} cihaz daha
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
+export const BatteryHubWidget = BatteryHub;

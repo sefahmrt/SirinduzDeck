@@ -33,6 +33,7 @@ export const WIDGETS = [
   W('network', 'Ağ Hızı', 'swap-vertical-outline', '2x1', '1x1 2x1 2x2', 'PC'),
   W('storage', 'Diskler', 'server-outline', '2x1', '1x1 2x1 2x2', 'PC'),
   W('battery', 'Pil', 'battery-half-outline', '1x1', '0.5x0.5 1x1 2x1', 'PC'),
+  W('batteryHub', 'Pil Merkezi', 'battery-charging-outline', '2x1', '0.5x0.5 1x1 2x1 1x2 2x2 3x2 4x1 4x2', 'PC'),
   W('procs', 'En Çok Kullananlar', 'list-outline', '2x2', '2x1 2x2 3x2', 'PC'),
   W('volume', 'Ses Kontrolü', 'volume-high-outline', '2x1', '1x1 2x1 2x2', 'Kontrol'),
   W('power', 'Güç', 'power-outline', '1x1', '1x1 2x1 2x2 4x1', 'Kontrol'),
@@ -279,6 +280,16 @@ export const DEFAULT_SETTINGS = {
   widgetSizes: {},
   widgetPositions: {},
   perf: { metrics: DEFAULT_METRICS, chart: 'none' },
+  batteryHub: {
+    refreshIntervalSec: 20,
+    displayMode: 'both',
+    barStyle: 'line',
+    showPhone: true,
+    showUnavailable: true,
+    showRemainingTime: true,
+    maxDevices: 4,
+    devicePrefs: {},
+  },
   world: ['ist', 'lon', 'nyc', 'tyo'],
   countdown: { label: '', date: '' },
   favorites: ['copy', 'paste', 'show_desktop', 'tool_shot', 'app_chrome', 'app_spotify', 'lock', 'alt_tab'],
@@ -312,6 +323,119 @@ const sanitizeThemeAccents = (raw) => {
   Object.entries(obj(raw)).forEach(([id, v]) => {
     if (!THEMES[id]) return;
     if (isHex(v)) out[id] = v.toLowerCase();
+  });
+  return out;
+};
+
+const GLORIOUS_WIRED_PID_MAP = {
+  '2011': '2022',
+  '2012': '2023',
+  '2013': '2024',
+  '2014': '2025',
+  '2015': '2026',
+  '2016': '2027',
+  '2017': '2036',
+  '2018': '2037',
+};
+
+const canonicalizeBatteryDeviceId = (rawId) => {
+  const id = String(rawId || '').trim().slice(0, 128);
+  const m = /^hid:258a:([0-9a-f]{4})(?::(.+))?$/i.exec(id);
+  if (m) {
+    const pid = m[1].toLowerCase();
+    const mapped = GLORIOUS_WIRED_PID_MAP[pid];
+    if (mapped) {
+      return m[2] ? `hid:258a:${mapped}:${m[2].toLowerCase()}` : `hid:258a:${mapped}`;
+    }
+  }
+  return id;
+};
+
+const batteryDeviceIdPriority = (id) => {
+  if (id === 'pc' || id === 'phone' || id.startsWith('hid:') || id.startsWith('bt:') || id.startsWith('xinput:')) return 3;
+  if (id.startsWith('cid:')) return 2;
+  if (id.startsWith('pnp:')) return 1;
+  return 0;
+};
+
+const areBatteryCategoriesCompatible = (a, b) => {
+  const ca = String(a || '').trim().toLowerCase();
+  const cb = String(b || '').trim().toLowerCase();
+  if (ca === cb) return true;
+  if (ca.startsWith('pc') && cb.startsWith('pc')) return true;
+  const generic = new Set(['', 'peripheral', 'other', 'bluetooth']);
+  return generic.has(ca) || generic.has(cb);
+};
+
+const mergeBatteryPrefEntries = (primary, secondary) => {
+  const specificCat = (c) => Boolean(c && c !== 'peripheral' && c !== 'other');
+  const specificTr = (t) => Boolean(t && t !== 'other');
+  return {
+    hidden: Boolean(primary.hidden || secondary.hidden),
+    alias: primary.alias || secondary.alias || '',
+    lastName: primary.lastName || secondary.lastName || '',
+    category: specificCat(primary.category)
+      ? primary.category
+      : specificCat(secondary.category)
+        ? secondary.category
+        : primary.category || secondary.category || '',
+    transport: specificTr(primary.transport)
+      ? primary.transport
+      : specificTr(secondary.transport)
+        ? secondary.transport
+        : primary.transport || secondary.transport || '',
+    lowThreshold: primary.lowThreshold !== 20 ? primary.lowThreshold : secondary.lowThreshold,
+  };
+};
+
+const sanitizeBatteryDevicePrefs = (raw) => {
+  const entries = [];
+  Object.entries(obj(raw)).forEach(([rawId, entry]) => {
+    if (typeof rawId !== 'string') return;
+    const id = canonicalizeBatteryDeviceId(rawId);
+    if (!id) return;
+    const item = obj(entry);
+    const hasThreshold = item.lowThreshold !== null && item.lowThreshold !== undefined && item.lowThreshold !== '';
+    const rawThreshold = hasThreshold ? Number(item.lowThreshold) : NaN;
+    const lowThreshold = Number.isFinite(rawThreshold)
+      ? Math.max(1, Math.min(99, Math.round(rawThreshold)))
+      : 20;
+    const clean = {
+      hidden: Boolean(item.hidden),
+      alias: typeof item.alias === 'string' ? item.alias.slice(0, 40) : '',
+      lastName: typeof item.lastName === 'string' ? item.lastName.trim().slice(0, 80) : '',
+      category: typeof item.category === 'string' ? item.category.trim().toLowerCase().slice(0, 32) : '',
+      transport: typeof item.transport === 'string' ? item.transport.trim().toLowerCase().slice(0, 32) : '',
+      lowThreshold,
+    };
+    const existingSameIdIdx = entries.findIndex((e) => e.id === id);
+    if (existingSameIdIdx >= 0) {
+      entries[existingSameIdIdx].data = mergeBatteryPrefEntries(entries[existingSameIdIdx].data, clean);
+      return;
+    }
+    const normName = clean.lastName.toLowerCase();
+    if (normName) {
+      const dupIdx = entries.findIndex((e) => {
+        if ((e.id === 'pc' && id === 'phone') || (e.id === 'phone' && id === 'pc')) return false;
+        const otherName = e.data.lastName.toLowerCase();
+        return otherName === normName && areBatteryCategoriesCompatible(e.data.category, clean.category);
+      });
+      if (dupIdx >= 0) {
+        const curPrio = batteryDeviceIdPriority(entries[dupIdx].id);
+        const newPrio = batteryDeviceIdPriority(id);
+        if (newPrio > curPrio) {
+          entries[dupIdx] = { id, data: mergeBatteryPrefEntries(clean, entries[dupIdx].data) };
+        } else {
+          entries[dupIdx].data = mergeBatteryPrefEntries(entries[dupIdx].data, clean);
+        }
+        return;
+      }
+    }
+    entries.push({ id, data: clean });
+  });
+  const out = {};
+  entries.forEach(({ id, data }) => {
+    out[id] = data;
   });
   return out;
 };
@@ -364,6 +488,20 @@ export function mergeSettings(saved) {
   });
 
   const perf = obj(s.perf);
+  const bh = obj(s.batteryHub);
+  const bhIntervalRaw = Number(bh.refreshIntervalSec);
+  const bhInterval = Number.isFinite(bhIntervalRaw)
+    ? Math.max(5, Math.min(600, Math.round(bhIntervalRaw)))
+    : d.batteryHub.refreshIntervalSec;
+  const bhDisplayMode = ['both', 'percent', 'bar'].includes(bh.displayMode)
+    ? bh.displayMode
+    : d.batteryHub.displayMode;
+  const bhBarStyle = ['line', 'ring'].includes(bh.barStyle)
+    ? bh.barStyle
+    : d.batteryHub.barStyle;
+  const bhMaxRaw = Number(bh.maxDevices);
+  const bhMax = Number.isFinite(bhMaxRaw) ? Math.max(1, Math.min(12, Math.round(bhMaxRaw))) : d.batteryHub.maxDevices;
+  const bhDevicePrefs = sanitizeBatteryDevicePrefs(bh.devicePrefs);
   const clock = { ...d.clock, ...obj(s.clock) };
   if (!CLOCK_STYLES.some((c) => c.id === clock.style)) clock.style = d.clock.style;
   const cityIds = WORLD_CITIES.map((c) => c.id);
@@ -435,6 +573,16 @@ export function mergeSettings(saved) {
     perf: {
       metrics: Array.isArray(perf.metrics) ? uniq(perf.metrics, METRIC_IDS) : d.perf.metrics,
       chart: [...METRIC_IDS, 'cores', 'none'].includes(perf.chart) ? perf.chart : d.perf.chart,
+    },
+    batteryHub: {
+      refreshIntervalSec: bhInterval,
+      displayMode: bhDisplayMode,
+      barStyle: bhBarStyle,
+      showPhone: typeof bh.showPhone === 'boolean' ? bh.showPhone : d.batteryHub.showPhone,
+      showUnavailable: typeof bh.showUnavailable === 'boolean' ? bh.showUnavailable : d.batteryHub.showUnavailable,
+      showRemainingTime: typeof bh.showRemainingTime === 'boolean' ? bh.showRemainingTime : d.batteryHub.showRemainingTime,
+      maxDevices: bhMax,
+      devicePrefs: bhDevicePrefs,
     },
     world: Array.isArray(s.world) ? uniq(s.world, cityIds) : d.world,
     countdown: { ...d.countdown, ...obj(s.countdown) },

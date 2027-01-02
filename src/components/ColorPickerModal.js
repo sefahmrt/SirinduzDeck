@@ -7,12 +7,16 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
 import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme, isHex } from '../themes/theme';
-import { useResponsive } from '../utils/responsive';
+import {
+  clamp,
+  isStaleOrientationLayout,
+  shouldUpdateLayoutSize,
+  shouldUpdateLayoutSpan,
+  useResponsive,
+} from '../utils/responsive';
 
 const SAVED_KEY = 'sirinduzdeck:custom_colors_v1';
 const THUMB = 26;
-
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 function parseRgb(hex) {
   const m = /^#?([0-9a-f]{6})/i.exec(String(hex || ''));
@@ -78,6 +82,7 @@ const HslSlider = React.memo(function HslSlider({
   valueColor,
   glassOn,
   isDark,
+  compact,
 }) {
   const [width, setWidth] = useState(0);
   const widthRef = useRef(0);
@@ -86,6 +91,13 @@ const HslSlider = React.memo(function HslSlider({
   const cbRef = useRef(onChange);
   cbRef.current = onChange;
   const startX = useRef(0);
+
+  const handleTrackLayout = useCallback((e) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    if (!shouldUpdateLayoutSpan(widthRef.current, w, 1, THUMB + 4)) return;
+    widthRef.current = w;
+    setWidth(w);
+  }, []);
 
   const emit = (x) => {
     const w = widthRef.current;
@@ -123,18 +135,14 @@ const HslSlider = React.memo(function HslSlider({
     : ['rgba(255,255,255,0.96)', 'rgba(255,255,255,0.34)', 'rgba(255,255,255,0)'];
 
   return (
-    <View style={styles.sliderBlock}>
+    <View style={[styles.sliderBlock, compact && { marginBottom: 8 }]}>
       <View style={styles.sliderHead}>
         <Text style={[styles.sliderLabel, { color: textColor }]}>{label}</Text>
         <Text style={[styles.sliderValue, { color: valueColor || textColor }]}>{value}</Text>
       </View>
       <View
         style={styles.sliderTouch}
-        onLayout={(e) => {
-          const w = Math.round(e.nativeEvent.layout.width);
-          widthRef.current = w;
-          setWidth(w);
-        }}
+        onLayout={handleTrackLayout}
         {...pan.panHandlers}
       >
         <View style={[styles.sliderTrack, glassOn && styles.sliderTrackGlass, trackRim]} pointerEvents="none">
@@ -211,6 +219,17 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
   const [hsl, setHsl] = useState(() => hexToHsl(resolvedInitial));
   const [hexText, setHexText] = useState(resolvedInitial);
   const [saved, setSaved] = useState([]);
+  const [viewport, setViewport] = useState(null);
+
+  const handleDimLayout = useCallback(
+    (e) => {
+      const { width: lw, height: lh } = e.nativeEvent.layout;
+      if (isStaleOrientationLayout(lw, lh, r.isLandscape)) return;
+      const next = { w: Math.round(lw), h: Math.round(lh) };
+      setViewport((prev) => (shouldUpdateLayoutSize(prev, next) ? next : prev));
+    },
+    [r.isLandscape]
+  );
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -276,12 +295,22 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
 
   if (!visible) return null;
 
+  const insets = r.edgeInsets;
+  const hasFreshViewport =
+    Boolean(viewport) && !isStaleOrientationLayout(viewport.w, viewport.h, r.isLandscape);
+  const viewW = hasFreshViewport ? viewport.w : r.width;
+  const viewH = hasFreshViewport ? viewport.h : r.height;
   const border = glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : classicUi ? C.hairline : C.line;
   const radius = glassOn ? 24 : classicUi ? 20 : 18;
-  const padH = Math.max(14, r.insets.left + 12, r.insets.right + 12);
-  const padV = Math.max(14, r.insets.top + 8, r.insets.bottom + 8);
-  const wide = r.isLandscape && r.width >= 620;
-  const maxW = wide ? Math.min(r.width - padH * 2, 680) : Math.min(r.width - padH * 2, 420);
+  const padLeft = Math.max(14, insets.left + 12);
+  const padRight = Math.max(14, insets.right + 12);
+  const padTop = Math.max(12, insets.top + 8);
+  const padBottom = Math.max(12, insets.bottom + 8);
+  const availW = Math.max(260, viewW - padLeft - padRight);
+  const availH = Math.max(220, viewH - padTop - padBottom);
+  const wide = r.isLandscape && availW >= 540;
+  const maxW = wide ? Math.min(availW, 680) : Math.min(availW, 420);
+  const compactShort = r.isShortLandscape;
   const blurTint =
     Platform.OS === 'ios'
       ? isDark
@@ -318,7 +347,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
             styles.preview,
             {
               backgroundColor: hex,
-              height: wide ? 120 : 76,
+              height: wide ? (compactShort ? 72 : 112) : 76,
               borderRadius: glassOn ? 16 : 14,
               borderColor: glassOn ? undefined : border,
             },
@@ -428,6 +457,8 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
       {cleanDefaultColor && onResetDefault ? (
         <Pressable
           onPress={onResetDefault}
+          accessibilityRole="button"
+          accessibilityLabel={`${defaultLabel || 'Tema Varsayılanı'} sıfırla`}
           style={[
             styles.defaultRow,
             glassOn
@@ -511,6 +542,8 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
                   key={c}
                   onPress={() => pickSaved(c)}
                   hitSlop={4}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Kayıtlı renk ${c.toUpperCase()}`}
                   style={[
                     styles.savedRingGlass,
                     active && {
@@ -548,6 +581,8 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
               <Pressable
                 key={c}
                 onPress={() => pickSaved(c)}
+                accessibilityRole="button"
+                accessibilityLabel={`Kayıtlı renk ${c.toUpperCase()}`}
                 style={[styles.savedDot, { backgroundColor: c, borderColor: active ? C.title : border }]}
               />
             );
@@ -571,6 +606,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
         valueColor={valueColor}
         glassOn={glassOn}
         isDark={isDark}
+        compact={compactShort}
       />
       <HslSlider
         label="Doygunluk"
@@ -584,6 +620,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
         valueColor={valueColor}
         glassOn={glassOn}
         isDark={isDark}
+        compact={compactShort}
       />
       <HslSlider
         label="Parlaklık"
@@ -597,6 +634,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
         valueColor={valueColor}
         glassOn={glassOn}
         isDark={isDark}
+        compact={compactShort}
       />
     </View>
   );
@@ -611,11 +649,14 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
       onRequestClose={onClose}
     >
       <View
+        onLayout={handleDimLayout}
         style={[
           styles.dim,
           {
-            paddingHorizontal: padH,
-            paddingVertical: padV,
+            paddingLeft: padLeft,
+            paddingRight: padRight,
+            paddingTop: padTop,
+            paddingBottom: padBottom,
             backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.62)',
           },
         ]}
@@ -639,11 +680,16 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
             />
           </>
         ) : null}
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Kapat"
+        />
         <View
           style={[
             styles.cardShadow,
-            { maxWidth: maxW, maxHeight: r.height - padV * 2, borderRadius: radius },
+            { maxWidth: maxW, maxHeight: availH, borderRadius: radius },
             glassOn && {
               shadowColor: '#000000',
               shadowOpacity: isDark ? 0.68 : 0.28,
@@ -657,6 +703,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
             style={[
               styles.card,
               {
+                maxHeight: availH,
                 borderRadius: radius,
                 borderColor: glassOn ? undefined : border,
                 backgroundColor: glassOn ? 'transparent' : C.card,
@@ -686,7 +733,7 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
               </>
             ) : null}
 
-            <View style={[styles.header, { borderBottomColor: border }]}>
+            <View style={[styles.header, { height: compactShort ? 46 : 54, borderBottomColor: border }]}>
               <Text
                 style={[
                   styles.title,
@@ -701,6 +748,8 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
               <Pressable
                 onPress={onClose}
                 hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Kapat"
                 style={[
                   styles.closeBtn,
                   glassOn
@@ -736,16 +785,31 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
               </Pressable>
             </View>
 
-            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <ScrollView
+              style={styles.bodyScroll}
+              contentContainerStyle={[styles.body, compactShort && { padding: 12 }]}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
               <View style={wide ? { flexDirection: 'row' } : null}>
                 {preview}
                 {sliders}
               </View>
             </ScrollView>
 
-            <View style={[styles.actions, { borderTopColor: border }]}>
+            <View
+              style={[
+                styles.actions,
+                {
+                  borderTopColor: border,
+                  paddingVertical: compactShort ? 9 : 13,
+                },
+              ]}
+            >
               <Pressable
                 onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Vazgeç"
                 style={[
                   styles.btn,
                   glassOn
@@ -772,6 +836,8 @@ const ColorPickerModal = React.memo(function ColorPickerModal({
 
               <Pressable
                 onPress={apply}
+                accessibilityRole="button"
+                accessibilityLabel="Uygula"
                 style={[
                   styles.applyOuter,
                   glassOn && {
@@ -858,6 +924,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     overflow: 'hidden',
   },
+  bodyScroll: { flexShrink: 1 },
   body: { padding: 18 },
   previewOuter: { marginBottom: 12 },
   preview: {

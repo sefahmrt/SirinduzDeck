@@ -10,7 +10,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -23,6 +22,11 @@ import { Pressable } from './Press';
 import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
 import { getClipboard, getClipboardFileUrl, setClipboard } from '../utils/api';
+import {
+  useResponsive,
+  shouldUpdateLayoutSize,
+  isStaleOrientationLayout,
+} from '../utils/responsive';
 
 function formatFileSize(bytes) {
   const n = Number(bytes) || 0;
@@ -132,8 +136,8 @@ function PrimaryActionButton({
 }
 
 export default function ClipboardModal({ visible, onClose, theme }) {
-  const { width, height } = useWindowDimensions();
-  const isLandscape = width > height;
+  const r = useResponsive();
+  const [viewportSize, setViewportSize] = useState(null);
   const ctxTheme = useTheme();
   const [pcType, setPcType] = useState('text');
   const [pcText, setPcText] = useState('');
@@ -401,9 +405,37 @@ export default function ClipboardModal({ visible, onClose, theme }) {
     }
   }, [fileBusyMap, setFileBusy, downloadClipboardFile, showFeedback]);
 
-  const modalMaxWidth = isLandscape ? Math.min(width - 48, 680) : Math.min(width - 28, 440);
-  const modalMaxHeight = '88%';
-  const previewHeight = isLandscape ? 105 : 150;
+  const handleViewportLayout = useCallback(
+    (e) => {
+      const { width, height } = e.nativeEvent.layout;
+      const nextW = Math.round(width);
+      const nextH = Math.round(height);
+      if (isStaleOrientationLayout(nextW, nextH, r.isLandscape)) return;
+      setViewportSize((prev) =>
+        shouldUpdateLayoutSize(prev, { w: nextW, h: nextH }, 1)
+          ? { w: nextW, h: nextH }
+          : prev
+      );
+    },
+    [r.isLandscape]
+  );
+
+  const hasValidViewport =
+    viewportSize && !isStaleOrientationLayout(viewportSize.w, viewportSize.h, r.isLandscape);
+  const effW = hasValidViewport ? viewportSize.w : r.width;
+  const effH = hasValidViewport ? viewportSize.h : r.height;
+  const padLeft = Math.max(12, r.edgeInsets.left + 10);
+  const padRight = Math.max(12, r.edgeInsets.right + 10);
+  const padTop = Math.max(12, r.edgeInsets.top + 8);
+  const padBottom = Math.max(12, r.edgeInsets.bottom + 8);
+  const availW = Math.max(260, effW - padLeft - padRight);
+  const availH = Math.max(220, effH - padTop - padBottom);
+  const useTwoCol = r.isLandscape && availW >= 500;
+  const modalMaxWidth = r.isLandscape ? Math.min(availW, 680) : Math.min(availW, 440);
+  const modalMaxHeight = Math.min(availH, Math.round(effH * (r.isLandscape ? 0.92 : 0.88)));
+  const previewHeight = r.isShortLandscape ? 88 : r.isLandscape ? 112 : 150;
+  const pcBoxMaxHeight = r.isShortLandscape ? 130 : r.isLandscape ? 156 : 185;
+  const fileListMaxHeight = r.isShortLandscape ? 116 : r.isLandscape ? 148 : 210;
 
   const sectionGlassStyle = glassOn
     ? [
@@ -447,9 +479,16 @@ export default function ClipboardModal({ visible, onClose, theme }) {
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
+        onLayout={handleViewportLayout}
         style={[
           styles.backdrop,
-          { backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.62)' },
+          {
+            paddingLeft: padLeft,
+            paddingRight: padRight,
+            paddingTop: padTop,
+            paddingBottom: padBottom,
+            backgroundColor: glassOn ? 'transparent' : 'rgba(0,0,0,0.62)',
+          },
         ]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
@@ -523,13 +562,23 @@ export default function ClipboardModal({ visible, onClose, theme }) {
               </>
             ) : null}
 
-            <View style={[styles.header, { borderBottomColor: border }]}>
+            <View
+              style={[
+                styles.header,
+                {
+                  borderBottomColor: border,
+                  height: r.isShortLandscape ? 46 : 54,
+                },
+              ]}
+            >
               <View style={styles.titleRow}>
                 <Ionicons name="clipboard-outline" size={20} color={accent} />
-                <Text style={[styles.title, { color: text }]}>Pano Senkronizasyonu</Text>
+                <Text style={[styles.title, { color: text }]} numberOfLines={1}>Pano Senkronizasyonu</Text>
               </View>
               <Pressable
                 onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Kapat"
                 style={[
                   styles.closeBtn,
                   glassOn
@@ -567,7 +616,14 @@ export default function ClipboardModal({ visible, onClose, theme }) {
             </View>
 
             <ScrollView
-              contentContainerStyle={styles.content}
+              style={styles.bodyScroll}
+              contentContainerStyle={[
+                styles.content,
+                {
+                  padding: r.isShortLandscape ? 12 : 16,
+                  gap: r.isShortLandscape ? 10 : 12,
+                },
+              ]}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
@@ -598,7 +654,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                 </View>
               ) : null}
 
-              <View style={isLandscape ? styles.landscapeGrid : styles.portraitStack}>
+              <View style={useTwoCol ? styles.landscapeGrid : styles.portraitStack}>
                 <View style={[styles.section, sectionGlassStyle]}>
                   {glassOn ? <GlassCardSheen radius={18} isDark={isDark} /> : null}
                   <Text style={[styles.sectionTitle, { color: text }]}>Telefondan PC'ye</Text>
@@ -749,6 +805,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                   <View
                     style={[
                       styles.pcBox,
+                      { maxHeight: pcBoxMaxHeight },
                       glassOn
                         ? [
                             styles.pcBoxGlass,
@@ -786,7 +843,7 @@ export default function ClipboardModal({ visible, onClose, theme }) {
                       pcFiles.length > 0 ? (
                         <View style={styles.fileListWrap}>
                           <ScrollView
-                            style={[styles.fileListScroll, { maxHeight: isLandscape ? 160 : 210 }]}
+                            style={[styles.fileListScroll, { maxHeight: fileListMaxHeight }]}
                             nestedScrollEnabled
                             showsVerticalScrollIndicator
                           >
@@ -1025,15 +1082,20 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 12,
   },
   cardShadow: {
     width: '100%',
   },
   card: {
+    width: '100%',
+    maxHeight: '100%',
     borderRadius: 20,
     borderWidth: 1,
     overflow: 'hidden',
+  },
+  bodyScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   header: {
     height: 54,

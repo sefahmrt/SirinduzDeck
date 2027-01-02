@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, PanResponder, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { Pressable } from './Press';
 import { LiquidGlass, LiquidGlassOverlay } from './LiquidGlass';
 import { GLASS, useTheme } from '../themes/theme';
-import { useResponsive } from '../utils/responsive';
+import { shouldUpdateLayoutSpan, useResponsive } from '../utils/responsive';
 
 function withAlpha(color, alpha) {
   const s = String(color || '').trim();
@@ -319,7 +319,13 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   const slotW = Number.isFinite(trackW) && trackW > 0 ? trackW / BOTTOM_TABS.length : 0;
   const trackRef = useRef(null);
   const trackPageXRef = useRef(null);
-  const pillX = useRef(new Animated.Value(0)).current;
+  const trackWRef = useRef(0);
+  const windowWidthRef = useRef(r.width);
+  windowWidthRef.current = r.width;
+  const orientationRef = useRef(r.orientation);
+  orientationRef.current = r.orientation;
+  const prevOrientationRef = useRef(r.orientation);
+  const pillPos = useRef(new Animated.Value(activeIndex)).current;
   const stretchAnim = useRef(new Animated.Value(0)).current;
   const dragStretch = useRef(new Animated.Value(0)).current;
   const liftAnim = useRef(new Animated.Value(0)).current;
@@ -328,9 +334,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   const dragStretchAnimRef = useRef(null);
   const dragRelaxTimerRef = useRef(null);
   const liftAnimRef = useRef(null);
-  const measuredRef = useRef(false);
-  const prevIndexRef = useRef(null);
-  const prevSlotWRef = useRef(0);
+  const prevIndexRef = useRef(activeIndex);
   const activeIndexRef = useRef(activeIndex);
   activeIndexRef.current = activeIndex;
   const slotWRef = useRef(slotW);
@@ -343,7 +347,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   glassOnRef.current = glassOn;
   const isDraggingRef = useRef(false);
   const dragHoverIndexRef = useRef(activeIndex);
-  const currentPillXRef = useRef(0);
+  const currentPillPosRef = useRef(activeIndex);
   const smoothSpeedRef = useRef(0);
   const lastDragXRef = useRef(null);
   const lastDragTimeRef = useRef(null);
@@ -395,9 +399,9 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
       stretchAnimRef.current.stop();
       stretchAnimRef.current = null;
     }
-    pillX.stopAnimation();
+    pillPos.stopAnimation();
     stretchAnim.stopAnimation();
-  }, [pillX, stretchAnim]);
+  }, [pillPos, stretchAnim]);
 
   const stopLiftAnim = useCallback(() => {
     if (liftAnimRef.current) {
@@ -416,9 +420,39 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     [stopPillAnims, stopDragStretchAnim, stopLiftAnim]
   );
 
+  useLayoutEffect(() => {
+    if (prevOrientationRef.current === r.orientation) return;
+    prevOrientationRef.current = r.orientation;
+    trackPageXRef.current = null;
+    isDraggingRef.current = false;
+    lastDragXRef.current = null;
+    lastDragTimeRef.current = null;
+    smoothSpeedRef.current = 0;
+    stopPillAnims();
+    stopDragStretchAnim();
+    stopLiftAnim();
+    const idx = activeIndexRef.current;
+    prevIndexRef.current = idx;
+    dragHoverIndexRef.current = idx;
+    currentPillPosRef.current = idx;
+    pillPos.setValue(idx);
+    stretchAnim.setValue(0);
+    dragStretch.setValue(0);
+    liftAnim.setValue(0);
+  }, [
+    r.orientation,
+    pillPos,
+    stretchAnim,
+    dragStretch,
+    liftAnim,
+    stopPillAnims,
+    stopDragStretchAnim,
+    stopLiftAnim,
+  ]);
+
   const springPillTo = useCallback(
-    (targetX, withDroplet = true, distance = 1) => {
-      if (!Number.isFinite(targetX)) return;
+    (targetPos, withDroplet = true, distance = 1) => {
+      if (!Number.isFinite(targetPos)) return;
       if (pillAnimRef.current) {
         pillAnimRef.current.stop();
         pillAnimRef.current = null;
@@ -427,8 +461,8 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         stretchAnimRef.current.stop();
         stretchAnimRef.current = null;
       }
-      const nextPill = Animated.spring(pillX, {
-        toValue: targetX,
+      const nextPill = Animated.spring(pillPos, {
+        toValue: targetPos,
         stiffness: 380,
         damping: 28,
         mass: 0.78,
@@ -467,7 +501,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         stretchAnim.setValue(0);
       }
     },
-    [pillX, stretchAnim]
+    [pillPos, stretchAnim]
   );
 
   const animateLift = useCallback(
@@ -496,11 +530,13 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   const measureTrackOrigin = useCallback(() => {
     const node = trackRef.current;
     if (node && typeof node.measureInWindow === 'function') {
+      const expectedOrientation = orientationRef.current;
       node.measureInWindow((x, _y, width) => {
+        if (orientationRef.current !== expectedOrientation) return;
         if (Number.isFinite(x)) {
           trackPageXRef.current = x;
         }
-        if (Number.isFinite(width) && width > 0) {
+        if (Number.isFinite(width) && width >= 120 && width <= windowWidthRef.current + 2) {
           const nextSlotW = width / BOTTOM_TABS.length;
           if (Number.isFinite(nextSlotW) && nextSlotW > 0) {
             slotWRef.current = nextSlotW;
@@ -511,27 +547,15 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
   }, []);
 
   useEffect(() => {
-    if (!Number.isFinite(slotW) || slotW <= 0) return;
-    const targetX = activeIndex * slotW;
-    if (!Number.isFinite(targetX)) return;
-
     const prevIdx = prevIndexRef.current;
-    const slotChanged =
-      !Number.isFinite(prevSlotWRef.current) ||
-      prevSlotWRef.current <= 0 ||
-      Math.abs(prevSlotWRef.current - slotW) > 0.5;
-    const isUnmeasured = !measuredRef.current || typeof prevIdx !== 'number' || prevIdx < 0;
-
-    prevSlotWRef.current = slotW;
     prevIndexRef.current = activeIndex;
 
-    if (isUnmeasured || slotChanged) {
-      measuredRef.current = true;
+    if (typeof prevIdx !== 'number' || prevIdx < 0) {
       isDraggingRef.current = false;
       stopPillAnims();
       stopDragStretchAnim();
-      currentPillXRef.current = targetX;
-      pillX.setValue(targetX);
+      currentPillPosRef.current = activeIndex;
+      pillPos.setValue(activeIndex);
       stretchAnim.setValue(0);
       dragStretch.setValue(0);
       return;
@@ -540,38 +564,25 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
     if (isDraggingRef.current) return;
 
     if (prevIdx !== activeIndex) {
-      currentPillXRef.current = targetX;
-      springPillTo(targetX, true, Math.abs(activeIndex - prevIdx));
+      currentPillPosRef.current = activeIndex;
+      springPillTo(activeIndex, true, Math.abs(activeIndex - prevIdx));
     }
-  }, [activeIndex, slotW, pillX, stretchAnim, dragStretch, stopPillAnims, stopDragStretchAnim, springPillTo]);
+  }, [activeIndex, pillPos, stretchAnim, dragStretch, stopPillAnims, stopDragStretchAnim, springPillTo]);
 
   const onTrackLayout = useCallback(
     (e) => {
       const w = e.nativeEvent && e.nativeEvent.layout ? e.nativeEvent.layout.width : 0;
-      if (!Number.isFinite(w) || w <= 0) return;
+      if (!Number.isFinite(w) || w < 120 || w > windowWidthRef.current + 2) return;
       const nextSlotW = w / BOTTOM_TABS.length;
       if (!Number.isFinite(nextSlotW) || nextSlotW <= 0) return;
-      const widthChanged =
-        !Number.isFinite(prevSlotWRef.current) ||
-        prevSlotWRef.current <= 0 ||
-        Math.abs(prevSlotWRef.current - nextSlotW) > 0.5;
-      if (!measuredRef.current || widthChanged) {
-        stopPillAnims();
-        stopDragStretchAnim();
-        measuredRef.current = true;
-        isDraggingRef.current = false;
-        prevSlotWRef.current = nextSlotW;
-        prevIndexRef.current = activeIndexRef.current;
-        const syncX = activeIndexRef.current * nextSlotW;
-        currentPillXRef.current = syncX;
-        pillX.setValue(syncX);
-        stretchAnim.setValue(0);
-        dragStretch.setValue(0);
+      if (shouldUpdateLayoutSpan(trackWRef.current, w, 2, 120)) {
+        trackWRef.current = w;
+        slotWRef.current = nextSlotW;
+        setTrackW(w);
       }
-      setTrackW((prev) => (Math.abs(prev - w) > 0.5 ? w : prev));
       measureTrackOrigin();
     },
-    [stopPillAnims, stopDragStretchAnim, pillX, stretchAnim, dragStretch, measureTrackOrigin]
+    [measureTrackOrigin]
   );
 
   const updateDragFromEvent = useCallback(
@@ -587,10 +598,10 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
       if (!Number.isFinite(trackX)) return;
       const tabCount = BOTTOM_TABS.length;
       const fingerXInTrack = nativeEvent.pageX - trackX;
-      const maxX = (tabCount - 1) * w;
-      const clampedX = Math.max(0, Math.min(maxX, fingerXInTrack - w / 2));
-      currentPillXRef.current = clampedX;
-      pillX.setValue(clampedX);
+      const clampedPos = Math.max(0, Math.min(tabCount - 1, fingerXInTrack / w - 0.5));
+      const clampedX = clampedPos * w;
+      currentPillPosRef.current = clampedPos;
+      pillPos.setValue(clampedPos);
 
       const hoveredIndex = Math.max(0, Math.min(tabCount - 1, Math.floor(fingerXInTrack / w)));
       if (hoveredIndex !== dragHoverIndexRef.current) {
@@ -645,7 +656,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         }
       }, 48);
     },
-    [pillX, dragStretch, stopDragStretchAnim, clearDragRelaxTimer, relaxDragStretch]
+    [pillPos, dragStretch, stopDragStretchAnim, clearDragRelaxTimer, relaxDragStretch]
   );
 
   const panResponder = useRef(
@@ -689,13 +700,12 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         if (!Number.isFinite(w) || w <= 0) return;
         const targetIndex = Math.max(
           0,
-          Math.min(BOTTOM_TABS.length - 1, Math.round(currentPillXRef.current / w))
+          Math.min(BOTTOM_TABS.length - 1, Math.round(currentPillPosRef.current))
         );
-        const targetX = targetIndex * w;
         dragHoverIndexRef.current = targetIndex;
         prevIndexRef.current = targetIndex;
-        currentPillXRef.current = targetX;
-        springPillTo(targetX, false, 1);
+        currentPillPosRef.current = targetIndex;
+        springPillTo(targetIndex, false, 1);
         const targetTab = BOTTOM_TABS[targetIndex];
         if (targetTab && onSelectRef.current) {
           onSelectRef.current(targetTab.key);
@@ -715,16 +725,25 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
         const w = slotWRef.current;
         if (!Number.isFinite(w) || w <= 0) return;
         const snapIdx = activeIndexRef.current;
-        const snapX = snapIdx * w;
         dragHoverIndexRef.current = snapIdx;
         prevIndexRef.current = snapIdx;
-        currentPillXRef.current = snapX;
-        springPillTo(snapX, false, 1);
+        currentPillPosRef.current = snapIdx;
+        springPillTo(snapIdx, false, 1);
       },
     })
   ).current;
 
   const safeW = slotW > 0 ? slotW : 1;
+
+  const pillTranslateX = useMemo(
+    () =>
+      pillPos.interpolate({
+        inputRange: [0, BOTTOM_TABS.length - 1],
+        outputRange: [0, (BOTTOM_TABS.length - 1) * safeW],
+        extrapolate: 'clamp',
+      }),
+    [pillPos, safeW]
+  );
 
   const {
     combinedScaleX,
@@ -769,15 +788,15 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
       extrapolate: 'clamp',
     });
     const lensScales = BOTTOM_TABS.map((_, i) =>
-      pillX.interpolate({
-        inputRange: [(i - 1) * safeW, i * safeW, (i + 1) * safeW],
+      pillPos.interpolate({
+        inputRange: [i - 1, i, i + 1],
         outputRange: [1, 1.08, 1],
         extrapolate: 'clamp',
       })
     );
     const activeOpacities = BOTTOM_TABS.map((_, i) =>
-      pillX.interpolate({
-        inputRange: [(i - 1) * safeW, i * safeW, (i + 1) * safeW],
+      pillPos.interpolate({
+        inputRange: [i - 1, i, i + 1],
         outputRange: [0, 1, 0],
         extrapolate: 'clamp',
       })
@@ -789,7 +808,7 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
       tabLensScales: lensScales,
       tabActiveOpacities: activeOpacities,
     };
-  }, [pillX, stretchAnim, dragStretch, liftAnim, safeW]);
+  }, [pillPos, stretchAnim, dragStretch, liftAnim]);
 
   const pillFrostedBase = isLight ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.14)';
 
@@ -820,11 +839,11 @@ export const ClassicBottomBar = React.memo(function ClassicBottomBar({ activeKey
               width: slotW,
               transform: glassOn
                 ? [
-                    { translateX: pillX },
+                    { translateX: pillTranslateX },
                     { scaleX: combinedScaleX },
                     { scaleY: combinedScaleY },
                   ]
-                : [{ translateX: pillX }],
+                : [{ translateX: pillTranslateX }],
             },
           ]}
         >
@@ -1063,7 +1082,7 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     return { core: coreList, deckItems: decks, custom: customList };
   }, [railPages, deckPages]);
 
-  const layoutSig = `${railLabels ? 1 : 0}:${tightH ? 1 : 0}:${core.length}:${deckItems.length}:${custom.length}`;
+  const layoutSig = `${r.orientation}:${railLabels ? 1 : 0}:${tightH ? 1 : 0}:${core.length}:${deckItems.length}:${custom.length}`;
 
   const itemRectsRef = useRef({});
   const pillY = useRef(new Animated.Value(0)).current;
@@ -1103,23 +1122,28 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
   useEffect(() => {
     const sigChanged = prevLayoutSigRef.current !== layoutSig;
     const rect = itemRectsRef.current[activeSideKey];
-
-    if (!rect || !Number.isFinite(rect.y) || !Number.isFinite(rect.height) || rect.height <= 0) {
-      if (sigChanged) {
-        prevLayoutSigRef.current = layoutSig;
-        pillMeasuredRef.current = false;
-        stopSidePillAnims();
-      }
-      setPillReady(false);
-      return;
-    }
+    const hasFreshRect =
+      Boolean(rect) &&
+      rect.sig === layoutSig &&
+      Number.isFinite(rect.y) &&
+      Number.isFinite(rect.height) &&
+      rect.height > 0;
 
     if (sigChanged) {
       prevLayoutSigRef.current = layoutSig;
       pillMeasuredRef.current = false;
+      stopSidePillAnims();
+      stretchAnim.setValue(0);
     }
 
-    setPillH((prev) => (Math.abs(prev - rect.height) > 0.5 ? rect.height : prev));
+    if (!hasFreshRect) {
+      if (!rect || !Number.isFinite(rect.height) || rect.height <= 0) {
+        setPillReady(false);
+      }
+      return;
+    }
+
+    setPillH((prev) => (Math.abs(prev - rect.height) >= 1.5 ? rect.height : prev));
     setPillReady(true);
 
     const pageChanged = prevPageKeyRef.current !== activeSideKey;
@@ -1130,10 +1154,10 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
     if (viewH > 0 && sideScrollRef.current && (rect.y < top || rect.y + rect.height > top + viewH)) {
       const y = Math.max(0, rect.y < top ? rect.y : rect.y + rect.height - viewH + 4);
       sideOffsetRef.current = y;
-      sideScrollRef.current.scrollTo({ y, animated: pageChanged });
+      sideScrollRef.current.scrollTo({ y, animated: pageChanged && !sigChanged });
     }
 
-    if (!pillMeasuredRef.current || !pageChanged) {
+    if (!pillMeasuredRef.current || !pageChanged || sigChanged) {
       pillMeasuredRef.current = true;
       stopSidePillAnims();
       pillY.setValue(rect.y);
@@ -1197,8 +1221,8 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       if (
         !prev ||
         prev.sig !== curSig ||
-        Math.abs(prev.y - y) > 0.5 ||
-        Math.abs(prev.height - height) > 0.5
+        Math.abs(prev.y - y) >= 1.5 ||
+        Math.abs(prev.height - height) >= 1.5
       ) {
         itemRectsRef.current[key] = { y, height, sig: curSig };
         if (key === pageKeyRef.current) {
@@ -1362,8 +1386,11 @@ export const ClassicSidebar = React.memo(function ClassicSidebar({
       <ScrollView
         ref={sideScrollRef}
         onLayout={(e) => {
-          sideViewHRef.current = e.nativeEvent.layout.height;
-          setLayoutTick((t) => t + 1);
+          const nextH = e && e.nativeEvent && e.nativeEvent.layout ? e.nativeEvent.layout.height : 0;
+          if (shouldUpdateLayoutSpan(sideViewHRef.current, nextH, 2, 40)) {
+            sideViewHRef.current = nextH;
+            setLayoutTick((t) => t + 1);
+          }
         }}
         onScroll={(e) => {
           sideOffsetRef.current = e.nativeEvent.contentOffset.y;
@@ -1591,10 +1618,33 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
   const r = useResponsive();
   const builtIn = useMemo(() => categories.filter((c) => !c.custom), [categories]);
   const custom = useMemo(() => categories.filter((c) => c.custom), [categories]);
-  const cols = r.width >= 350 ? 3 : 2;
+  const [hubLayout, setHubLayout] = useState({ w: 0, orientation: r.orientation });
+  const hubWidthRef = useRef({ w: 0, orientation: r.orientation });
+  const windowWidthRef = useRef(r.width);
+  windowWidthRef.current = r.width;
+  const orientationRef = useRef(r.orientation);
+  orientationRef.current = r.orientation;
+
+  const handleHubLayout = useCallback((e) => {
+    const w = e && e.nativeEvent && e.nativeEvent.layout ? Math.round(e.nativeEvent.layout.width) : 0;
+    if (!Number.isFinite(w) || w < 120 || w > windowWidthRef.current + 2) return;
+    const curOrientation = orientationRef.current;
+    const prev = hubWidthRef.current;
+    if (prev.orientation !== curOrientation || shouldUpdateLayoutSpan(prev.w, w, 2, 120)) {
+      const next = { w, orientation: curOrientation };
+      hubWidthRef.current = next;
+      setHubLayout(next);
+    }
+  }, []);
+
+  const effectiveW =
+    hubLayout.orientation === r.orientation && hubLayout.w >= 120
+      ? Math.min(hubLayout.w, r.width)
+      : r.width;
+  const cols = effectiveW >= 350 ? 3 : 2;
   const gap = 12;
   const pad = r.isCompact ? 14 : 16;
-  const cardW = Math.floor((Math.max(r.width, 280) - pad * 2 - gap * (cols - 1)) / cols);
+  const cardW = Math.floor((Math.max(effectiveW, 280) - pad * 2 - gap * (cols - 1)) / cols);
 
   const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
   const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
@@ -1646,6 +1696,7 @@ export const ClassicControlsHub = React.memo(function ClassicControlsHub({
 
   return (
     <ScrollView
+      onLayout={handleHubLayout}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ padding: pad, paddingBottom: r.isPortrait ? 104 : 28 }}
     >

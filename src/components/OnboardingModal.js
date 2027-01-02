@@ -3,6 +3,7 @@ import {
   FlatList,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -14,7 +15,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable } from './Press';
 import { GlassCardSheen, getLiquidGlassBorder } from './LiquidGlass';
 import { useTheme } from '../themes/theme';
-import { useResponsive } from '../utils/responsive';
+import {
+  isStaleOrientationLayout,
+  shouldUpdateLayoutSize,
+  shouldUpdateLayoutSpan,
+  useResponsive,
+} from '../utils/responsive';
 import { setServerUrl, setServerToken } from '../utils/serverUrl';
 import QrScannerModal from './QrScannerModal';
 
@@ -77,10 +83,10 @@ const SLIDES = [
 const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, palette, r, glassOn, isDark, blurTint, paired, onScan }) {
   const isLand = r.isLandscape;
   const cardMaxW = isLand ? Math.min(pageW - 48, 720) : Math.min(pageW - 36, 440);
-  const iconBoxSize = isLand ? (r.isShortLandscape ? 78 : 96) : r.isCompact ? 88 : 104;
+  const iconBoxSize = isLand ? (r.isShortLandscape ? 68 : 96) : r.isCompact ? 88 : 104;
   const iconSize = Math.round(iconBoxSize * 0.46);
-  const titleSize = r.fs(isLand ? 22 : 24, 19, 28);
-  const bodySize = r.fs(isLand ? 14.5 : 15.5, 13.5, 17);
+  const titleSize = r.fs(isLand ? (r.isShortLandscape ? 19.5 : 22) : 24, 18, 28);
+  const bodySize = r.fs(isLand ? (r.isShortLandscape ? 13.5 : 14.5) : 15.5, 13, 17);
   const cardRadius = glassOn ? 24 : 20;
 
   const cardInner = (
@@ -195,6 +201,8 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
             ) : (
               <Pressable
                 onPress={onScan}
+                accessibilityRole="button"
+                accessibilityLabel="Sunucu QR Okut"
                 style={({ pressed }) => [
                   styles.qrBtn,
                   { backgroundColor: palette.accent, opacity: pressed ? 0.86 : 1 },
@@ -215,7 +223,19 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
   );
 
   return (
-    <View style={[styles.slideWrap, { width: pageW, paddingHorizontal: isLand ? 24 : 18 }]}>
+    <ScrollView
+      style={{ width: pageW }}
+      contentContainerStyle={[
+        styles.slideWrap,
+        {
+          paddingHorizontal: isLand ? 24 : 18,
+          paddingVertical: r.isShortLandscape ? 6 : 12,
+        },
+      ]}
+      showsVerticalScrollIndicator={false}
+      bounces={false}
+      nestedScrollEnabled
+    >
       <View
         style={[
           { width: cardMaxW, borderRadius: cardRadius },
@@ -238,8 +258,8 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
               borderColor: glassOn ? undefined : palette.line,
               flexDirection: isLand ? 'row' : 'column',
               alignItems: 'center',
-              paddingHorizontal: isLand ? 24 : 22,
-              paddingVertical: isLand ? (r.isShortLandscape ? 18 : 24) : 28,
+              paddingHorizontal: isLand ? (r.isShortLandscape ? 18 : 24) : 22,
+              paddingVertical: isLand ? (r.isShortLandscape ? 14 : 24) : 28,
               overflow: 'hidden',
             },
             glassOn && getLiquidGlassBorder(isDark),
@@ -269,7 +289,7 @@ const SlideItem = React.memo(function SlideItem({ item, index, total, pageW, pal
           {cardInner}
         </View>
       </View>
-    </View>
+    </ScrollView>
   );
 });
 
@@ -282,6 +302,10 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
   const [index, setIndex] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
   const [paired, setPaired] = useState(false);
+  const [viewport, setViewport] = useState(null);
+  const [carouselW, setCarouselW] = useState(0);
+  const carouselOrientationRef = useRef(r.orientation);
+  const suppressMomentumRef = useRef(false);
   const indexRef = useRef(0);
   indexRef.current = index;
 
@@ -311,28 +335,71 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
     [C, ACCENT, glassOn, isDark]
   );
 
-  const pageW = Math.max(1, r.width - r.insets.left - r.insets.right);
+  const insets = r.edgeInsets;
+  const hasFreshViewport =
+    Boolean(viewport) && !isStaleOrientationLayout(viewport.w, viewport.h, r.isLandscape);
+  const viewW = hasFreshViewport ? viewport.w : r.width;
+  const expectedPageW = Math.max(1, Math.round(viewW - insets.left - insets.right));
+  const hasFreshCarouselW =
+    carouselW > 0 &&
+    carouselOrientationRef.current === r.orientation &&
+    Math.abs(carouselW - expectedPageW) <= 48;
+  const pageW = hasFreshCarouselW ? carouselW : expectedPageW;
+
+  const handleRootLayout = useCallback(
+    (e) => {
+      const { width: lw, height: lh } = e.nativeEvent.layout;
+      if (isStaleOrientationLayout(lw, lh, r.isLandscape)) return;
+      const next = { w: Math.round(lw), h: Math.round(lh) };
+      setViewport((prev) => (shouldUpdateLayoutSize(prev, next) ? next : prev));
+    },
+    [r.isLandscape]
+  );
+
+  const handleCarouselLayout = useCallback(
+    (e) => {
+      const nextW = Math.round(e.nativeEvent.layout.width);
+      if (Math.abs(nextW - expectedPageW) > 64) return;
+      carouselOrientationRef.current = r.orientation;
+      setCarouselW((prev) => (shouldUpdateLayoutSpan(prev, nextW, 1, 100) ? nextW : prev));
+    },
+    [expectedPageW, r.orientation]
+  );
 
   useEffect(() => {
     if (visible) {
       setIndex(0);
       indexRef.current = 0;
-      requestAnimationFrame(() => {
+      suppressMomentumRef.current = true;
+      const raf = requestAnimationFrame(() => {
         if (listRef.current) {
           listRef.current.scrollToOffset({ offset: 0, animated: false });
         }
+        suppressMomentumRef.current = false;
       });
+      return () => cancelAnimationFrame(raf);
     }
+    return undefined;
   }, [visible]);
 
   useEffect(() => {
-    if (!visible || !listRef.current) return;
-    requestAnimationFrame(() => {
+    if (!visible || !listRef.current) return undefined;
+    suppressMomentumRef.current = true;
+    let raf2 = null;
+    const raf1 = requestAnimationFrame(() => {
       if (listRef.current) {
         listRef.current.scrollToOffset({ offset: indexRef.current * pageW, animated: false });
       }
+      raf2 = requestAnimationFrame(() => {
+        suppressMomentumRef.current = false;
+      });
     });
-  }, [pageW, visible]);
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2 !== null) cancelAnimationFrame(raf2);
+      suppressMomentumRef.current = false;
+    };
+  }, [pageW, r.orientation, visible]);
 
   const finish = useCallback(() => {
     setOnboardingCompleted();
@@ -361,6 +428,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
 
   const onMomentumEnd = useCallback(
     (e) => {
+      if (suppressMomentumRef.current) return;
       const x = e.nativeEvent.contentOffset.x;
       const next = Math.max(0, Math.min(SLIDES.length - 1, Math.round(x / pageW)));
       setIndex(next);
@@ -412,10 +480,10 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
   if (!visible) return null;
 
   const isLast = index === SLIDES.length - 1;
-  const padTop = Math.max(r.insets.top, 12);
-  const padBottom = Math.max(r.insets.bottom, 14);
-  const padLeft = r.insets.left;
-  const padRight = r.insets.right;
+  const padTop = Math.max(insets.top, 12);
+  const padBottom = Math.max(insets.bottom, 14);
+  const padLeft = insets.left;
+  const padRight = insets.right;
 
   return (
     <Modal
@@ -427,6 +495,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
       onRequestClose={finish}
     >
       <View
+        onLayout={handleRootLayout}
         style={[
           styles.root,
           {
@@ -483,6 +552,8 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
           <Pressable
             onPress={finish}
             hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Tanıtımı atla"
             style={({ pressed }) => [
               styles.skipBtn,
               glassOn && [
@@ -498,8 +569,9 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
           </Pressable>
         </View>
 
-        <View style={styles.carouselBox}>
+        <View style={styles.carouselBox} onLayout={handleCarouselLayout}>
           <FlatList
+            key={r.orientation}
             ref={listRef}
             data={SLIDES}
             horizontal
@@ -509,6 +581,7 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
             keyExtractor={keyExtractor}
             renderItem={renderItem}
             getItemLayout={getItemLayout}
+            initialScrollIndex={index}
             onMomentumScrollEnd={onMomentumEnd}
             removeClippedSubviews={Platform.OS === 'android'}
             initialNumToRender={2}
@@ -558,6 +631,8 @@ const OnboardingModal = React.memo(function OnboardingModal({ visible, onComplet
 
           <Pressable
             onPress={handleNext}
+            accessibilityRole="button"
+            accessibilityLabel={isLast ? 'Başla' : 'İleri'}
             style={({ pressed }) => [
               glassOn && {
                 borderRadius: 999,
@@ -676,7 +751,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   slideWrap: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },

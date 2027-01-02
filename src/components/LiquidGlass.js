@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -15,6 +15,7 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 import { GLASS, useTheme } from '../themes/theme';
+import { shouldUpdateLayoutSize } from '../utils/responsive';
 
 let NativeGlassView = null;
 let checkLiquidGlassAvailable = null;
@@ -245,12 +246,48 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
   const rawId = useId();
   const uid = useMemo(() => rawId.replace(/[^a-zA-Z0-9_-]/g, ''), [rawId]);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const sizeRef = useRef({ w: 0, h: 0 });
+  const pendingSizeRef = useRef(null);
+  const rafRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      pendingSizeRef.current = null;
+    },
+    []
+  );
 
   const handleLayout = useCallback((e) => {
-    const { width, height } = e.nativeEvent.layout;
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const { width, height } = layout;
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
     const w = Math.round(width);
     const h = Math.round(height);
-    setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    if (w < 4 || h < 4) return;
+    const next = { w, h };
+    if (sizeRef.current.w < 4 || sizeRef.current.h < 4) {
+      sizeRef.current = next;
+      pendingSizeRef.current = null;
+      setSize(next);
+      return;
+    }
+    const baseline = pendingSizeRef.current || sizeRef.current;
+    if (!shouldUpdateLayoutSize(baseline, next, 2)) return;
+    pendingSizeRef.current = next;
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const committed = pendingSizeRef.current;
+      pendingSizeRef.current = null;
+      if (!committed || !shouldUpdateLayoutSize(sizeRef.current, committed, 2)) return;
+      sizeRef.current = committed;
+      setSize(committed);
+    });
   }, []);
 
   const isAccentActive = active === true || (active === undefined && Boolean(accentColor));
@@ -351,9 +388,10 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
     return (
       <Svg
         pointerEvents="none"
-        width={w}
-        height={h}
+        width="100%"
+        height="100%"
         viewBox={`0 0 ${w} ${h}`}
+        preserveAspectRatio="none"
         style={StyleSheet.absoluteFill}
       >
         <Defs>
@@ -565,6 +603,7 @@ export const LiquidGlassOverlay = React.memo(function LiquidGlassOverlay({
   return (
     <View
       pointerEvents="none"
+      collapsable={false}
       onLayout={handleLayout}
       style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }, style]}
     >

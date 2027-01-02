@@ -13,7 +13,7 @@ import * as Haptics from 'expo-haptics';
 import { Pressable } from '../components/Press';
 import { LiquidGlass } from '../components/LiquidGlass';
 import { useTheme, surface } from '../themes/theme';
-import { useResponsive, clamp } from '../utils/responsive';
+import { useResponsive, clamp, shouldUpdateLayoutSize, isStaleOrientationLayout } from '../utils/responsive';
 import { buildApiUrl, fetchJson, withTokenQuery } from '../utils/api';
 
 const SCROLL_TAP_THRESHOLD = 8;
@@ -99,17 +99,25 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   const theme = useTheme();
   const { C, ACCENT, RED, shape, classicUi, isLight } = theme;
   const r = useResponsive();
+  const isPortrait = r.isPortrait;
+  const isLandscape = r.isLandscape;
+  const orientation = r.orientation;
+  const edgeInsets = r.edgeInsets;
   const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
   const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
   const showSheen = glassOn;
 
   const [wsState, setWsState] = useState('idle');
+  const [surfaceSize, setSurfaceSize] = useState({ w: 0, h: 0 });
 
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const hapticsRef = useRef(haptics);
   hapticsRef.current = haptics;
+  const isLandscapeRef = useRef(isLandscape);
+  isLandscapeRef.current = isLandscape;
+  const prevOrientationRef = useRef(orientation);
 
   const wsRef = useRef(null);
   const pingTimerRef = useRef(null);
@@ -538,6 +546,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
     scrolling: false,
     lastDy: 0,
     hapticAcc: 0,
+    cancelled: false,
   });
 
   const scrollCallbacksRef = useRef({});
@@ -557,12 +566,13 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       onPanResponderTerminationRequest: () => false,
       onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: () => {
-        scrollStateRef.current = { scrolling: false, lastDy: 0, hapticAcc: 0 };
+        scrollStateRef.current = { scrolling: false, lastDy: 0, hapticAcc: 0, cancelled: false };
         scrollCallbacksRef.current.animateSpring(scrollScale, 0.97);
         scrollCallbacksRef.current.animateOpacity(scrollGlow, 1, 80);
       },
       onPanResponderMove: (_, gs) => {
         const st = scrollStateRef.current;
+        if (st.cancelled) return;
         if (!st.scrolling && Math.abs(gs.dy) >= SCROLL_TAP_THRESHOLD) {
           st.scrolling = true;
           st.lastDy = gs.dy;
@@ -585,6 +595,12 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       onPanResponderRelease: (_, gs) => {
         const st = scrollStateRef.current;
         scrollCallbacksRef.current.animateSpring(scrollScale, 1);
+        if (st.cancelled) {
+          st.cancelled = false;
+          st.scrolling = false;
+          scrollCallbacksRef.current.animateOpacity(scrollGlow, 0, 100);
+          return;
+        }
         if (!st.scrolling && Math.abs(gs.dy) < SCROLL_TAP_THRESHOLD) {
           scrollCallbacksRef.current.triggerHaptic('click');
           scrollCallbacksRef.current.sendDiscrete({ action: 'click', button: 'middle' });
@@ -596,6 +612,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
         st.scrolling = false;
       },
       onPanResponderTerminate: () => {
+        scrollStateRef.current.cancelled = false;
         scrollStateRef.current.scrolling = false;
         scrollCallbacksRef.current.flushPendingNow();
         scrollCallbacksRef.current.animateSpring(scrollScale, 1);
@@ -617,6 +634,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
     velEma: 0,
     twoFingerActive: false,
     scrollHapticAcc: 0,
+    cancelled: false,
   });
 
   const padCallbacksRef = useRef({});
@@ -630,6 +648,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
   };
 
   const handlePadTouchStart = useCallback((evt) => {
+    if (padStateRef.current.cancelled) return;
     const touches = (evt.nativeEvent && evt.nativeEvent.touches) || [];
     const count = touches.length;
     if (count > padStateRef.current.maxTouches) {
@@ -675,11 +694,13 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
           velEma: 0,
           twoFingerActive: count >= 2,
           scrollHapticAcc: 0,
+          cancelled: false,
         };
         padCallbacksRef.current.animateOpacity(padGlow, 1, 90);
       },
       onPanResponderMove: (evt, gs) => {
         const st = padStateRef.current;
+        if (st.cancelled) return;
         const touches = (evt.nativeEvent && evt.nativeEvent.touches) || [];
         const count = Math.max(touches.length, gs.numberActiveTouches || 1);
         const now = Date.now();
@@ -759,6 +780,12 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
       },
       onPanResponderRelease: () => {
         const st = padStateRef.current;
+        if (st.cancelled) {
+          st.cancelled = false;
+          st.twoFingerActive = false;
+          padCallbacksRef.current.animateOpacity(padGlow, 0, 100);
+          return;
+        }
         const elapsed = Date.now() - st.startTime;
         if (!st.moved && st.travel < PAD_TAP_DIST && elapsed <= PAD_TAP_MS) {
           if (st.maxTouches >= 2) {
@@ -775,6 +802,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
         padCallbacksRef.current.animateOpacity(padGlow, 0, 150);
       },
       onPanResponderTerminate: () => {
+        padStateRef.current.cancelled = false;
         padStateRef.current.twoFingerActive = false;
         padCallbacksRef.current.flushPendingNow();
         padCallbacksRef.current.animateOpacity(padGlow, 0, 150);
@@ -782,15 +810,67 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
     })
   ).current;
 
-  const isShortLand = r.isShortLandscape || (!portrait && r.height <= 430);
+  const cancelActiveGestures = useCallback(() => {
+    releaseAllButtons();
+    clearFlushTimer();
+    pendingMoveRef.current = { dx: 0, dy: 0 };
+    pendingScrollRef.current = 0;
+    scrollStateRef.current = { scrolling: false, lastDy: 0, hapticAcc: 0, cancelled: true };
+    padStateRef.current = {
+      startTime: 0,
+      maxTouches: 0,
+      prevTouchCount: 0,
+      moved: false,
+      travel: 0,
+      lastGsDx: 0,
+      lastGsDy: 0,
+      lastTwoY: 0,
+      lastMoveTime: 0,
+      velEma: 0,
+      twoFingerActive: false,
+      scrollHapticAcc: 0,
+      cancelled: true,
+    };
+    animateSpring(scrollScale, 1);
+    animateOpacity(scrollGlow, 0, 100);
+    animateOpacity(padGlow, 0, 100);
+  }, [releaseAllButtons, clearFlushTimer, animateSpring, animateOpacity, scrollScale, scrollGlow, padGlow]);
+
+  useEffect(() => {
+    if (prevOrientationRef.current === orientation) return;
+    prevOrientationRef.current = orientation;
+    cancelActiveGestures();
+  }, [orientation, cancelActiveGestures]);
+
+  const handleRootLayout = useCallback((e) => {
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Number.isFinite(layout.width) ? Math.round(layout.width) : 0;
+    const nh = Number.isFinite(layout.height) ? Math.round(layout.height) : 0;
+    if (nw <= 0 || nh <= 0) return;
+    if (isStaleOrientationLayout(nw, nh, isLandscapeRef.current)) return;
+    const next = { w: nw, h: nh };
+    setSurfaceSize((prev) => (shouldUpdateLayoutSize(prev, next, 1) ? next : prev));
+  }, []);
+
+  const isShortLand = r.isShortLandscape;
+  const usableW = Math.max(240, Math.round(r.width - edgeInsets.left - edgeInsets.right));
+  const usableH = Math.max(200, Math.round(r.height - edgeInsets.top - edgeInsets.bottom));
+  const hasValidSurface =
+    surfaceSize.w > 0 &&
+    surfaceSize.h > 0 &&
+    !isStaleOrientationLayout(surfaceSize.w, surfaceSize.h, isLandscape);
+  const layoutW = hasValidSurface ? Math.min(surfaceSize.w, usableW) : usableW;
+  const layoutH = hasValidSurface ? Math.min(surfaceSize.h, usableH) : usableH;
+
   const padH = r.isCompact ? 12 : 16;
   const controlGap = isShortLand ? 8 : 10;
-  const controlRowH = portrait
-    ? clamp(Math.round(r.height * 0.12), 74, 104)
-    : clamp(Math.round(r.height * 0.21), 58, 84);
-  const scrollStripW = portrait
-    ? clamp(Math.round(r.width * 0.165), 54, 72)
-    : clamp(Math.round(r.width * 0.1), 54, 74);
+  const controlRowH = isPortrait
+    ? clamp(Math.round(layoutH * 0.12), 74, 104)
+    : clamp(Math.round(layoutH * 0.21), 58, 84);
+  const scrollStripW = isPortrait
+    ? clamp(Math.round(layoutW * 0.165), 54, 72)
+    : clamp(Math.round(layoutW * 0.1), 54, 74);
   const btnRadius = classicUi ? 18 : Math.min(shape.tile || 16, 20);
   const stripRadius = classicUi ? 16 : Math.min(shape.tile || 14, 18);
   const padRadius = classicUi ? 22 : Math.min(shape.card || 20, 24);
@@ -1058,6 +1138,7 @@ const TouchpadScreen = React.memo(function TouchpadScreen({
 
   return (
     <View
+      onLayout={handleRootLayout}
       style={[
         ts.root,
         {

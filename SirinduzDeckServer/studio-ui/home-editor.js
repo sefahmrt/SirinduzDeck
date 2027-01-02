@@ -29,6 +29,7 @@
     { id: 'network', label: 'Ağ', icon: '🌐', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
     { id: 'storage', label: 'Depolama', icon: '💿', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
     { id: 'battery', label: 'Pil', icon: '🔋', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1'] },
+    { id: 'batteryHub', label: 'Pil Merkezi', icon: '🔌', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '1x2', '2x2', '3x2', '4x1', '4x2'] },
     { id: 'procs', label: 'İşlemler', icon: '📋', w: 2, h: 2, sizes: ['0.5x0.5', '2x1', '2x2', '3x2'] },
     { id: 'volume', label: 'Ses', icon: '🔊', w: 2, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2'] },
     { id: 'power', label: 'Güç', icon: '⏻', w: 1, h: 1, sizes: ['0.5x0.5', '1x1', '2x1', '2x2', '4x1'] },
@@ -212,6 +213,48 @@
     el.btnSave.disabled = !isDeviceConnected();
   }
 
+  const DEFAULT_BATTERY_HUB = {
+    refreshIntervalSec: 20,
+    displayMode: 'both',
+    showPhone: true,
+    showUnavailable: true,
+    showRemainingTime: true,
+    maxDevices: 4,
+    devicePrefs: {}
+  };
+
+  function ensureBatteryHub(l) {
+    if (!l || typeof l !== 'object') return null;
+    const prev = l.batteryHub && typeof l.batteryHub === 'object' && !Array.isArray(l.batteryHub)
+      ? l.batteryHub
+      : {};
+    const preservedPrefs = prev.devicePrefs && typeof prev.devicePrefs === 'object' && !Array.isArray(prev.devicePrefs)
+      ? prev.devicePrefs
+      : {};
+    const intervalRaw = Number(prev.refreshIntervalSec);
+    const refreshIntervalSec = Number.isFinite(intervalRaw)
+      ? clamp(Math.round(intervalRaw), 5, 600)
+      : DEFAULT_BATTERY_HUB.refreshIntervalSec;
+    const displayMode = ['both', 'percent', 'bar'].includes(prev.displayMode)
+      ? prev.displayMode
+      : DEFAULT_BATTERY_HUB.displayMode;
+    const maxRaw = Number(prev.maxDevices);
+    const maxDevices = Number.isFinite(maxRaw)
+      ? clamp(Math.round(maxRaw), 1, 12)
+      : DEFAULT_BATTERY_HUB.maxDevices;
+    l.batteryHub = {
+      ...prev,
+      refreshIntervalSec,
+      displayMode,
+      showPhone: typeof prev.showPhone === 'boolean' ? prev.showPhone : DEFAULT_BATTERY_HUB.showPhone,
+      showUnavailable: typeof prev.showUnavailable === 'boolean' ? prev.showUnavailable : DEFAULT_BATTERY_HUB.showUnavailable,
+      showRemainingTime: typeof prev.showRemainingTime === 'boolean' ? prev.showRemainingTime : DEFAULT_BATTERY_HUB.showRemainingTime,
+      maxDevices,
+      devicePrefs: preservedPrefs
+    };
+    return l.batteryHub;
+  }
+
   function ensureLayout() {
     if (!state.profile || typeof state.profile !== 'object') return null;
     if (!state.profile.layout || typeof state.profile.layout !== 'object') state.profile.layout = {};
@@ -225,6 +268,7 @@
     if (!l.shortcutsMap || typeof l.shortcutsMap !== 'object') l.shortcutsMap = {};
     if (!l.pageItems || typeof l.pageItems !== 'object') l.pageItems = {};
     if (!Array.isArray(l.customTabs)) l.customTabs = [];
+    ensureBatteryHub(l);
     return l;
   }
 
@@ -655,6 +699,110 @@
       el.deviceMeta.textContent = [state.device.platform, scr ? scr.width + 'x' + scr.height : '', cols + ' sütun'].filter(Boolean).join(' • ');
     }
     const enabled = isDeviceConnected();
+    if (id === 'batteryHub') {
+      const bh = ensureBatteryHub(l);
+      const sec = document.createElement('div');
+      sec.className = 'insp-section';
+
+      const sub = document.createElement('div');
+      sub.className = 'insp-subtitle';
+      sub.textContent = 'Pil Merkezi Ayarları';
+      sec.appendChild(sub);
+
+      const addBhField = (labelText, node) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'field';
+        const lbl = document.createElement('label');
+        lbl.textContent = labelText;
+        wrap.append(lbl, node);
+        sec.appendChild(wrap);
+      };
+
+      const intervalIn = document.createElement('input');
+      intervalIn.type = 'number';
+      intervalIn.min = '5';
+      intervalIn.max = '600';
+      intervalIn.step = '5';
+      intervalIn.className = 'input';
+      intervalIn.value = String(bh.refreshIntervalSec);
+      intervalIn.onchange = () => {
+        const raw = Number(intervalIn.value);
+        const next = Number.isFinite(raw) ? clamp(Math.round(raw), 5, 600) : DEFAULT_BATTERY_HUB.refreshIntervalSec;
+        bh.refreshIntervalSec = next;
+        intervalIn.value = String(next);
+        setDirty(true);
+      };
+      addBhField('Yenileme Aralığı (sn)', intervalIn);
+
+      const modeSel = document.createElement('select');
+      modeSel.className = 'select';
+      [
+        ['both', 'Yüzde ve Çubuk'],
+        ['percent', 'Sadece Yüzde'],
+        ['bar', 'Sadece Çubuk']
+      ].forEach(([val, txt]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        modeSel.appendChild(opt);
+      });
+      modeSel.value = bh.displayMode;
+      modeSel.onchange = () => {
+        bh.displayMode = ['both', 'percent', 'bar'].includes(modeSel.value) ? modeSel.value : 'both';
+        setDirty(true);
+        renderCanvas();
+      };
+      addBhField('Görünüm Modu', modeSel);
+
+      const maxIn = document.createElement('input');
+      maxIn.type = 'number';
+      maxIn.min = '1';
+      maxIn.max = '12';
+      maxIn.step = '1';
+      maxIn.className = 'input';
+      maxIn.value = String(bh.maxDevices);
+      maxIn.onchange = () => {
+        const raw = Number(maxIn.value);
+        const next = Number.isFinite(raw) ? clamp(Math.round(raw), 1, 12) : DEFAULT_BATTERY_HUB.maxDevices;
+        bh.maxDevices = next;
+        maxIn.value = String(next);
+        setDirty(true);
+        renderCanvas();
+      };
+      addBhField('Maks. Cihaz Sayısı', maxIn);
+
+      [
+        ['showPhone', 'Telefon Pilini Göster'],
+        ['showUnavailable', 'Çevrimdışı Cihazları Göster'],
+        ['showRemainingTime', 'Kalan Süreyi Göster']
+      ].forEach(([key, txt]) => {
+        const row = document.createElement('label');
+        row.className = 'toggle-row';
+        const span = document.createElement('span');
+        span.textContent = txt;
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = Boolean(bh[key]);
+        chk.onchange = () => {
+          bh[key] = chk.checked;
+          setDirty(true);
+          renderCanvas();
+        };
+        row.append(span, chk);
+        sec.appendChild(row);
+      });
+
+      const prefsCount = Object.keys(bh.devicePrefs || {}).length;
+      const note = document.createElement('div');
+      note.className = 'insp-note';
+      note.textContent = prefsCount > 0
+        ? prefsCount + ' cihaz tercihi (takma ad/gizli) kayıtta korunuyor.'
+        : 'Kayıtlı cihaz tercihleri (takma ad/gizli) kayıtta korunur.';
+      sec.appendChild(note);
+
+      el.inspector.appendChild(sec);
+    }
+
     const auto = isAutoArrange();
     el.btnAdd.disabled = !enabled;
     el.btnAutoArrange.disabled = !enabled;
@@ -704,6 +852,111 @@
     board.appendChild(ghost);
   }
 
+  function getBatterySvg(pct, color, unavailable) {
+    const stroke = unavailable ? 'rgba(155,163,180,0.55)' : color;
+    const fillW = unavailable ? 0 : Math.max(1, Math.round((clamp(pct, 0, 100) / 100) * 12));
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+      + '<rect x="2" y="7" width="16" height="10" rx="2.5"></rect>'
+      + '<line x1="21" y1="10" x2="21" y2="14"></line>'
+      + (unavailable ? '' : '<rect x="4" y="9" width="' + fillW + '" height="6" rx="1" fill="' + stroke + '" stroke="none"></rect>')
+      + '</svg>';
+  }
+
+  function buildBatteryHubPreview(rect, bh, accentColor) {
+    const isMini = rect.w <= 0.5 && rect.h <= 0.5;
+    if (isMini) {
+      const wrap = document.createElement('div');
+      wrap.className = 'bh-mini-wrap';
+      const ico = document.createElement('div');
+      ico.className = 'bh-ico';
+      ico.innerHTML = getBatterySvg(82, '#30D158', false);
+      wrap.appendChild(ico);
+      if (bh.displayMode !== 'bar') {
+        const pct = document.createElement('div');
+        pct.className = 'bh-pct';
+        pct.textContent = '82%';
+        wrap.appendChild(pct);
+      }
+      return wrap;
+    }
+
+    const pool = [];
+    if (bh.showPhone) pool.push({ name: 'Telefon', pct: 84, color: '#30D158', time: 'Şarj oluyor', off: false });
+    pool.push({ name: 'Kulaklık', pct: 62, color: accentColor || '#3B82F6', time: '4s 20d', off: false });
+    pool.push({ name: 'Fare', pct: 38, color: '#F59E0B', time: '1s 45d', off: false });
+    if (bh.showUnavailable) pool.push({ name: 'Gamepad', pct: 0, color: '#747D91', time: 'Çevrimdışı', off: true });
+    pool.push({ name: 'Klavye', pct: 91, color: '#30D158', time: '6s 10d', off: false });
+    pool.push({ name: 'Saat', pct: 24, color: '#FF453A', time: '55d', off: false });
+
+    const is1x1 = rect.w <= 1 && rect.h <= 1;
+    const capacity = is1x1 ? 2 : (rect.w >= 4 ? (rect.h >= 2 ? 8 : 4) : (rect.w >= 3 ? 6 : (rect.h >= 2 ? 4 : 2)));
+    const count = Math.max(1, Math.min(bh.maxDevices, capacity, pool.length));
+    const items = pool.slice(0, count);
+
+    let cols = 1;
+    if (rect.w >= 4) cols = Math.min(4, count);
+    else if (rect.w >= 3) cols = Math.min(3, count);
+    else if (rect.w >= 2) cols = count <= 1 ? 1 : 2;
+    const rows = Math.max(1, Math.ceil(count / cols));
+
+    const grid = document.createElement('div');
+    grid.className = 'bh-grid';
+    grid.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+    grid.style.gridTemplateRows = 'repeat(' + rows + ', minmax(0, 1fr))';
+
+    const showBar = bh.displayMode === 'both' || bh.displayMode === 'bar';
+    const showPct = bh.displayMode === 'both' || bh.displayMode === 'percent';
+    const showTime = bh.showRemainingTime && !is1x1;
+
+    items.forEach((dev) => {
+      const tile = document.createElement('div');
+      tile.className = 'bh-tile' + (dev.off ? ' is-off' : '');
+
+      const top = document.createElement('div');
+      top.className = 'bh-row';
+      const left = document.createElement('div');
+      left.className = 'bh-left';
+      const ico = document.createElement('div');
+      ico.className = 'bh-ico';
+      ico.innerHTML = getBatterySvg(dev.pct, dev.color, dev.off);
+      const name = document.createElement('div');
+      name.className = 'bh-name';
+      name.textContent = dev.name;
+      left.append(ico, name);
+      top.appendChild(left);
+
+      if (showPct) {
+        const pct = document.createElement('div');
+        pct.className = 'bh-pct';
+        pct.textContent = dev.off ? '—' : dev.pct + '%';
+        top.appendChild(pct);
+      }
+      tile.appendChild(top);
+
+      if (showBar) {
+        const bar = document.createElement('div');
+        bar.className = 'bh-bar';
+        const fill = document.createElement('div');
+        fill.className = 'bh-fill';
+        fill.style.width = (dev.off ? 0 : dev.pct) + '%';
+        fill.style.background = dev.color;
+        bar.appendChild(fill);
+        tile.appendChild(bar);
+      }
+
+      if (showTime) {
+        const tm = document.createElement('div');
+        tm.className = 'bh-time';
+        tm.textContent = dev.time;
+        tile.appendChild(tm);
+      }
+
+      grid.appendChild(tile);
+    });
+
+    return grid;
+  }
+
   function renderCanvas() {
     el.canvasWrap.innerHTML = '';
     updateLockOverlay();
@@ -741,43 +994,23 @@
     lines.style.backgroundSize = `${cellPx}px ${cellPx}px, ${cellPx}px ${cellPx}px, ${cellPx * 0.5}px ${cellPx * 0.5}px, ${cellPx * 0.5}px ${cellPx * 0.5}px`;
     board.appendChild(lines);
 
+    const l = ensureLayout();
+    const bh = l ? ensureBatteryHub(l) : DEFAULT_BATTERY_HUB;
+
     const ids = getActiveIds();
     ids.forEach((id) => {
       const r = slots[id] || getWidgetRect(id);
       const meta = getWidgetMeta(id);
       const isMini = r.w <= 0.5 && r.h <= 0.5;
+      const isBh = id === 'batteryHub';
       const card = document.createElement('div');
-      card.className = 'widget-card' + (isMini ? ' mini' : '') + (state.selectedId === id ? ' selected' : '');
+      card.className = 'widget-card' + (isBh ? ' bh-card' : '') + (isMini ? ' mini' : '') + (state.selectedId === id ? ' selected' : '');
       card.dataset.id = id;
       card.style.left = r.x * cellPx + gap + 'px';
       card.style.top = r.y * cellPx + gap + 'px';
       card.style.width = r.w * cellPx - gap * 2 + 'px';
       card.style.height = r.h * cellPx - gap * 2 + 'px';
 
-      const accent = document.createElement('div');
-      accent.className = 'widget-accent';
-      accent.style.background = meta.color;
-
-      const head = document.createElement('div');
-      head.className = 'widget-head';
-      const iconBox = document.createElement('div');
-      iconBox.className = 'widget-icon';
-      if (meta.customIcon) {
-        const img = document.createElement('img');
-        img.src = meta.customIcon.startsWith('data:') ? meta.customIcon : 'data:image/png;base64,' + meta.customIcon;
-        iconBox.appendChild(img);
-      } else {
-        iconBox.textContent = meta.icon;
-      }
-      const title = document.createElement('div');
-      title.className = 'widget-title';
-      title.textContent = meta.label;
-      head.append(iconBox, title);
-
-      const foot = document.createElement('div');
-      foot.className = 'widget-foot';
-      const typeSpan = document.createElement('span');
-      typeSpan.textContent = meta.typeLabel;
       const sizeBtn = document.createElement('button');
       sizeBtn.type = 'button';
       sizeBtn.className = 'size-pill-btn';
@@ -789,7 +1022,6 @@
         state.selectedId = id;
         cycleWidgetSize(id);
       };
-      foot.append(typeSpan, sizeBtn);
 
       const handle = document.createElement('div');
       handle.className = 'resize-handle';
@@ -801,7 +1033,37 @@
         startDrag(e, id, 'move');
       };
 
-      card.append(accent, head, foot, handle);
+      if (isBh) {
+        card.append(buildBatteryHubPreview(r, bh, meta.color), sizeBtn, handle);
+      } else {
+        const accent = document.createElement('div');
+        accent.className = 'widget-accent';
+        accent.style.background = meta.color;
+
+        const head = document.createElement('div');
+        head.className = 'widget-head';
+        const iconBox = document.createElement('div');
+        iconBox.className = 'widget-icon';
+        if (meta.customIcon) {
+          const img = document.createElement('img');
+          img.src = meta.customIcon.startsWith('data:') ? meta.customIcon : 'data:image/png;base64,' + meta.customIcon;
+          iconBox.appendChild(img);
+        } else {
+          iconBox.textContent = meta.icon;
+        }
+        const title = document.createElement('div');
+        title.className = 'widget-title';
+        title.textContent = meta.label;
+        head.append(iconBox, title);
+
+        const foot = document.createElement('div');
+        foot.className = 'widget-foot';
+        const typeSpan = document.createElement('span');
+        typeSpan.textContent = meta.typeLabel;
+        foot.append(typeSpan, sizeBtn);
+
+        card.append(accent, head, foot, handle);
+      }
       board.appendChild(card);
     });
 
@@ -1223,6 +1485,110 @@
       }
     }
 
+    if (id === 'batteryHub') {
+      const bh = ensureBatteryHub(l);
+      const sec = document.createElement('div');
+      sec.className = 'insp-section';
+
+      const sub = document.createElement('div');
+      sub.className = 'insp-subtitle';
+      sub.textContent = 'Pil Merkezi Ayarları';
+      sec.appendChild(sub);
+
+      const addBhField = (labelText, node) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'field';
+        const lbl = document.createElement('label');
+        lbl.textContent = labelText;
+        wrap.append(lbl, node);
+        sec.appendChild(wrap);
+      };
+
+      const intervalIn = document.createElement('input');
+      intervalIn.type = 'number';
+      intervalIn.min = '5';
+      intervalIn.max = '600';
+      intervalIn.step = '5';
+      intervalIn.className = 'input';
+      intervalIn.value = String(bh.refreshIntervalSec);
+      intervalIn.onchange = () => {
+        const raw = Number(intervalIn.value);
+        const next = Number.isFinite(raw) ? clamp(Math.round(raw), 5, 600) : DEFAULT_BATTERY_HUB.refreshIntervalSec;
+        bh.refreshIntervalSec = next;
+        intervalIn.value = String(next);
+        setDirty(true);
+      };
+      addBhField('Yenileme Aralığı (sn)', intervalIn);
+
+      const modeSel = document.createElement('select');
+      modeSel.className = 'select';
+      [
+        ['both', 'Yüzde ve Çubuk'],
+        ['percent', 'Sadece Yüzde'],
+        ['bar', 'Sadece Çubuk']
+      ].forEach(([val, txt]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        modeSel.appendChild(opt);
+      });
+      modeSel.value = bh.displayMode;
+      modeSel.onchange = () => {
+        bh.displayMode = ['both', 'percent', 'bar'].includes(modeSel.value) ? modeSel.value : 'both';
+        setDirty(true);
+        renderCanvas();
+      };
+      addBhField('Görünüm Modu', modeSel);
+
+      const maxIn = document.createElement('input');
+      maxIn.type = 'number';
+      maxIn.min = '1';
+      maxIn.max = '12';
+      maxIn.step = '1';
+      maxIn.className = 'input';
+      maxIn.value = String(bh.maxDevices);
+      maxIn.onchange = () => {
+        const raw = Number(maxIn.value);
+        const next = Number.isFinite(raw) ? clamp(Math.round(raw), 1, 12) : DEFAULT_BATTERY_HUB.maxDevices;
+        bh.maxDevices = next;
+        maxIn.value = String(next);
+        setDirty(true);
+        renderCanvas();
+      };
+      addBhField('Maks. Cihaz Sayısı', maxIn);
+
+      [
+        ['showPhone', 'Telefon Pilini Göster'],
+        ['showUnavailable', 'Çevrimdışı Cihazları Göster'],
+        ['showRemainingTime', 'Kalan Süreyi Göster']
+      ].forEach(([key, txt]) => {
+        const row = document.createElement('label');
+        row.className = 'toggle-row';
+        const span = document.createElement('span');
+        span.textContent = txt;
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = Boolean(bh[key]);
+        chk.onchange = () => {
+          bh[key] = chk.checked;
+          setDirty(true);
+          renderCanvas();
+        };
+        row.append(span, chk);
+        sec.appendChild(row);
+      });
+
+      const prefsCount = Object.keys(bh.devicePrefs || {}).length;
+      const note = document.createElement('div');
+      note.className = 'insp-note';
+      note.textContent = prefsCount > 0
+        ? prefsCount + ' cihaz tercihi (takma ad/gizli) kayıtta korunuyor.'
+        : 'Kayıtlı cihaz tercihleri (takma ad/gizli) kayıtta korunur.';
+      sec.appendChild(note);
+
+      el.inspector.appendChild(sec);
+    }
+
     const auto = isAutoArrange();
     const posGrid = document.createElement('div');
     posGrid.className = 'grid-2';
@@ -1280,6 +1646,10 @@
       if (sc) sc.color = val;
       else l.widgetMeta[id].color = val;
       setDirty(true);
+      if (id === 'batteryHub') {
+        renderCanvas();
+        return;
+      }
       const card = getCardEl(getBoardEl(), id);
       if (card) {
         const acc = card.querySelector('.widget-accent');
@@ -1377,6 +1747,8 @@
 
   function saveProfile() {
     if (!isDeviceConnected()) return;
+    const l = ensureLayout();
+    if (l) ensureBatteryHub(l);
     const { slots } = resolveActiveLayout();
     snapshotOrientationPositions(slots);
     const requestId = uid('save');

@@ -11,9 +11,410 @@ import { SpiderTexture } from '../themes/SpiderBackground';
 import { SkinTexture, isKit } from '../themes/SkinKit';
 import { WIDGET_MAP, CLOCK_STYLES, WORLD_CITIES, sizeOf, isShortcutWidget, widgetDef } from '../data/settings';
 import { METRICS, METRIC_MAP } from '../data/metrics';
-import { useResponsive } from '../utils/responsive';
-import { getCachedMacros, subscribeMacros } from '../utils/api';
+import { useResponsive, scaleFonts, shouldUpdateLayoutSize } from '../utils/responsive';
+import {
+  getCachedBattery,
+  getCachedMacros,
+  subscribeBattery,
+  subscribeLocalPhoneBattery,
+  subscribeMacros,
+} from '../utils/api';
+import { BatteryHub, BatteryDeviceGlyph } from './widgets';
 import IconImagePicker from './IconImagePicker';
+
+export const BATTERY_HUB_WIDGET_ID = 'batteryHub';
+
+export const BATTERY_HUB_DEFAULT_CONFIG = {
+  refreshIntervalSec: 20,
+  displayMode: 'both',
+  barStyle: 'line',
+  showPhone: true,
+  showUnavailable: true,
+  showRemainingTime: true,
+  maxDevices: 4,
+  devicePrefs: {},
+};
+
+const BATTERY_REFRESH_PRESETS = [
+  { sec: 10, label: '10 sn' },
+  { sec: 30, label: '30 sn' },
+  { sec: 60, label: '1 dk' },
+  { sec: 120, label: '2 dk' },
+  { sec: 300, label: '5 dk' },
+];
+
+const BATTERY_DISPLAY_MODES = [
+  { id: 'both', label: 'Tam' },
+  { id: 'percent', label: 'Sadece Yüzde' },
+  { id: 'bar', label: 'Dolum Çubuğu' },
+];
+
+const BATTERY_BAR_STYLES = [
+  { id: 'line', label: 'Düz Yatay Çizgi' },
+  { id: 'ring', label: 'Dairesel Çember' },
+];
+
+function clampLowThreshold(val) {
+  const hasVal = val !== null && val !== undefined && val !== '';
+  const n = hasVal ? Number(val) : NaN;
+  return Number.isFinite(n) ? Math.max(1, Math.min(99, Math.round(n))) : 20;
+}
+
+const BatteryThresholdControl = React.memo(function BatteryThresholdControl({
+  value,
+  deviceName,
+  onChange,
+  glassOn,
+  isDark,
+  C,
+  textColor,
+  subColor,
+}) {
+  const safeVal = clampLowThreshold(value);
+  const [draft, setDraft] = useState(String(safeVal));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) setDraft(String(safeVal));
+  }, [safeVal, focused]);
+
+  const step = (delta) => {
+    const next = clampLowThreshold(safeVal + delta);
+    setDraft(String(next));
+    onChange(next);
+  };
+
+  const handleChangeText = (txt) => {
+    const digits = txt.replace(/[^0-9]/g, '').slice(0, 2);
+    setDraft(digits);
+    if (digits.length > 0) {
+      const parsed = Number(digits);
+      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 99) {
+        onChange(Math.round(parsed));
+      }
+    }
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    const next = clampLowThreshold(draft);
+    setDraft(String(next));
+    if (next !== safeVal) onChange(next);
+  };
+
+  const btnBg = glassOn
+    ? isDark
+      ? 'rgba(255,255,255,0.10)'
+      : 'rgba(15,23,42,0.08)'
+    : C.key;
+  const inputBg = glassOn
+    ? isDark
+      ? 'rgba(6,10,18,0.44)'
+      : 'rgba(255,255,255,0.74)'
+    : C.key;
+  const borderCol = glassOn
+    ? isDark
+      ? 'rgba(255,255,255,0.14)'
+      : 'rgba(15,23,42,0.10)'
+    : C.hairline || C.line;
+
+  return (
+    <View style={es.deviceThresholdRow}>
+      <Text style={[es.deviceThresholdLabel, { color: subColor }]} numberOfLines={1}>
+        Kırmızı eşik
+      </Text>
+      <View style={es.thresholdStepper}>
+        <Pressable
+          onPress={() => step(-1)}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={`${deviceName} kırmızı eşiği azalt`}
+          style={[es.thresholdBtn, { backgroundColor: btnBg, borderColor: borderCol }]}
+        >
+          <Ionicons name="remove" size={14} color={textColor} />
+        </Pressable>
+        <View style={[es.thresholdInputWrap, { backgroundColor: inputBg, borderColor: borderCol }]}>
+          <TextInput
+            value={draft}
+            onFocus={() => setFocused(true)}
+            onBlur={handleBlur}
+            onChangeText={handleChangeText}
+            keyboardType="number-pad"
+            maxLength={2}
+            selectTextOnFocus
+            accessibilityLabel={`${deviceName} kırmızı eşik yüzdesi`}
+            style={[es.thresholdInput, { color: textColor }]}
+          />
+          <Text style={[es.thresholdPct, { color: subColor }]}>%</Text>
+        </View>
+        <Pressable
+          onPress={() => step(1)}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={`${deviceName} kırmızı eşiği artır`}
+          style={[es.thresholdBtn, { backgroundColor: btnBg, borderColor: borderCol }]}
+        >
+          <Ionicons name="add" size={14} color={textColor} />
+        </Pressable>
+      </View>
+    </View>
+  );
+});
+
+let editorBatteryState = { battery: null, localBattery: null, hasBridge: false };
+const editorBatteryListeners = new Set();
+
+export function setWidgetEditorBatteryLive(battery, localBattery) {
+  if (
+    editorBatteryState.hasBridge &&
+    editorBatteryState.battery === battery &&
+    editorBatteryState.localBattery === localBattery
+  ) {
+    return;
+  }
+  editorBatteryState = { battery, localBattery, hasBridge: true };
+  editorBatteryListeners.forEach((fn) => {
+    try {
+      fn(editorBatteryState);
+    } catch (_e) {}
+  });
+}
+
+function useEditorLiveBattery(propBattery, propLocalBattery) {
+  const [bridge, setBridge] = useState(() => editorBatteryState);
+  const [fallbackBattery, setFallbackBattery] = useState(() => getCachedBattery());
+  const [fallbackLocal, setFallbackLocal] = useState({ supported: false, level: null, charging: false });
+
+  useEffect(() => {
+    setBridge(editorBatteryState);
+    const onChange = (next) => setBridge(next);
+    editorBatteryListeners.add(onChange);
+    return () => editorBatteryListeners.delete(onChange);
+  }, []);
+
+  useEffect(() => {
+    if (propBattery !== undefined || bridge.hasBridge) return undefined;
+    return subscribeBattery(setFallbackBattery);
+  }, [propBattery, bridge.hasBridge]);
+
+  useEffect(() => {
+    if (propLocalBattery !== undefined || bridge.hasBridge) return undefined;
+    return subscribeLocalPhoneBattery(setFallbackLocal);
+  }, [propLocalBattery, bridge.hasBridge]);
+
+  const resolvedBattery =
+    propBattery !== undefined ? propBattery : bridge.hasBridge ? bridge.battery : fallbackBattery;
+  const resolvedLocal =
+    propLocalBattery !== undefined ? propLocalBattery : bridge.hasBridge ? bridge.localBattery : fallbackLocal;
+
+  return { liveBattery: resolvedBattery, liveLocalBattery: resolvedLocal };
+}
+
+export const BATTERY_HUB_WIDGET_DEF = {
+  id: BATTERY_HUB_WIDGET_ID,
+  title: 'Pil Merkezi',
+  description: 'PC, telefon ve bağlı Bluetooth cihazlarının pil durumunu tek Bento kartında izleyin.',
+  icon: 'battery-charging-outline',
+  w: 2,
+  h: 1,
+  defaultSize: '2x1',
+  sizes: ['0.5x0.5', '1x1', '2x1', '1x2', '2x2', '3x2', '4x1', '4x2'],
+  group: 'PC',
+  extra: true,
+  defaultConfig: BATTERY_HUB_DEFAULT_CONFIG,
+};
+
+export function isBatteryHubWidget(id) {
+  return id === 'batteryHub' || id === 'battery_hub';
+}
+
+function resolveWidgetDef(id) {
+  const fromMap = widgetDef(id);
+  if (fromMap) {
+    if (isBatteryHubWidget(id)) {
+      return {
+        ...BATTERY_HUB_WIDGET_DEF,
+        ...fromMap,
+        description: fromMap.description || BATTERY_HUB_WIDGET_DEF.description,
+        defaultSize: fromMap.defaultSize || `${fromMap.w}x${fromMap.h}`,
+        defaultConfig: fromMap.defaultConfig || BATTERY_HUB_DEFAULT_CONFIG,
+      };
+    }
+    return fromMap;
+  }
+  if (isBatteryHubWidget(id)) return BATTERY_HUB_WIDGET_DEF;
+  return null;
+}
+
+const HOME_GRID_GAP = 12;
+const HOME_GRID_PAD = 14;
+
+function computeHomeWidgetRect(sizeStr, r) {
+  const parts = String(sizeStr || '2x1').split('x').map(Number);
+  const sw = Number.isFinite(parts[0]) && parts[0] > 0 ? parts[0] : 2;
+  const sh = Number.isFinite(parts[1]) && parts[1] > 0 ? parts[1] : 1;
+  const isLand = Boolean(r && r.isLandscape);
+  const insets = (r && r.edgeInsets) || { top: 0, bottom: 0, left: 0, right: 0 };
+  const containerWidth = Math.max(0, Math.round(((r && r.width) || 390) - insets.left - insets.right));
+  const containerHeight = Math.max(0, Math.round(((r && r.height) || 844) - insets.top - insets.bottom));
+  const topPad = isLand ? HOME_GRID_PAD : HOME_GRID_PAD + 22;
+  const totalHalfCols = isLand
+    ? containerWidth >= 1180
+      ? 12
+      : containerWidth >= 900
+        ? 10
+        : containerWidth >= 560
+          ? 8
+          : 6
+    : containerWidth >= 760
+      ? 8
+      : containerWidth >= 520
+        ? 6
+        : 4;
+  const usableWidth = Math.max(120, containerWidth - HOME_GRID_PAD * 2);
+  const usableHeight = Math.max(120, containerHeight - topPad - HOME_GRID_PAD);
+  const halfCellW = (usableWidth - (totalHalfCols - 1) * HOME_GRID_GAP) / totalHalfCols;
+  const fitHalfH = usableHeight > 140 ? (usableHeight - 3 * HOME_GRID_GAP) / 4 : halfCellW;
+  const halfCellH = isLand ? Math.min(halfCellW, Math.max(halfCellW * 0.78, fitHalfH)) : halfCellW;
+  const gw = Math.min(totalHalfCols, Math.max(1, Math.round(sw * 2)));
+  const gh = Math.max(1, Math.round(sh * 2));
+  return {
+    trueW: gw * halfCellW + (gw - 1) * HOME_GRID_GAP,
+    trueH: gh * halfCellH + (gh - 1) * HOME_GRID_GAP,
+    wUnits: gw / 2,
+    hUnits: gh / 2,
+  };
+}
+
+function buildPreviewStyles(C, shape, uiScale) {
+  const f = fontOf(shape);
+  const text = (o) => ({ ...o, ...f });
+  return StyleSheet.create(scaleFonts({
+    center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    rowC: { flexDirection: 'row', alignItems: 'center' },
+    bigNum: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.6, includeFontPadding: false }),
+    num: text({ color: C.title, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: -0.3, includeFontPadding: false }),
+    kicker: text({ color: C.artist, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.9 }),
+    subText: text({ color: C.sub, fontSize: 12.5, fontWeight: '500', fontVariant: ['tabular-nums'] }),
+    tinyText: text({ color: C.artist, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'] }),
+    tinyLabel: text({ color: C.artist, fontSize: 10, fontWeight: '600', marginTop: 4, textAlign: 'center' }),
+    tinyLabel2: text({ color: C.artist, fontSize: 10, fontWeight: '600', letterSpacing: 0.3 }),
+    barLabel: text({ color: C.sub, fontSize: 12, fontWeight: '600', flexShrink: 1, marginRight: 6 }),
+    barText: text({ color: C.title, fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }),
+  }, uiScale));
+}
+
+const BatteryHubPreview = React.memo(function BatteryHubPreview({
+  cfg,
+  compact = false,
+  size,
+  battery,
+  localBattery,
+}) {
+  const theme = useTheme();
+  const r = useResponsive();
+  const { C, ACCENT, RED, shape, classicUi, isLight } = theme;
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin === 'spider' || isKit(shape.skin)));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
+  const isDark = !isLight;
+  const { liveBattery, liveLocalBattery } = useEditorLiveBattery(battery, localBattery);
+  const [stageSize, setStageSize] = useState({ w: compact ? 260 : 320, h: 0 });
+
+  const previewSt = useMemo(() => buildPreviewStyles(C, shape, r.uiScale), [C, shape, r.uiScale]);
+  const radius = shape && shape.pixel ? 0 : classicUi ? 20 : shape.card;
+  const cardPad = classicUi ? 16 : 12;
+
+  const frameMetrics = useMemo(() => {
+    const effectiveSize = size || '2x1';
+    const { trueW, trueH, wUnits, hUnits } = computeHomeWidgetRect(effectiveSize, r);
+    const availW = Math.max(120, stageSize.w);
+    const maxH = compact
+      ? r.isLandscape
+        ? Math.max(116, Math.min(148, Math.round(r.height * 0.34)))
+        : Math.max(124, Math.min(168, Math.round(r.height * 0.22)))
+      : r.isLandscape
+        ? Math.max(156, Math.min(220, Math.round(r.height * 0.40)))
+        : Math.max(180, Math.min(264, Math.round(r.height * 0.34)));
+    const scale = Math.min(1, availW / trueW, maxH / trueH);
+    const scaledW = Math.max(1, Math.round(trueW * scale));
+    const scaledH = Math.max(1, Math.round(trueH * scale));
+    return {
+      trueW,
+      trueH,
+      wUnits,
+      hUnits,
+      scale,
+      scaledW,
+      scaledH,
+    };
+  }, [compact, size, stageSize.w, r]);
+
+  return (
+    <View
+      onLayout={(e) => {
+        const nw = Math.round(e.nativeEvent.layout.width);
+        const nh = Math.round(e.nativeEvent.layout.height);
+        if (nw > 40) {
+          setStageSize((prev) => (shouldUpdateLayoutSize(prev, { w: nw, h: nh }, 2) ? { w: nw, h: nh } : prev));
+        }
+      }}
+      style={es.previewStage}
+    >
+      <View
+        style={{
+          width: frameMetrics.scaledW,
+          height: frameMetrics.scaledH,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <View
+          style={[
+            es.previewFrame,
+            {
+              width: frameMetrics.trueW,
+              height: frameMetrics.trueH,
+              ...surface(theme, radius),
+              backgroundColor: glassOn
+                ? isDark
+                  ? 'rgba(13,17,29,0.72)'
+                  : 'rgba(241,245,255,0.76)'
+                : C.card,
+              ...(glassOn
+                ? { borderWidth: 0 }
+                : classicUi
+                  ? { borderWidth: 1, borderColor: C.hairline || C.line }
+                  : null),
+              transform: [{ scale: frameMetrics.scale }],
+            },
+          ]}
+        >
+          {glassOn && !shape.pixel ? <GlassCardSheen radius={radius} isDark={isDark} /> : null}
+          <View style={{ width: '100%', height: '100%', flex: 1, padding: cardPad, overflow: 'hidden' }}>
+            <BatteryHub
+              w={frameMetrics.trueW}
+              h={frameMetrics.trueH}
+              cardWidth={frameMetrics.trueW}
+              cardHeight={frameMetrics.trueH}
+              wUnits={frameMetrics.wUnits}
+              hUnits={frameMetrics.hUnits}
+              battery={liveBattery || undefined}
+              localBattery={liveLocalBattery}
+              cfg={cfg}
+              preview
+              st={previewSt}
+              C={C}
+              ACCENT={ACCENT}
+              RED={RED}
+              shape={shape}
+              isLight={isLight}
+            />
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+});
 
 const Sheet = React.memo(function Sheet({ title, onClose, children }) {
   const theme = useTheme();
@@ -442,14 +843,196 @@ function Section({ title, hint, children }) {
 
 const toggleIn = (list, id) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
-export const WidgetOptions = React.memo(function WidgetOptions({ id, settings, update, catalog, renderIcon, onClose }) {
+export const WidgetOptions = React.memo(function WidgetOptions({
+  id,
+  settings,
+  update,
+  catalog,
+  renderIcon,
+  onClose,
+  battery,
+  localBattery,
+}) {
   const theme = useTheme();
-  const { C, isLight } = theme;
-  const glassOn = Boolean(C.isLiquidGlass);
+  const { C, shape, isLight } = theme;
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
-  const def = widgetDef(id);
-  const cur = sizeOf(id, settings.widgetSizes);
+  const { liveBattery, liveLocalBattery } = useEditorLiveBattery(battery, localBattery);
+  const def = resolveWidgetDef(id);
+  const cur = useMemo(() => {
+    if (widgetDef(id)) return sizeOf(id, settings.widgetSizes);
+    if (isBatteryHubWidget(id)) {
+      const v = settings.widgetSizes && settings.widgetSizes[id];
+      if (v && BATTERY_HUB_WIDGET_DEF.sizes.includes(v)) {
+        const [w, h] = v.split('x').map(Number);
+        return { w, h };
+      }
+      return { w: BATTERY_HUB_WIDGET_DEF.w, h: BATTERY_HUB_WIDGET_DEF.h };
+    }
+    return { w: 1, h: 1 };
+  }, [id, settings.widgetSizes]);
   const set = (key, value) => update((p) => ({ ...p, [key]: typeof value === 'function' ? value(p[key]) : value }));
+  const isBatteryHub = isBatteryHubWidget(id);
+  const bhCfg = useMemo(() => {
+    const raw = (settings && settings.batteryHub) || {};
+    return {
+      ...BATTERY_HUB_DEFAULT_CONFIG,
+      ...raw,
+      devicePrefs:
+        raw && raw.devicePrefs && typeof raw.devicePrefs === 'object' && !Array.isArray(raw.devicePrefs)
+          ? raw.devicePrefs
+          : {},
+    };
+  }, [settings]);
+  const setBh = (fn) =>
+    set('batteryHub', (prev) => fn({ ...BATTERY_HUB_DEFAULT_CONFIG, ...(prev || {}) }));
+  const updateBhDevicePref = (dev, patch) => {
+    setBh((prev) => {
+      const prevPrefs =
+        prev && prev.devicePrefs && typeof prev.devicePrefs === 'object' && !Array.isArray(prev.devicePrefs)
+          ? prev.devicePrefs
+          : {};
+      const curPref = prevPrefs[dev.id] && typeof prevPrefs[dev.id] === 'object' ? prevPrefs[dev.id] : {};
+      return {
+        ...prev,
+        devicePrefs: {
+          ...prevPrefs,
+          [dev.id]: {
+            hidden: typeof patch.hidden === 'boolean' ? patch.hidden : Boolean(curPref.hidden),
+            alias: typeof patch.alias === 'string' ? patch.alias : typeof curPref.alias === 'string' ? curPref.alias : '',
+            lastName: dev.originalName || curPref.lastName || '',
+            category: dev.category || curPref.category || '',
+            transport: dev.transport || curPref.transport || '',
+            lowThreshold:
+              patch.lowThreshold !== undefined
+                ? clampLowThreshold(patch.lowThreshold)
+                : clampLowThreshold(curPref.lowThreshold),
+          },
+        },
+      };
+    });
+  };
+  const [previewSize, setPreviewSize] = useState(() => `${cur.w}x${cur.h}`);
+
+  useEffect(() => {
+    setPreviewSize(`${cur.w}x${cur.h}`);
+  }, [id, cur.w, cur.h]);
+
+  const removeBhDevicePref = (devId) => {
+    setBh((prev) => {
+      const prevPrefs =
+        prev && prev.devicePrefs && typeof prev.devicePrefs === 'object' && !Array.isArray(prev.devicePrefs)
+          ? prev.devicePrefs
+          : {};
+      if (!Object.prototype.hasOwnProperty.call(prevPrefs, devId)) return prev;
+      const nextPrefs = { ...prevPrefs };
+      delete nextPrefs[devId];
+      return {
+        ...prev,
+        devicePrefs: nextPrefs,
+      };
+    });
+  };
+
+  const mergedBatteryDevices = useMemo(() => {
+    if (!isBatteryHub) return [];
+    const prefs = bhCfg.devicePrefs || {};
+    const list = [];
+    const seen = new Set();
+    const activeNames = new Set();
+
+    const registerActiveName = (name, online) => {
+      if (!online) return;
+      const norm = String(name || '').trim().toLowerCase();
+      if (norm) activeNames.add(norm);
+    };
+
+    const pcOnline = Boolean(liveBattery && (liveBattery.ok || (liveBattery.pc && liveBattery.pc.status !== 'unavailable')));
+    const pcLevel =
+      liveBattery && liveBattery.pc && typeof liveBattery.pc.level === 'number' && Number.isFinite(liveBattery.pc.level)
+        ? Math.round(liveBattery.pc.level)
+        : null;
+    const pcCategory =
+      liveBattery && liveBattery.pc && liveBattery.pc.hasBattery
+        ? 'pc_laptop'
+        : (prefs.pc && prefs.pc.category) || 'pc_desktop';
+    const pcOriginalName = (prefs.pc && prefs.pc.lastName) || 'PC';
+    list.push({
+      id: 'pc',
+      originalName: pcOriginalName,
+      category: pcCategory,
+      transport: 'pc',
+      online: pcOnline,
+      level: pcLevel,
+    });
+    seen.add('pc');
+    registerActiveName(pcOriginalName, pcOnline);
+
+    const phoneSupported = Boolean(liveLocalBattery && liveLocalBattery.supported);
+    if (phoneSupported || Object.prototype.hasOwnProperty.call(prefs, 'phone')) {
+      const phoneLevel =
+        phoneSupported && typeof liveLocalBattery.level === 'number' && Number.isFinite(liveLocalBattery.level)
+          ? Math.round(liveLocalBattery.level)
+          : null;
+      const phoneOriginalName =
+        (phoneSupported && liveLocalBattery.name) ||
+        (prefs.phone && prefs.phone.lastName) ||
+        (Platform.OS === 'ios' ? 'iPhone' : 'Telefon');
+      list.push({
+        id: 'phone',
+        originalName: phoneOriginalName,
+        category: 'phone',
+        transport: 'local',
+        online: phoneSupported,
+        level: phoneLevel,
+      });
+      seen.add('phone');
+      registerActiveName(phoneOriginalName, phoneSupported);
+    }
+
+    const rawDevices = liveBattery && Array.isArray(liveBattery.devices) ? liveBattery.devices : [];
+    for (let i = 0; i < rawDevices.length; i += 1) {
+      const d = rawDevices[i];
+      if (!d || typeof d !== 'object') continue;
+      const devId = typeof d.id === 'string' && d.id.trim() ? d.id.trim() : '';
+      if (!devId || seen.has(devId)) continue;
+      seen.add(devId);
+      const lvl =
+        typeof d.level === 'number' && Number.isFinite(d.level) && d.status !== 'unavailable'
+          ? Math.round(d.level)
+          : null;
+      const devName = d.name || (prefs[devId] && prefs[devId].lastName) || 'Bağlı Cihaz';
+      const isOnline = d.connected !== false;
+      list.push({
+        id: devId,
+        originalName: devName,
+        category: d.category || (prefs[devId] && prefs[devId].category) || 'peripheral',
+        transport: d.transport || (prefs[devId] && prefs[devId].transport) || 'other',
+        online: isOnline,
+        level: lvl,
+      });
+      registerActiveName(devName, isOnline);
+    }
+
+    Object.entries(prefs).forEach(([prefId, pref]) => {
+      if (!prefId || seen.has(prefId)) return;
+      seen.add(prefId);
+      const item = pref && typeof pref === 'object' ? pref : {};
+      const normName = String(item.lastName || '').trim().toLowerCase();
+      if (normName && activeNames.has(normName)) return;
+      list.push({
+        id: prefId,
+        originalName: item.lastName || prefId,
+        category: item.category || (prefId === 'phone' ? 'phone' : prefId === 'pc' ? 'pc_desktop' : 'peripheral'),
+        transport: item.transport || 'other',
+        online: false,
+        level: null,
+      });
+    });
+
+    return list;
+  }, [isBatteryHub, liveBattery, liveLocalBattery, bhCfg.devicePrefs]);
   const isSc = isShortcutWidget(id);
   const isCustomSc = isSc && id !== 'shortcut';
   const scCfg = isCustomSc
@@ -826,18 +1409,472 @@ export const WidgetOptions = React.memo(function WidgetOptions({ id, settings, u
           </Section>
         </>
       )}
+
+      {isBatteryHub && (
+        <>
+          <Section title="ÖNİZLEME" hint="Boyut seçimi yalnızca önizlemeyi değiştirir, ana ekranı etkilemez.">
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={es.previewSizeScroll}
+              contentContainerStyle={es.previewSizeRow}
+            >
+              {def.sizes.map((s) => {
+                const active = previewSize === s;
+                return (
+                  <Pressable
+                    key={s}
+                    onPress={() => setPreviewSize(s)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Önizleme boyutu: ${s.replace('x', ' × ')}`}
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      es.previewSizeChip,
+                      active
+                        ? {
+                            backgroundColor: theme.ACCENT,
+                            borderColor: theme.ACCENT,
+                          }
+                        : glassOn
+                          ? {
+                              backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.72)',
+                              borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)',
+                            }
+                          : {
+                              backgroundColor: C.subtle,
+                              borderColor: C.hairline || C.line,
+                            },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        es.previewSizeChipText,
+                        fontOf(shape),
+                        {
+                          color: active ? (glassOn ? '#ffffff' : C.onAccent) : glassTitleColor,
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {s.replace('x', ' × ')}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <BatteryHubPreview cfg={bhCfg} size={previewSize} battery={liveBattery} localBattery={liveLocalBattery} />
+          </Section>
+          <Section title="YENİLEME SIKLIĞI" hint="Pil verilerinin otomatik güncellenme aralığı.">
+            {BATTERY_REFRESH_PRESETS.map((preset) => (
+              <Chip
+                key={preset.sec}
+                label={preset.label}
+                on={bhCfg.refreshIntervalSec === preset.sec}
+                onPress={() => setBh((p) => ({ ...p, refreshIntervalSec: preset.sec }))}
+              />
+            ))}
+          </Section>
+          <Section title="GÖRÜNÜM BİÇİMİ" hint="Kart üzerinde pil bilgisinin nasıl gösterileceğini seçin.">
+            <View
+              style={[
+                es.segRail,
+                glassOn
+                  ? [
+                      getLiquidGlassBorder(isDark),
+                      {
+                        backgroundColor: isDark ? 'rgba(6,10,18,0.44)' : 'rgba(15,23,42,0.06)',
+                      },
+                    ]
+                  : {
+                      backgroundColor: C.subtle,
+                      borderWidth: 1,
+                      borderColor: C.hairline || C.line,
+                    },
+              ]}
+            >
+              {BATTERY_DISPLAY_MODES.map((mode) => {
+                const active = bhCfg.displayMode === mode.id;
+                return (
+                  <Pressable
+                    key={mode.id}
+                    onPress={() => setBh((p) => ({ ...p, displayMode: mode.id }))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Görünüm biçimi: ${mode.label}`}
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      es.segItem,
+                      active && {
+                        backgroundColor: theme.ACCENT,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        es.segText,
+                        fontOf(shape),
+                        {
+                          color: active ? (glassOn ? '#ffffff' : C.onAccent) : glassTitleColor,
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {mode.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Section>
+          {bhCfg.displayMode === 'bar' ? (
+            <Section title="DOLUM STİLİ" hint="Dolum çubuğu görünümünün stilini seçin.">
+              <View
+                style={[
+                  es.segRail,
+                  glassOn
+                    ? [
+                        getLiquidGlassBorder(isDark),
+                        {
+                          backgroundColor: isDark ? 'rgba(6,10,18,0.44)' : 'rgba(15,23,42,0.06)',
+                        },
+                      ]
+                    : {
+                        backgroundColor: C.subtle,
+                        borderWidth: 1,
+                        borderColor: C.hairline || C.line,
+                      },
+                ]}
+              >
+                {BATTERY_BAR_STYLES.map((styleOpt) => {
+                  const active = (bhCfg.barStyle || 'line') === styleOpt.id;
+                  return (
+                    <Pressable
+                      key={styleOpt.id}
+                      onPress={() => setBh((p) => ({ ...p, barStyle: styleOpt.id }))}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Dolum stili: ${styleOpt.label}`}
+                      accessibilityState={{ selected: active }}
+                      style={[
+                        es.segItem,
+                        active && {
+                          backgroundColor: theme.ACCENT,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          es.segText,
+                          fontOf(shape),
+                          {
+                            color: active ? (glassOn ? '#ffffff' : C.onAccent) : glassTitleColor,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {styleOpt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Section>
+          ) : null}
+          <Section
+            title="CİHAZLAR (GİZLE / YENİDEN ADLANDIR)"
+            hint="Gizlenen, yeniden adlandırılan veya kırmızı eşiği ayarlanan cihazlar bağlantı kopsa bile hatırlanır."
+          >
+            {mergedBatteryDevices.map((dev) => {
+              const pref = (bhCfg.devicePrefs && bhCfg.devicePrefs[dev.id]) || {};
+              const isVisible = pref.hidden !== true;
+              const aliasVal = typeof pref.alias === 'string' ? pref.alias : '';
+              const thresholdVal = clampLowThreshold(pref.lowThreshold);
+              const statusSub = !dev.online
+                ? 'Bağlı değil'
+                : dev.level !== null
+                  ? `Bağlı · ${dev.level}%`
+                  : 'Bağlı';
+              return (
+                <View
+                  key={dev.id}
+                  style={[
+                    es.deviceCard,
+                    glassOn
+                      ? [
+                          es.switchRowGlass,
+                          getLiquidGlassBorder(isDark),
+                          {
+                            backgroundColor: isDark ? 'rgba(255,255,255,0.075)' : 'rgba(255,255,255,0.72)',
+                          },
+                        ]
+                      : {
+                          backgroundColor: C.subtle,
+                          borderColor: C.hairline || C.line,
+                        },
+                  ]}
+                >
+                  {glassOn ? <GlassCardSheen radius={14} isDark={isDark} /> : null}
+                  <View style={es.deviceHead}>
+                    <View
+                      style={[
+                        es.deviceIconBox,
+                        {
+                          backgroundColor: glassOn
+                            ? isDark
+                              ? 'rgba(255,255,255,0.09)'
+                              : 'rgba(15,23,42,0.06)'
+                            : C.key,
+                        },
+                      ]}
+                    >
+                      <BatteryDeviceGlyph
+                        category={dev.category}
+                        transport={dev.transport}
+                        size={16}
+                        color={dev.online ? (isVisible ? theme.ACCENT : glassSubColor) : C.dim}
+                      />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+                      <Text
+                        style={[
+                          es.chipText,
+                          { color: dev.online ? glassTitleColor : glassSubColor },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {dev.originalName}
+                      </Text>
+                      <Text
+                        style={[
+                          es.hint,
+                          {
+                            color: dev.online ? glassSubColor : C.dim,
+                            marginTop: 1,
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {statusSub}
+                      </Text>
+                    </View>
+                    {!dev.online ? (
+                      <Pressable
+                        onPress={() => removeBhDevicePref(dev.id)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Kayıtlı cihazı sil"
+                        style={[
+                          es.deviceRemoveBtn,
+                          {
+                            backgroundColor: glassOn
+                              ? isDark
+                                ? 'rgba(239,68,68,0.16)'
+                                : 'rgba(239,68,68,0.10)'
+                              : C.key,
+                          },
+                        ]}
+                      >
+                        <Ionicons name="trash-outline" size={15} color={theme.RED || '#EF4444'} />
+                      </Pressable>
+                    ) : null}
+                    <Switch
+                      value={isVisible}
+                      onValueChange={(val) => updateBhDevicePref(dev, { hidden: !val })}
+                      accessibilityLabel={`${dev.originalName} görünürlüğü`}
+                      trackColor={{
+                        false: glassOn ? (isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)') : C.line,
+                        true: theme.ACCENT,
+                      }}
+                      thumbColor="#ffffff"
+                    />
+                  </View>
+                  <View style={es.deviceAliasRow}>
+                    <TextInput
+                      value={aliasVal}
+                      onChangeText={(txt) => updateBhDevicePref(dev, { alias: txt })}
+                      placeholder={dev.originalName}
+                      placeholderTextColor={
+                        glassOn
+                          ? isDark
+                            ? 'rgba(148,163,184,0.62)'
+                            : 'rgba(71,85,105,0.52)'
+                          : C.dim
+                      }
+                      maxLength={40}
+                      accessibilityLabel={`${dev.originalName} özel adı`}
+                      style={[
+                        es.deviceAliasInput,
+                        glassOn
+                          ? {
+                              color: isDark ? '#f8fafc' : '#0f172a',
+                              backgroundColor: isDark ? 'rgba(6,10,18,0.44)' : 'rgba(255,255,255,0.74)',
+                              borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)',
+                            }
+                          : {
+                              color: C.title,
+                              backgroundColor: C.key,
+                              borderColor: C.hairline || C.line,
+                            },
+                      ]}
+                    />
+                    {aliasVal.length > 0 ? (
+                      <Pressable
+                        onPress={() => updateBhDevicePref(dev, { alias: '' })}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${dev.originalName} özel adını temizle`}
+                        style={[
+                          es.deviceClearBtn,
+                          {
+                            backgroundColor: glassOn
+                              ? isDark
+                                ? 'rgba(255,255,255,0.10)'
+                                : 'rgba(15,23,42,0.08)'
+                              : C.key,
+                          },
+                        ]}
+                      >
+                        <Ionicons name="close" size={14} color={glassSubColor} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  <BatteryThresholdControl
+                    value={thresholdVal}
+                    deviceName={dev.originalName}
+                    onChange={(nextThreshold) => updateBhDevicePref(dev, { lowThreshold: nextThreshold })}
+                    glassOn={glassOn}
+                    isDark={isDark}
+                    C={C}
+                    textColor={glassTitleColor}
+                    subColor={glassSubColor}
+                  />
+                </View>
+              );
+            })}
+          </Section>
+          <Section title="GÖRÜNÜM SEÇENEKLERİ">
+            <View
+              style={[
+                es.switchRow,
+                glassOn
+                  ? [
+                      es.switchRowGlass,
+                      getLiquidGlassBorder(isDark, bhCfg.showPhone ? theme.ACCENT : undefined),
+                      {
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.72)',
+                      },
+                    ]
+                  : { backgroundColor: C.subtle, borderColor: bhCfg.showPhone ? theme.ACCENT : C.line },
+              ]}
+            >
+              {glassOn ? <GlassCardSheen radius={14} isDark={isDark} /> : null}
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={[es.chipText, { color: glassTitleColor }]}>Telefon Pilini Göster</Text>
+                <Text style={[es.hint, { color: glassSubColor }]}>Desteklenen cihazlarda yerel telefon pilini ekler.</Text>
+              </View>
+              <Switch
+                value={Boolean(bhCfg.showPhone)}
+                onValueChange={(val) => setBh((p) => ({ ...p, showPhone: val }))}
+                accessibilityLabel="Telefon pilini göster"
+                trackColor={{
+                  false: glassOn ? (isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)') : C.line,
+                  true: theme.ACCENT,
+                }}
+                thumbColor="#ffffff"
+              />
+            </View>
+            <View
+              style={[
+                es.switchRow,
+                glassOn
+                  ? [
+                      es.switchRowGlass,
+                      getLiquidGlassBorder(isDark, bhCfg.showUnavailable ? theme.ACCENT : undefined),
+                      {
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.72)',
+                      },
+                    ]
+                  : { backgroundColor: C.subtle, borderColor: bhCfg.showUnavailable ? theme.ACCENT : C.line },
+              ]}
+            >
+              {glassOn ? <GlassCardSheen radius={14} isDark={isDark} /> : null}
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={[es.chipText, { color: glassTitleColor }]}>Yüzdesiz Cihazları Göster</Text>
+                <Text style={[es.hint, { color: glassSubColor }]}>Pil yüzdesi paylaşmayan bağlı Bluetooth cihazlarını gösterir.</Text>
+              </View>
+              <Switch
+                value={Boolean(bhCfg.showUnavailable)}
+                onValueChange={(val) => setBh((p) => ({ ...p, showUnavailable: val }))}
+                accessibilityLabel="Yüzdesiz cihazları göster"
+                trackColor={{
+                  false: glassOn ? (isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)') : C.line,
+                  true: theme.ACCENT,
+                }}
+                thumbColor="#ffffff"
+              />
+            </View>
+            <View
+              style={[
+                es.switchRow,
+                glassOn
+                  ? [
+                      es.switchRowGlass,
+                      getLiquidGlassBorder(isDark, bhCfg.showRemainingTime ? theme.ACCENT : undefined),
+                      {
+                        backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.72)',
+                      },
+                    ]
+                  : { backgroundColor: C.subtle, borderColor: bhCfg.showRemainingTime ? theme.ACCENT : C.line },
+              ]}
+            >
+              {glassOn ? <GlassCardSheen radius={14} isDark={isDark} /> : null}
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={[es.chipText, { color: glassTitleColor }]}>Kalan Süreyi Göster</Text>
+                <Text style={[es.hint, { color: glassSubColor }]}>PC pildeyken tahmini kalan süreyi gösterir.</Text>
+              </View>
+              <Switch
+                value={Boolean(bhCfg.showRemainingTime)}
+                onValueChange={(val) => setBh((p) => ({ ...p, showRemainingTime: val }))}
+                accessibilityLabel="Kalan süreyi göster"
+                trackColor={{
+                  false: glassOn ? (isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)') : C.line,
+                  true: theme.ACCENT,
+                }}
+                thumbColor="#ffffff"
+              />
+            </View>
+          </Section>
+          <Section title="MAKSİMUM ÇEVRE BİRİMİ" hint="Kartta listelenecek en fazla Bluetooth/çevre birimi sayısı.">
+            {[2, 4, 6, 8].map((count) => (
+              <Chip
+                key={count}
+                label={`${count} cihaz`}
+                on={bhCfg.maxDevices === count}
+                onPress={() => setBh((p) => ({ ...p, maxDevices: count }))}
+              />
+            ))}
+          </Section>
+        </>
+      )}
     </Sheet>
   );
 });
 
 export const AddWidget = React.memo(function AddWidget({ hidden, onAdd, onClose }) {
-  const { C, isLight } = useTheme();
+  const { C, ACCENT, shape, isLight } = useTheme();
   const glassOn = Boolean(C.isLiquidGlass);
   const isDark = !isLight;
   const list = useMemo(() => {
-    const ids = hidden.includes('shortcut') ? [...hidden] : [...hidden, 'shortcut'];
-    return ids.map((id) => WIDGET_MAP[id]).filter(Boolean);
+    const safeHidden = Array.isArray(hidden) ? hidden : [];
+    const ids = safeHidden.includes('shortcut') ? [...safeHidden] : [...safeHidden, 'shortcut'];
+    const mapHasBatteryHub = Boolean(WIDGET_MAP.batteryHub || WIDGET_MAP.battery_hub);
+    if (!mapHasBatteryHub && !ids.includes(BATTERY_HUB_WIDGET_ID) && !ids.includes('battery_hub')) {
+      ids.push(BATTERY_HUB_WIDGET_ID);
+    }
+    return ids.map((id) => resolveWidgetDef(id)).filter(Boolean);
   }, [hidden]);
+  const batteryHubItem = useMemo(
+    () => list.find((w) => isBatteryHubWidget(w.id)) || null,
+    [list]
+  );
   const groups = useMemo(
     () => list.reduce((g, w) => ((g[w.group] = g[w.group] || []).push(w), g), {}),
     [list]
@@ -858,6 +1895,58 @@ export const AddWidget = React.memo(function AddWidget({ hidden, onAdd, onClose 
           Tüm widget’lar zaten ana ekranda.
         </Text>
       )}
+      {batteryHubItem ? (
+        <Section title="ÖNE ÇIKAN · PİL MERKEZİ" hint={batteryHubItem.description || BATTERY_HUB_WIDGET_DEF.description}>
+          <Pressable
+            onPress={() => onAdd(batteryHubItem.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`${batteryHubItem.title} widget’ını ekle`}
+            style={es.featuredWrap}
+          >
+            <View style={es.featuredHead}>
+              <View style={es.featuredTitleRow}>
+                <Ionicons name={batteryHubItem.icon || 'battery-charging-outline'} size={16} color={ACCENT} />
+                <Text
+                  style={[
+                    es.chipText,
+                    fontOf(shape),
+                    { color: glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title, marginLeft: 7 },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {batteryHubItem.title}
+                </Text>
+              </View>
+              <View
+                style={[
+                  es.sizeBadge,
+                  {
+                    backgroundColor: glassOn
+                      ? isDark
+                        ? 'rgba(255,255,255,0.10)'
+                        : 'rgba(15,23,42,0.08)'
+                      : C.subtle,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    es.sizeBadgeText,
+                    { color: glassOn ? (isDark ? '#cbd5e1' : '#334155') : C.sub },
+                  ]}
+                >
+                  {(batteryHubItem.defaultSize || `${batteryHubItem.w}x${batteryHubItem.h}`).replace('x', ' × ')}
+                </Text>
+              </View>
+            </View>
+            <BatteryHubPreview
+              cfg={BATTERY_HUB_DEFAULT_CONFIG}
+              size={batteryHubItem.defaultSize || `${batteryHubItem.w}x${batteryHubItem.h}`}
+              compact
+            />
+          </Pressable>
+        </Section>
+      ) : null}
       {Object.entries(groups).map(([name, items]) => (
         <Section key={name} title={name.toLocaleUpperCase('tr')}>
           {items.map((w) => (
@@ -965,4 +2054,32 @@ const es = StyleSheet.create({
   },
   switchRow: { width: '100%', flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },
   switchRowGlass: { borderRadius: 14, overflow: 'hidden' },
+  segRail: { width: '100%', flexDirection: 'row', alignItems: 'center', borderRadius: 12, padding: 3, marginBottom: 8, gap: 3 },
+  segItem: { flex: 1, minHeight: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  segText: { fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  deviceCard: { width: '100%', borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8, gap: 8 },
+  deviceHead: { flexDirection: 'row', alignItems: 'center' },
+  deviceIconBox: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginRight: 10, flexShrink: 0 },
+  deviceAliasRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  deviceAliasInput: { flex: 1, height: 38, borderWidth: 1, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 0, fontSize: 13, fontWeight: '600' },
+  deviceClearBtn: { width: 30, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  deviceRemoveBtn: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center', marginRight: 8, flexShrink: 0 },
+  deviceThresholdRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  deviceThresholdLabel: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  thresholdStepper: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  thresholdBtn: { width: 30, height: 30, borderRadius: 9, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  thresholdInputWrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 30, minWidth: 54, paddingHorizontal: 8, borderRadius: 9, borderWidth: 1, gap: 2 },
+  thresholdInput: { minWidth: 22, paddingVertical: 0, paddingHorizontal: 0, fontSize: 12.5, fontWeight: '700', textAlign: 'right', fontVariant: ['tabular-nums'] },
+  thresholdPct: { fontSize: 12, fontWeight: '700' },
+  previewStage: { width: '100%', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  previewSizeScroll: { width: '100%', marginBottom: 8 },
+  previewSizeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingRight: 4 },
+  previewSizeChip: { minHeight: 30, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  previewSizeChipText: { fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  previewFrame: { overflow: 'hidden' },
+  featuredWrap: { width: '100%', marginBottom: 4 },
+  featuredHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  featuredTitleRow: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0, marginRight: 8 },
+  sizeBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  sizeBadgeText: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
 });

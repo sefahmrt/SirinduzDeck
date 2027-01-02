@@ -6,11 +6,117 @@ namespace SirinduzDeckStudio.Views
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
+            if (disposing)
             {
-                components.Dispose();
+                DisposeBatteryTelemetry();
+                if (components != null)
+                {
+                    components.Dispose();
+                }
             }
             base.Dispose(disposing);
+        }
+
+        private void InitializeBatteryStrip()
+        {
+            components ??= new System.ComponentModel.Container();
+            batteryToolTip = new ToolTip(components);
+            pnlBatteryStripHost = new Panel();
+            pnlBatteryStrip = new SirinduzDeckStudio.Controls.RadiusPanel();
+            tlpBatteryStrip = new TableLayoutPanel();
+            lblBatteryTitle = new Label();
+            lblBatteryPc = new Label();
+            lblBatteryDevices = new Label();
+            btnBatteryRefresh = new SirinduzDeckStudio.Controls.RadiusButton();
+
+            pnlBatteryStripHost.SuspendLayout();
+            pnlBatteryStrip.SuspendLayout();
+            tlpBatteryStrip.SuspendLayout();
+
+            pnlBatteryStripHost.BackColor = Color.FromArgb(11, 14, 22);
+            pnlBatteryStripHost.Controls.Add(pnlBatteryStrip);
+            pnlBatteryStripHost.Dock = DockStyle.Bottom;
+            pnlBatteryStripHost.Name = "pnlBatteryStripHost";
+            pnlBatteryStripHost.Padding = new Padding(14, 0, 14, 12);
+            pnlBatteryStripHost.Size = new Size(900, 48);
+
+            pnlBatteryStrip.BackColor = Color.Transparent;
+            pnlBatteryStrip.BorderColor = Color.FromArgb(42, 47, 62);
+            pnlBatteryStrip.BorderRadius = 12;
+            pnlBatteryStrip.Controls.Add(tlpBatteryStrip);
+            pnlBatteryStrip.Dock = DockStyle.Fill;
+            pnlBatteryStrip.FillColor = Color.FromArgb(24, 29, 43);
+            pnlBatteryStrip.Name = "pnlBatteryStrip";
+            pnlBatteryStrip.Padding = new Padding(12, 4, 8, 4);
+
+            tlpBatteryStrip.BackColor = Color.Transparent;
+            tlpBatteryStrip.ColumnCount = 4;
+            tlpBatteryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tlpBatteryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tlpBatteryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            tlpBatteryStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32F));
+            tlpBatteryStrip.Controls.Add(lblBatteryTitle, 0, 0);
+            tlpBatteryStrip.Controls.Add(lblBatteryPc, 1, 0);
+            tlpBatteryStrip.Controls.Add(lblBatteryDevices, 2, 0);
+            tlpBatteryStrip.Controls.Add(btnBatteryRefresh, 3, 0);
+            tlpBatteryStrip.Dock = DockStyle.Fill;
+            tlpBatteryStrip.Margin = new Padding(0);
+            tlpBatteryStrip.Name = "tlpBatteryStrip";
+            tlpBatteryStrip.RowCount = 1;
+            tlpBatteryStrip.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            lblBatteryTitle.AutoSize = true;
+            lblBatteryTitle.BackColor = Color.Transparent;
+            lblBatteryTitle.Dock = DockStyle.Fill;
+            lblBatteryTitle.Font = new Font("Segoe UI Semibold", 9F);
+            lblBatteryTitle.ForeColor = Color.FromArgb(243, 244, 246);
+            lblBatteryTitle.Margin = new Padding(0, 0, 12, 0);
+            lblBatteryTitle.Name = "lblBatteryTitle";
+            lblBatteryTitle.Text = "Pil Durumu";
+            lblBatteryTitle.TextAlign = ContentAlignment.MiddleLeft;
+
+            lblBatteryPc.AutoSize = true;
+            lblBatteryPc.BackColor = Color.Transparent;
+            lblBatteryPc.Dock = DockStyle.Fill;
+            lblBatteryPc.Font = new Font("Segoe UI", 9F);
+            lblBatteryPc.ForeColor = Color.FromArgb(148, 156, 172);
+            lblBatteryPc.Margin = new Padding(0, 0, 14, 0);
+            lblBatteryPc.Name = "lblBatteryPc";
+            lblBatteryPc.Text = "Sunucu kapalı";
+            lblBatteryPc.TextAlign = ContentAlignment.MiddleLeft;
+
+            lblBatteryDevices.AutoEllipsis = true;
+            lblBatteryDevices.BackColor = Color.Transparent;
+            lblBatteryDevices.Dock = DockStyle.Fill;
+            lblBatteryDevices.Font = new Font("Segoe UI", 9F);
+            lblBatteryDevices.ForeColor = Color.FromArgb(148, 156, 172);
+            lblBatteryDevices.Margin = new Padding(0, 0, 8, 0);
+            lblBatteryDevices.Name = "lblBatteryDevices";
+            lblBatteryDevices.Text = "Bluetooth: —";
+            lblBatteryDevices.TextAlign = ContentAlignment.MiddleLeft;
+
+            btnBatteryRefresh.BackColor = Color.Transparent;
+            btnBatteryRefresh.BorderColor = Color.FromArgb(42, 47, 62);
+            btnBatteryRefresh.BorderRadius = 7;
+            btnBatteryRefresh.Cursor = Cursors.Hand;
+            btnBatteryRefresh.Dock = DockStyle.Fill;
+            btnBatteryRefresh.Enabled = false;
+            btnBatteryRefresh.FillColor = Color.FromArgb(34, 38, 52);
+            btnBatteryRefresh.Font = new Font("Segoe UI", 10F);
+            btnBatteryRefresh.ForeColor = Color.FromArgb(243, 244, 246);
+            btnBatteryRefresh.HoverColor = Color.FromArgb(46, 51, 69);
+            btnBatteryRefresh.Margin = new Padding(2, 1, 0, 1);
+            btnBatteryRefresh.Name = "btnBatteryRefresh";
+            btnBatteryRefresh.Text = "↻";
+
+            batteryToolTip.SetToolTip(btnBatteryRefresh, "Pil bilgisini yenile");
+
+            tlpBatteryStrip.ResumeLayout(false);
+            tlpBatteryStrip.PerformLayout();
+            pnlBatteryStrip.ResumeLayout(false);
+            pnlBatteryStripHost.ResumeLayout(false);
+
+            Controls.Add(pnlBatteryStripHost);
         }
 
         private void InitializeComponent()
@@ -573,5 +679,13 @@ namespace SirinduzDeckStudio.Views
         internal SirinduzDeckStudio.Controls.RadiusButton btnExpoOpenFolder = null!;
         private Panel pnlExpoConsoleSpacer = null!;
         internal SirinduzDeckStudio.Controls.RadiusButton btnExpoClearLog = null!;
+        private ToolTip batteryToolTip = null!;
+        private Panel pnlBatteryStripHost = null!;
+        private SirinduzDeckStudio.Controls.RadiusPanel pnlBatteryStrip = null!;
+        private TableLayoutPanel tlpBatteryStrip = null!;
+        private Label lblBatteryTitle = null!;
+        private Label lblBatteryPc = null!;
+        private Label lblBatteryDevices = null!;
+        private SirinduzDeckStudio.Controls.RadiusButton btnBatteryRefresh = null!;
     }
 }

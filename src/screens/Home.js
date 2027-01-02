@@ -26,7 +26,13 @@ import {
   isShortcutWidget,
   widgetDef,
 } from '../data/settings';
-import { useUiScale, scaleFonts } from '../utils/responsive';
+import {
+  useResponsive,
+  useUiScale,
+  scaleFonts,
+  isStaleOrientationLayout,
+  shouldUpdateLayoutSize,
+} from '../utils/responsive';
 import ClockWidget from '../components/clocks';
 import * as Wg from '../components/widgets';
 import { WidgetOptions, AddWidget } from '../components/WidgetEditor';
@@ -307,6 +313,10 @@ export function renderLiveWidget(id, r, ctx) {
     perf,
     perfMissing,
     hist,
+    battery,
+    localBattery,
+    batteryRefreshing,
+    onRefreshBattery,
     media,
     hasTrack,
     togglePlay,
@@ -386,6 +396,19 @@ export function renderLiveWidget(id, r, ctx) {
       return <Wg.StorageWidget {...base} stats={stats} perf={perf} />;
     case 'battery':
       return <Wg.BatteryWidget {...base} stats={stats} />;
+    case 'batteryHub':
+    case 'battery_hub':
+      return (
+        <Wg.BatteryHub
+          {...base}
+          battery={battery}
+          localBattery={localBattery}
+          batteryRefreshing={batteryRefreshing}
+          onRefreshBattery={onRefreshBattery}
+          cfg={settings.batteryHub}
+          stats={stats}
+        />
+      );
     case 'procs':
       return <Wg.ProcessWidget {...base} perf={perf} perfMissing={perfMissing} />;
     case 'system':
@@ -415,6 +438,10 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
   perf,
   perfMissing,
   hist,
+  battery,
+  localBattery,
+  batteryRefreshing,
+  onRefreshBattery,
   media,
   hasTrack,
   togglePlay,
@@ -508,6 +535,10 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
       perf,
       perfMissing,
       hist,
+      battery,
+      localBattery,
+      batteryRefreshing,
+      onRefreshBattery,
       media,
       hasTrack,
       togglePlay,
@@ -532,7 +563,7 @@ export const DeckWidgetSlot = React.memo(function DeckWidgetSlot({
 });
 
 const DashWidget = React.memo(function DashWidget({
-  id, rect, dragging, locked, haptics, scrollGet, registerUpdate,
+  id, rect, orientation, dragging, locked, haptics, scrollGet, registerUpdate,
   onDragStart, onDragMove, onDragEnd, cardStyle, editing, tappable, overlay, children,
 }) {
   const { C, shape: pxShape, classicUi: isClassic, isLight } = useTheme();
@@ -587,6 +618,7 @@ const DashWidget = React.memo(function DashWidget({
   });
   const rectRef = useRef(rect);
   rectRef.current = rect;
+  const prevOrientRef = useRef(orientation);
   const cb = useRef({});
   cb.current = { onDragStart, onDragMove, onDragEnd, locked, haptics, scrollGet, registerUpdate, editing, isLiquidGlass, resetTapPress };
 
@@ -653,15 +685,22 @@ const DashWidget = React.memo(function DashWidget({
   }), [liftAnim, velX, velY, stretchX, stretchY]);
 
   useEffect(() => {
+    const orientChanged = prevOrientRef.current !== orientation;
+    prevOrientRef.current = orientation;
     if (!st.current.active) {
-      Animated.spring(pos, {
-        toValue: { x: rect.x, y: rect.y },
-        useNativeDriver: true,
-        friction: 9,
-        tension: 70,
-      }).start();
+      if (orientChanged) {
+        pos.stopAnimation();
+        pos.setValue({ x: rect.x, y: rect.y });
+      } else {
+        Animated.spring(pos, {
+          toValue: { x: rect.x, y: rect.y },
+          useNativeDriver: true,
+          friction: 9,
+          tension: 70,
+        }).start();
+      }
     }
-  }, [rect.x, rect.y, pos]);
+  }, [rect.x, rect.y, orientation, pos]);
 
   useEffect(() => () => {
     clearTimeout(st.current.timer);
@@ -839,7 +878,7 @@ const DashWidget = React.memo(function DashWidget({
         style={[
           {
             flex: 1,
-            opacity: dragging ? (isLiquidGlass ? 0.97 : 0.94) : 1,
+            opacity: dragging && !isLiquidGlass ? 0.94 : 1,
             transform: innerTransform,
           },
           dragging && { elevation: isLiquidGlass ? 20 : 16 },
@@ -948,7 +987,7 @@ const DashWidget = React.memo(function DashWidget({
 });
 
 const Home = React.memo(function Home({
-  stats, perf, perfMissing, hist, media, hasTrack, togglePlay, onCmd, timer, connected, settings, onOrderChange,
+  stats, perf, perfMissing, hist, battery, localBattery, batteryRefreshing, onRefreshBattery, media, hasTrack, togglePlay, onCmd, timer, connected, settings, onOrderChange,
   update, serverUrl, catalog, itemMap, renderIcon, recents,
   chromeAnim, chromeHidden, editBarOffset, onEditModeChange, onWidgetDragChange, onScrollReveal,
 }) {
@@ -960,11 +999,17 @@ const Home = React.memo(function Home({
   const [editing, setEditing] = useState(false);
   const [optionsId, setOptionsId] = useState(null);
   const [adding, setAdding] = useState(false);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const r = useResponsive();
+  const isLandscapeRef = useRef(r.isLandscape);
+  isLandscapeRef.current = r.isLandscape;
+  const isTabletRef = useRef(r.isTablet);
+  isTabletRef.current = r.isTablet;
+  const lastSizeByOrientRef = useRef({ portrait: null, landscape: null });
+  const [size, setSize] = useState({ w: 0, h: 0, orientation: null });
   const [ghost, setGhost] = useState(null);
   const ghostRef = useRef(null);
   const wx = useWeather(settings.weather);
-  const uiScale = useUiScale();
+  const uiScale = r.uiScale;
 
   useEffect(() => {
     if (onEditModeChange) onEditModeChange(editing);
@@ -990,9 +1035,17 @@ const Home = React.memo(function Home({
     if (!dragRef.current) setLocal(visible);
   }, [visible]);
 
-  const containerWidth = size.w;
-  const containerHeight = size.h;
-  const isLand = containerWidth > containerHeight;
+  const isLand = r.isLandscape;
+  const hasFreshSize =
+    size.orientation === r.orientation &&
+    size.w > 0 &&
+    size.h > 0 &&
+    (r.isTablet || !isStaleOrientationLayout(size.w, size.h, isLand));
+  const cachedSize = lastSizeByOrientRef.current[r.orientation];
+  const fallbackW = Math.max(0, Math.round(r.width - r.edgeInsets.left - r.edgeInsets.right));
+  const fallbackH = Math.max(0, Math.round(r.height - r.edgeInsets.top - r.edgeInsets.bottom));
+  const containerWidth = hasFreshSize ? size.w : cachedSize && cachedSize.w > 0 ? cachedSize.w : fallbackW;
+  const containerHeight = hasFreshSize ? size.h : cachedSize && cachedSize.h > 0 ? cachedSize.h : fallbackH;
   const orientKey = isLand ? 'posLandscape' : 'posPortrait';
   const topPad = isLand ? PAD : PAD + 22;
 
@@ -1529,6 +1582,10 @@ const Home = React.memo(function Home({
       perf,
       perfMissing,
       hist,
+      battery,
+      localBattery,
+      batteryRefreshing,
+      onRefreshBattery,
       media,
       hasTrack,
       togglePlay,
@@ -1595,9 +1652,23 @@ const Home = React.memo(function Home({
   };
 
   const onLayout = useCallback((e) => {
-    const nw = Math.round(e.nativeEvent.layout.width);
-    const nh = Math.round(e.nativeEvent.layout.height);
-    setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Math.round(layout.width);
+    const nh = Math.round(layout.height);
+    if (nw <= 0 || nh <= 0) return;
+    if (!isTabletRef.current && isStaleOrientationLayout(nw, nh, isLandscapeRef.current)) return;
+    const orient = isLandscapeRef.current ? 'landscape' : 'portrait';
+    const next = { w: nw, h: nh };
+    const prevCached = lastSizeByOrientRef.current[orient];
+    if (shouldUpdateLayoutSize(prevCached, next, 1)) {
+      lastSizeByOrientRef.current[orient] = next;
+    }
+    setSize((prev) =>
+      prev.orientation === orient && !shouldUpdateLayoutSize(prev, next, 1)
+        ? prev
+        : { w: nw, h: nh, orientation: orient }
+    );
   }, []);
 
   const ghostFrame = useMemo(() => {
@@ -1610,15 +1681,29 @@ const Home = React.memo(function Home({
   const barHidden = !editing && Boolean(chromeHidden);
   const barRight = editBarOffset && typeof editBarOffset.right === 'number' ? editBarOffset.right : 12;
   const barBottom = editBarOffset && typeof editBarOffset.bottom === 'number' ? editBarOffset.bottom : 12;
+  const barGlassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const editBarAnimStyle =
     !editing && chromeAnim
-      ? {
-          opacity: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
-          transform: [
-            { translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [28, 0], extrapolate: 'clamp' }) },
-            { scale: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1], extrapolate: 'clamp' }) },
-          ],
-        }
+      ? barGlassOn
+        ? {
+            transform: [
+              {
+                translateY: chromeAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [barBottom + 64 + r.edgeInsets.bottom, 0],
+                  extrapolate: 'clamp',
+                }),
+              },
+              { scale: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1], extrapolate: 'clamp' }) },
+            ],
+          }
+        : {
+            opacity: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
+            transform: [
+              { translateY: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [28, 0], extrapolate: 'clamp' }) },
+              { scale: chromeAnim.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1], extrapolate: 'clamp' }) },
+            ],
+          }
       : null;
 
   return (
@@ -1705,13 +1790,14 @@ const Home = React.memo(function Home({
           )}
 
           {local.map((id) => {
-            const r = rects[id];
-            if (!r) return null;
+            const rect = rects[id];
+            if (!rect) return null;
             return (
               <DashWidget
                 key={id}
                 id={id}
-                rect={r}
+                rect={rect}
+                orientation={r.orientation}
                 dragging={dragId === id}
                 locked={locked}
                 haptics={settings.ui.haptics}
@@ -1725,7 +1811,7 @@ const Home = React.memo(function Home({
                 tappable={isTappableCardWidget(id)}
                 overlay={editing ? editOverlay(id) : null}
               >
-                {renderWidget(id, r)}
+                {renderWidget(id, rect)}
               </DashWidget>
             );
           })}

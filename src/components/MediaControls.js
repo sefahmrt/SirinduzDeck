@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -17,13 +17,20 @@ import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import Svg, {
+  Circle,
   Defs,
   Ellipse,
+  G,
+  LinearGradient as SvgLinearGradient,
+  Mask,
+  Pattern,
   RadialGradient as SvgRadialGradient,
+  Rect,
   Stop,
 } from 'react-native-svg';
 import { Pressable } from './Press';
 import {
+  LiquidGlass,
   LiquidGlassOverlay,
   LiquidGlassCircleOverlay,
   LiquidGlassDroplet,
@@ -31,7 +38,13 @@ import {
 import { useGlassPress, GlassPressLight } from './useGlassPress';
 import { GLASS, useTheme } from '../themes/theme';
 import { fetchJson, getSpotifyVolume, setSpotifyVolume } from '../utils/api';
-import { useResponsive } from '../utils/responsive';
+import {
+  getEdgeInsets,
+  isStaleOrientationLayout,
+  shouldUpdateLayoutSize,
+  shouldUpdateLayoutSpan,
+  useResponsive,
+} from '../utils/responsive';
 import AudioMixerBar from './AudioMixerBar';
 
 const THUMB = 20;
@@ -113,6 +126,12 @@ function createVolumePanResponder() {
 
 export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = false, serverUrl }) {
   const { C, s, shape, classicUi, isLight, hapticsEnabled } = useTheme();
+  const r = useResponsive();
+  const windowWRef = useRef(r.width);
+  windowWRef.current = r.width;
+  const windowHRef = useRef(r.height);
+  windowHRef.current = r.height;
+  const prevOrientationRef = useRef(r.orientation);
   const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
   const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const hapticsOn = hapticsEnabled !== false;
@@ -155,6 +174,19 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
   useEffect(() => {
     horizRef.current = Boolean(horizontal);
   }, [horizontal]);
+
+  useEffect(() => {
+    if (prevOrientationRef.current === r.orientation) return;
+    prevOrientationRef.current = r.orientation;
+    if (dragging.current) {
+      dragging.current = false;
+      boundRef.current = null;
+      gestureRef.current.didDrag = false;
+      if (glassOnRef.current) dropletPressRef.current.pressOut();
+    }
+    setMixerVisible(false);
+    setMixerAnchor(null);
+  }, [r.orientation]);
 
   const dispatchVol = useCallback((v) => {
     lastSent.current = Date.now();
@@ -471,7 +503,10 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
           style={[s.volTrackTouchHor, glassOn && { overflow: 'visible' }]}
           onLayout={(e) => {
             const w = Math.round(e.nativeEvent.layout.width);
-            if (w > 0 && w !== spanRef.current) setSpan(w);
+            if (w <= windowWRef.current + 2 && shouldUpdateLayoutSpan(spanRef.current, w, 2, 24)) {
+              spanRef.current = w;
+              setSpan(w);
+            }
           }}
           {...pan.panHandlers}
         >
@@ -647,7 +682,10 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
         style={[s.volTrackTouchVert, glassOn && { overflow: 'visible' }]}
         onLayout={(e) => {
           const h = Math.round(e.nativeEvent.layout.height);
-          if (h > 0 && h !== spanRef.current) setSpan(h);
+          if (h <= windowHRef.current + 2 && shouldUpdateLayoutSpan(spanRef.current, h, 2, 24)) {
+            spanRef.current = h;
+            setSpan(h);
+          }
         }}
         {...pan.panHandlers}
       >
@@ -786,6 +824,9 @@ export const VolumeSlider = React.memo(function VolumeSlider({ horizontal = fals
 
 export const MediaProgress = React.memo(function MediaProgress({ position, duration, isPlaying, trackKey, fetchedAt, onSeek }) {
   const { C, s, shape, classicUi, isLight, hapticsEnabled } = useTheme();
+  const r = useResponsive();
+  const windowWRef = useRef(r.width);
+  windowWRef.current = r.width;
   const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
   const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const hapticsOn = hapticsEnabled !== false;
@@ -890,6 +931,16 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
       p.stopAnimation();
     };
   }, [isPlaying, p]);
+
+  useEffect(() => {
+    if (drag.current.active) {
+      drag.current.active = false;
+      boundRef.current = null;
+      if (glassOnRef.current) dropletPressRef.current.pressOut();
+      thumb.stopAnimation();
+      thumb.setValue(0);
+    }
+  }, [r.orientation, thumb]);
 
   const posFromX = (x) => {
     const d = clock.current.dur;
@@ -1049,7 +1100,10 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
           style={[s.progressTouchClassic, glassOn && { overflow: 'visible' }]}
           onLayout={(e) => {
             const w = Math.round(e.nativeEvent.layout.width);
-            if (w > 0 && w !== widthRef.current) setWidth(w);
+            if (w <= windowWRef.current + 2 && shouldUpdateLayoutSpan(widthRef.current, w, 2, 20)) {
+              widthRef.current = w;
+              setWidth(w);
+            }
           }}
           {...pan.panHandlers}
         >
@@ -1141,7 +1195,10 @@ export const MediaProgress = React.memo(function MediaProgress({ position, durat
         style={[s.progressTouch, glassOn && { overflow: 'visible' }]}
         onLayout={(e) => {
           const w = Math.round(e.nativeEvent.layout.width);
-          if (w > 0 && w !== widthRef.current) setWidth(w);
+          if (w <= windowWRef.current + 2 && shouldUpdateLayoutSpan(widthRef.current, w, 2, 20)) {
+            widthRef.current = w;
+            setWidth(w);
+          }
         }}
         {...pan.panHandlers}
       >
@@ -1235,20 +1292,32 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
   compact = false,
   glassOn = false,
   showTimes = true,
+  vertical = false,
 }) {
   const { C, ACCENT, isLight, hapticsEnabled } = useTheme();
+  const r = useResponsive();
+  const windowWRef = useRef(r.width);
+  windowWRef.current = r.width;
+  const windowHRef = useRef(r.height);
+  windowHRef.current = r.height;
   const hapticsOn = hapticsEnabled !== false;
   const hapticsOnRef = useRef(hapticsOn);
   hapticsOnRef.current = hapticsOn;
+  const verticalRef = useRef(Boolean(vertical));
+  verticalRef.current = Boolean(vertical);
   const boundRef = useRef(null);
   const [width, setWidth] = useState(0);
+  const [trackH, setTrackH] = useState(compact ? 54 : 84);
+  const [draggingUi, setDraggingUi] = useState(false);
   const [shown, setShown] = useState(0);
   const p = useRef(new Animated.Value(0)).current;
   const scrubbing = useRef(new Animated.Value(0)).current;
   const clock = useRef({ pos: 0, at: Date.now(), playing: false, dur: 0, key: '' });
-  const drag = useRef({ active: false, startX: 0, t: 0, hold: 0, trackKey: '' });
+  const drag = useRef({ active: false, startX: 0, startY: 0, t: 0, hold: 0, trackKey: '' });
   const widthRef = useRef(0);
   widthRef.current = width;
+  const trackHRef = useRef(compact ? 54 : 84);
+  trackHRef.current = trackH;
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
   const currentTrackRef = useRef({ trackKey: '', position: 0, duration: 0, isPlaying: false, fetchedAt: Date.now() });
@@ -1328,11 +1397,26 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
     };
   }, [isPlaying, p]);
 
+  useEffect(() => {
+    drag.current.active = false;
+    boundRef.current = null;
+    setDraggingUi(false);
+    scrubbing.stopAnimation();
+    scrubbing.setValue(0);
+  }, [vertical, r.orientation, scrubbing]);
+
   const posFromX = (x) => {
     const d = clock.current.dur;
     const w = widthRef.current;
     if (!d || !w) return null;
     return Math.max(0, Math.min(d, (x / w) * d));
+  };
+
+  const posFromY = (y) => {
+    const d = clock.current.dur;
+    const h = trackHRef.current;
+    if (!d || !h) return null;
+    return Math.max(0, Math.min(d, (1 - y / h) * d));
   };
 
   const setScrubAnim = (toVal) => {
@@ -1349,6 +1433,7 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
     if (!d.active) return;
     d.active = false;
     boundRef.current = null;
+    setDraggingUi(false);
     setScrubAnim(0);
     const cur = currentTrackRef.current;
     if (cur.trackKey !== d.trackKey) {
@@ -1381,13 +1466,23 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
       onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: (evt) => {
         const d = drag.current;
-        d.startX = evt.nativeEvent.locationX;
-        const t = posFromX(d.startX);
+        let t;
+        if (verticalRef.current) {
+          const locY = evt?.nativeEvent?.locationY;
+          const h = Math.max(1, trackHRef.current);
+          const fallbackY = clock.current.dur > 0 ? (1 - nowPos() / clock.current.dur) * h : h;
+          d.startY = typeof locY === 'number' && Number.isFinite(locY) ? locY : fallbackY;
+          t = posFromY(d.startY);
+        } else {
+          d.startX = evt.nativeEvent.locationX;
+          t = posFromX(d.startX);
+        }
         if (t == null) return;
         d.active = true;
         d.t = t;
         d.trackKey = currentTrackRef.current.trackKey;
         boundRef.current = null;
+        if (verticalRef.current) setDraggingUi(true);
         p.stopAnimation();
         p.setValue(t / clock.current.dur);
         setShown(Math.floor(t));
@@ -1401,7 +1496,7 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
       onPanResponderMove: (_evt, g) => {
         const d = drag.current;
         if (!d.active) return;
-        const t = posFromX(d.startX + g.dx);
+        const t = verticalRef.current ? posFromY(d.startY + g.dy) : posFromX(d.startX + g.dx);
         if (t == null) return;
         d.t = t;
         const ratio = clock.current.dur > 0 ? t / clock.current.dur : 0;
@@ -1425,10 +1520,12 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
   ).current;
 
   const safeW = Math.max(1, width);
-  const trackH = compact ? 3 : 3.5;
+  const safeH = Math.max(1, trackH);
+  const trackHBar = compact ? 3 : 3.5;
   const thumbD = compact ? 7 : 8;
   const touchH = compact ? 16 : 20;
   const fillX = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [-safeW, 0] }), [p, safeW]);
+  const fillY = useMemo(() => p.interpolate({ inputRange: [0, 1], outputRange: [safeH, 0] }), [p, safeH]);
   const thumbX = useMemo(
     () => p.interpolate({ inputRange: [0, 1], outputRange: [-thumbD / 2, safeW - thumbD / 2] }),
     [p, safeW, thumbD]
@@ -1437,6 +1534,126 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
     () => scrubbing.interpolate({ inputRange: [0, 1], outputRange: [1, 1.55] }),
     [scrubbing]
   );
+
+  if (vertical) {
+    const colW = compact ? 28 : 30;
+    const trackW = draggingUi ? 7 : 6;
+    const vertTrackBg = glassOn
+      ? isLight
+        ? 'rgba(15,23,42,0.12)'
+        : 'rgba(255,255,255,0.16)'
+      : C.track;
+    const vertTrackBorder = glassOn
+      ? {
+          borderWidth: 0.75,
+          borderColor: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.22)',
+        }
+      : null;
+    const vertIconColor = draggingUi
+      ? ACCENT
+      : glassOn
+        ? isLight
+          ? 'rgba(15,23,42,0.72)'
+          : 'rgba(255,255,255,0.78)'
+        : C.sub;
+
+    return (
+      <View
+        style={{
+          width: colW,
+          alignSelf: 'stretch',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingVertical: compact ? 1 : 2,
+        }}
+      >
+        <View
+          style={{
+            flex: 1,
+            width: colW,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          onLayout={(e) => {
+            const h = Math.round(e.nativeEvent.layout.height);
+            if (h <= windowHRef.current + 2 && shouldUpdateLayoutSpan(trackHRef.current, h, 2, 16)) {
+              trackHRef.current = h;
+              setTrackH(h);
+            }
+          }}
+          {...pan.panHandlers}
+        >
+          <View
+            pointerEvents="none"
+            style={[
+              {
+                width: trackW,
+                height: '100%',
+                borderRadius: 999,
+                backgroundColor: vertTrackBg,
+                overflow: 'hidden',
+              },
+              vertTrackBorder,
+            ]}
+          >
+            <Animated.View
+              style={{
+                width: '100%',
+                height: '100%',
+                borderRadius: 999,
+                overflow: 'hidden',
+                backgroundColor: glassOn ? 'transparent' : ACCENT,
+                transform: [{ translateY: fillY }],
+              }}
+            >
+              {glassOn ? (
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={
+                    isLight
+                      ? [toRgba(ACCENT, 0.72), ACCENT]
+                      : [toRgba(ACCENT, 0.78), mixWithWhite(ACCENT, 0.42), '#FFFFFF']
+                  }
+                  locations={isLight ? [0, 1] : [0, 0.72, 1]}
+                  start={{ x: 0.5, y: 1 }}
+                  end={{ x: 0.5, y: 0 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+            </Animated.View>
+          </View>
+        </View>
+        <View
+          pointerEvents="none"
+          style={{
+            height: compact ? 13 : 16,
+            marginTop: compact ? 2 : 4,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {draggingUi ? (
+            <Text
+              style={{
+                color: ACCENT,
+                fontSize: compact ? 8.5 : 9.5,
+                fontWeight: '700',
+                fontVariant: ['tabular-nums'],
+              }}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+            >
+              {fmtTime(shown)}
+            </Text>
+          ) : (
+            <Ionicons name="time-outline" size={compact ? 11 : 13} color={vertIconColor} />
+          )}
+        </View>
+      </View>
+    );
+  }
 
   const trackBg = glassOn
     ? isLight
@@ -1484,7 +1701,10 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
         hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
         onLayout={(e) => {
           const w = Math.round(e.nativeEvent.layout.width);
-          if (w > 0 && w !== widthRef.current) setWidth(w);
+          if (w <= windowWRef.current + 2 && shouldUpdateLayoutSpan(widthRef.current, w, 2, 20)) {
+            widthRef.current = w;
+            setWidth(w);
+          }
         }}
         {...pan.panHandlers}
       >
@@ -1492,7 +1712,7 @@ export const CompactSeekBar = React.memo(function CompactSeekBar({
           pointerEvents="none"
           style={{
             width: '100%',
-            height: trackH,
+            height: trackHBar,
             borderRadius: 999,
             backgroundColor: trackBg,
             overflow: 'hidden',
@@ -1569,6 +1789,9 @@ export const SpotifyVerticalVolume = React.memo(function SpotifyVerticalVolume({
   glassOn = false,
 }) {
   const { C, ACCENT, isLight, hapticsEnabled } = useTheme();
+  const r = useResponsive();
+  const windowHRef = useRef(r.height);
+  windowHRef.current = r.height;
   const hapticsOn = hapticsEnabled !== false;
   const hapticsOnRef = useRef(hapticsOn);
   hapticsOnRef.current = hapticsOn;
@@ -1617,6 +1840,12 @@ export const SpotifyVerticalVolume = React.memo(function SpotifyVerticalVolume({
       clearTimeout(throttleTimerRef.current);
     };
   }, [p]);
+
+  useEffect(() => {
+    draggingRef.current = false;
+    boundRef.current = null;
+    setDraggingUi(false);
+  }, [r.orientation]);
 
   const dispatchVol = useCallback((v) => {
     lastSentAtRef.current = Date.now();
@@ -1751,7 +1980,10 @@ export const SpotifyVerticalVolume = React.memo(function SpotifyVerticalVolume({
         hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         onLayout={(e) => {
           const h = Math.round(e.nativeEvent.layout.height);
-          if (h > 8 && h !== trackHRef.current) setTrackH(h);
+          if (h <= windowHRef.current + 2 && shouldUpdateLayoutSpan(trackHRef.current, h, 2, 16)) {
+            trackHRef.current = h;
+            setTrackH(h);
+          }
         }}
         {...pan.panHandlers}
       >
@@ -2705,15 +2937,2803 @@ const FullscreenKaraokeLine = React.memo(function FullscreenKaraokeLine({
   ));
 });
 
-export const LyricsBox = React.memo(function LyricsBox({
-  lyrics, position = 0, fetchedAt = 0, isPlaying = false, trackKey, fullscreen = false, bottomPadding = 110, isLandscape = false, onClose, onPress,
+const computeStoryWordMotion = (text, index, durationMs) => {
+  const clean = String(text || '').replace(/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜâîûÂÎÛ]/g, '');
+  let hash = (index + 1) * 31;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 37 + clean.charCodeAt(i)) % 997;
+  }
+  const hasExclaim = /[!?]/.test(text);
+  const isEmphasized = hasExclaim || clean.length >= 7 || durationMs >= 520;
+  const dir = index % 2 === 0 ? -1 : 1;
+  const mag = 0.9 + ((hash % 17) / 16) * (isEmphasized ? 1.6 : 1.1);
+  const tilt = Number((dir * Math.min(2.5, mag)).toFixed(2));
+  const counter = Number((-tilt * 0.25).toFixed(2));
+  return {
+    isEmphasized,
+    tiltDeg: `${tilt}deg`,
+    counterDeg: `${counter}deg`,
+    liftY: isEmphasized ? 10 : 7,
+    peakLiftY: isEmphasized ? -2.5 : -1.5,
+    peakScale: isEmphasized ? 1.11 : 1.06,
+    holdScale: isEmphasized ? 1.04 : 1.02,
+    fontWeight: isEmphasized ? '900' : '800',
+  };
+};
+
+const STORY_BLEED_X = 16;
+const STORY_BLEED_Y = 12;
+
+const StoryKineticWord = React.memo(function StoryKineticWord({
+  word,
+  index,
+  durationMs,
+  segStart,
+  segEnd,
+  lineProgress,
+  isLast,
+  wordGap,
+  fontSize,
+  lineHeight,
+  settledColor,
+  activeColor,
+  activeShadowColor,
+  glassOn,
+  isLight,
 }) {
-  const { C, ACCENT, s, shape, classicUi, isLight } = useTheme();
+  const motion = useMemo(
+    () => computeStoryWordMotion(word, index, durationMs),
+    [word, index, durationMs]
+  );
+
+  const s0 = Math.max(0, Math.min(0.994, segStart));
+  const s1 = Math.max(s0 + 0.006, Math.min(1, segEnd));
+  const span = s1 - s0;
+  const k1 = s0 + span * 0.28;
+  const k2 = s0 + span * 0.72;
+  const upcomingOpacity = isLight ? 0.30 : 0.28;
+
+  const translateY = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, k1, k2, s1],
+        outputRange: [motion.liftY, motion.peakLiftY, -0.5, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, k1, k2, s1, motion.liftY, motion.peakLiftY]
+  );
+
+  const scale = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, k1, k2, s1],
+        outputRange: [0.9, motion.peakScale, motion.holdScale, 1],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, k1, k2, s1, motion.peakScale, motion.holdScale]
+  );
+
+  const rotate = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, k1, k2, s1],
+        outputRange: [motion.tiltDeg, motion.counterDeg, '0deg', '0deg'],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, k1, k2, s1, motion.tiltDeg, motion.counterDeg]
+  );
+
+  const baseOpacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, k1, k2, s1],
+        outputRange: [upcomingOpacity, 1, 1, 0.94],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, k1, k2, s1, upcomingOpacity]
+  );
+
+  const accentOpacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, k1, k2, s1],
+        outputRange: [0, 1, 1, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, k1, k2, s1]
+  );
+
+  const typography = useMemo(
+    () => ({
+      fontSize,
+      lineHeight,
+      fontWeight: motion.fontWeight,
+    }),
+    [fontSize, lineHeight, motion.fontWeight]
+  );
+
+  return (
+    <Animated.View
+      style={{
+        position: 'relative',
+        marginRight: isLast ? 0 : wordGap,
+        overflow: 'visible',
+        transform: [{ translateY }, { scale }, { rotate }],
+      }}
+    >
+      <Animated.Text
+        numberOfLines={1}
+        style={[
+          typography,
+          {
+            color: settledColor,
+            opacity: baseOpacity,
+          },
+        ]}
+      >
+        {word}
+      </Animated.Text>
+      <Animated.Text
+        pointerEvents="none"
+        numberOfLines={1}
+        style={[
+          typography,
+          {
+            position: 'absolute',
+            left: -STORY_BLEED_X,
+            right: -(STORY_BLEED_X + 4),
+            top: -STORY_BLEED_Y,
+            bottom: -STORY_BLEED_Y,
+            paddingLeft: STORY_BLEED_X,
+            paddingRight: STORY_BLEED_X,
+            paddingVertical: STORY_BLEED_Y,
+            color: activeColor,
+            opacity: accentOpacity,
+            textShadowColor: activeShadowColor,
+            textShadowOffset: ZERO_SHADOW_OFFSET,
+            textShadowRadius: glassOn ? (motion.isEmphasized ? 10 : 6) : 0,
+          },
+        ]}
+      >
+        {word}
+      </Animated.Text>
+    </Animated.View>
+  );
+});
+
+const FullscreenStoryLine = React.memo(function FullscreenStoryLine({
+  timings,
+  lineIdentity,
+  isPlaying,
+  syncPosition,
+  syncFetchedAt,
+  getNowPosMs,
+  fontSize,
+  lineHeight,
+  glassOn,
+  isLight,
+  accentColor,
+  titleColor,
+  textColor,
+}) {
+  const lineProgress = useRef(new Animated.Value(0)).current;
+  const activeLineAnimRef = useRef(null);
+  const animRef = useRef({
+    running: false,
+    identity: '',
+    baseP: 0,
+    startedAt: 0,
+    durationMs: 0,
+  });
+
+  const getCurrentLineP = useCallback((now) => {
+    const cur = animRef.current;
+    if (!cur.running) return cur.baseP;
+    const elapsed = now - cur.startedAt;
+    if (elapsed <= 0) return cur.baseP;
+    const frac = cur.durationMs > 0 ? Math.min(1, elapsed / cur.durationMs) : 1;
+    return Math.max(0, Math.min(1, cur.baseP + (1 - cur.baseP) * frac));
+  }, []);
+
+  const getCurrentLineMs = useCallback(
+    (now) => {
+      const cur = animRef.current;
+      if (cur.running && now < cur.startedAt) {
+        return timings.spanStartMs + (now - cur.startedAt);
+      }
+      const curP = getCurrentLineP(now);
+      return timings.spanStartMs + curP * timings.totalSpanMs;
+    },
+    [getCurrentLineP, timings.spanStartMs, timings.totalSpanMs]
+  );
+
+  useEffect(() => {
+    const words = timings.words;
+    if (!words.length) return undefined;
+
+    const now = Date.now();
+    const livePosMs = typeof getNowPosMs === 'function' ? getNowPosMs() : (syncPosition || 0) * 1000;
+    const expectedP = Math.max(0, Math.min(1, (livePosMs - timings.spanStartMs) / timings.totalSpanMs));
+    const expectedMs = Math.min(timings.spanEndMs, livePosMs);
+    const cur = animRef.current;
+    const sameLine = cur.identity === lineIdentity;
+
+    if (!isPlaying) {
+      let frozenP = expectedP;
+      if (sameLine) {
+        const curP = getCurrentLineP(now);
+        const curMs = getCurrentLineMs(now);
+        if (cur.running || Math.abs(expectedMs - curMs) <= 120) {
+          frozenP = curP;
+        }
+      }
+      if (activeLineAnimRef.current) {
+        activeLineAnimRef.current.stop();
+        activeLineAnimRef.current = null;
+      }
+      lineProgress.stopAnimation();
+      lineProgress.setValue(frozenP);
+      animRef.current = {
+        running: false,
+        identity: lineIdentity,
+        baseP: frozenP,
+        startedAt: now,
+        durationMs: 0,
+      };
+      return undefined;
+    }
+
+    if (sameLine && cur.running) {
+      const curMs = getCurrentLineMs(now);
+      if (Math.abs(expectedMs - curMs) <= 120) {
+        return undefined;
+      }
+    }
+
+    if (sameLine && !cur.running && cur.baseP >= 0.999 && expectedP >= 0.999) {
+      return undefined;
+    }
+
+    const preDelayMs = livePosMs < timings.spanStartMs ? Math.max(0, Math.round(timings.spanStartMs - livePosMs)) : 0;
+    let p0 = preDelayMs > 0 ? 0 : expectedP;
+    if (sameLine && !cur.running && preDelayMs === 0) {
+      const curMs = timings.spanStartMs + cur.baseP * timings.totalSpanMs;
+      if (Math.abs(expectedMs - curMs) <= 120) {
+        p0 = cur.baseP;
+      }
+    }
+
+    if (activeLineAnimRef.current) {
+      activeLineAnimRef.current.stop();
+      activeLineAnimRef.current = null;
+    }
+    lineProgress.stopAnimation();
+    lineProgress.setValue(p0);
+
+    if (p0 >= 0.999) {
+      animRef.current = {
+        running: false,
+        identity: lineIdentity,
+        baseP: 1,
+        startedAt: now,
+        durationMs: 0,
+      };
+      return undefined;
+    }
+
+    const remMs = Math.max(16, Math.round((1 - p0) * timings.totalSpanMs));
+    const composite = Animated.timing(lineProgress, {
+      toValue: 1,
+      duration: remMs,
+      delay: preDelayMs,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+
+    animRef.current = {
+      running: true,
+      identity: lineIdentity,
+      baseP: p0,
+      startedAt: now + preDelayMs,
+      durationMs: remMs,
+    };
+    activeLineAnimRef.current = composite;
+    composite.start(({ finished }) => {
+      if (finished && animRef.current.identity === lineIdentity && activeLineAnimRef.current === composite) {
+        activeLineAnimRef.current = null;
+        animRef.current = {
+          running: false,
+          identity: lineIdentity,
+          baseP: 1,
+          startedAt: Date.now(),
+          durationMs: 0,
+        };
+      }
+    });
+    return undefined;
+  }, [
+    timings,
+    lineIdentity,
+    isPlaying,
+    syncPosition,
+    syncFetchedAt,
+    getNowPosMs,
+    lineProgress,
+    getCurrentLineP,
+    getCurrentLineMs,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (activeLineAnimRef.current) {
+        activeLineAnimRef.current.stop();
+        activeLineAnimRef.current = null;
+      }
+      lineProgress.stopAnimation();
+    },
+    [lineProgress]
+  );
+
+  const wordGap = Math.max(6, Math.round(fontSize * 0.3));
+  const settledColor = glassOn
+    ? isLight
+      ? '#0F172A'
+      : '#FFFFFF'
+    : titleColor || textColor;
+  const activeColor = glassOn
+    ? isLight
+      ? toRgba(accentColor, 1)
+      : mixWithWhite(accentColor, 0.14)
+    : toRgba(accentColor, 1);
+  const activeShadowColor = glassOn
+    ? toRgba(accentColor, isLight ? 0.38 : 0.62)
+    : 'transparent';
+
+  return timings.words.map((item, i) => (
+    <StoryKineticWord
+      key={`${lineIdentity}-story-${i}`}
+      word={item.text}
+      index={i}
+      durationMs={item.durationMs}
+      segStart={item.segStart}
+      segEnd={item.segEnd}
+      lineProgress={lineProgress}
+      isLast={i === timings.words.length - 1}
+      wordGap={wordGap}
+      fontSize={fontSize}
+      lineHeight={lineHeight}
+      settledColor={settledColor}
+      activeColor={activeColor}
+      activeShadowColor={activeShadowColor}
+      glassOn={glassOn}
+      isLight={isLight}
+    />
+  ));
+});
+
+let persistedFullscreenLayout = 'list';
+let persistedListAnimMode = 'karaoke';
+let persistedPosterAnimMode = 'choreo';
+
+const TURKISH_CHAR_RE = /[çğıöşüÇĞİÖŞÜ]/;
+const TURKISH_UNIQUE_RE = /[ğĞıİşŞ]/;
+
+const toLocaleAwareUpper = (text, contextText, songHasTurkish = false) => {
+  const str = String(text || '');
+  const ctx = contextText !== undefined ? String(contextText || '') : str;
+  const useTr = TURKISH_CHAR_RE.test(ctx) || (songHasTurkish && !/[wqxWQX]/.test(ctx));
+  return str.toLocaleUpperCase(useTr ? 'tr' : 'en-US');
+};
+
+const hashPosterSeed = (seed) => {
+  const str = String(seed || '');
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+};
+
+const estimatePosterWordEm = (upperText) => {
+  let em = 0;
+  for (let i = 0; i < upperText.length; i++) {
+    const ch = upperText[i];
+    if ('Iİ1l.,!:\';|’‘"'.indexOf(ch) !== -1) {
+      em += 0.36;
+    } else if ('MWÖÜĞŞÇGOQD@%'.indexOf(ch) !== -1) {
+      em += 0.78;
+    } else if (ch === ' ') {
+      em += 0.28;
+    } else {
+      em += 0.66;
+    }
+  }
+  return Math.max(0.6, em);
+};
+
+const POSTER_ROW_PATTERNS = {
+  2: [[1, 1]],
+  3: [
+    [1, 2],
+    [2, 1],
+    [1, 1, 1],
+  ],
+  4: [
+    [1, 2, 1],
+    [2, 1, 1],
+    [1, 3],
+    [2, 2],
+  ],
+  5: [
+    [2, 1, 2],
+    [1, 2, 2],
+    [2, 2, 1],
+    [1, 3, 1],
+  ],
+  6: [
+    [2, 1, 2, 1],
+    [1, 2, 2, 1],
+    [2, 3, 1],
+    [1, 3, 2],
+  ],
+  7: [
+    [2, 1, 2, 2],
+    [1, 3, 2, 1],
+    [2, 2, 1, 2],
+    [2, 3, 1, 1],
+  ],
+  8: [
+    [2, 2, 1, 2, 1],
+    [2, 3, 2, 1],
+    [1, 3, 2, 2],
+    [2, 2, 3, 1],
+  ],
+  9: [
+    [2, 2, 2, 1, 2],
+    [2, 3, 1, 2, 1],
+    [3, 2, 2, 2],
+    [1, 3, 2, 3],
+  ],
+  10: [
+    [2, 3, 2, 2, 1],
+    [3, 2, 2, 1, 2],
+    [2, 2, 3, 2, 1],
+    [2, 3, 1, 3, 1],
+  ],
+};
+
+const buildPosterRows = (words, innerW, innerH, seedKey, songHasTurkish = false) => {
+  if (!words || !words.length || innerW <= 0 || innerH <= 0) return [];
+  const lineText = words.map((w) => String(w.text || '')).join(' ');
+  const items = words.map((w, idx) => {
+    const upper = toLocaleAwareUpper(w.text, lineText, songHasTurkish);
+    return {
+      ...w,
+      index: idx,
+      upper,
+      em: estimatePosterWordEm(upper),
+    };
+  });
+
+  const n = items.length;
+  const seed = hashPosterSeed(seedKey);
+  const rawRows = [];
+
+  if (n === 1) {
+    rawRows.push(items);
+  } else if (POSTER_ROW_PATTERNS[n]) {
+    const variants = POSTER_ROW_PATTERNS[n];
+    const pattern = variants[seed % variants.length];
+    let cursor = 0;
+    for (let r = 0; r < pattern.length && cursor < n; r++) {
+      const targetCount = pattern[r];
+      const slice = [];
+      let rowEm = 0;
+      for (let k = 0; k < targetCount && cursor < n; k++) {
+        const nextWord = items[cursor];
+        const nextEm = rowEm + (slice.length > 0 ? 0.28 : 0) + nextWord.em;
+        if (slice.length > 0 && nextEm > 11.5 && rawRows.length < 4) {
+          break;
+        }
+        slice.push(nextWord);
+        rowEm = nextEm;
+        cursor += 1;
+      }
+      if (slice.length) rawRows.push(slice);
+    }
+    while (cursor < n) {
+      const slice = [];
+      let rowEm = 0;
+      while (cursor < n && slice.length < 3) {
+        const nextWord = items[cursor];
+        const nextEm = rowEm + (slice.length > 0 ? 0.28 : 0) + nextWord.em;
+        if (slice.length > 0 && nextEm > 11.5) break;
+        slice.push(nextWord);
+        rowEm = nextEm;
+        cursor += 1;
+      }
+      if (slice.length) rawRows.push(slice);
+    }
+  } else {
+    const targetRows = Math.min(5, Math.max(4, Math.ceil(n / 3)));
+    const totalEm = items.reduce((acc, it) => acc + it.em + 0.28, 0);
+    const avgRowEm = totalEm / targetRows;
+    let cursor = 0;
+    for (let r = 0; r < targetRows && cursor < n; r++) {
+      const rowsLeft = targetRows - r;
+      const mult = r % 2 === 0 ? 1.08 : 0.88;
+      const budget = avgRowEm * mult;
+      const slice = [];
+      let rowEm = 0;
+      while (cursor < n) {
+        const wordsLeft = n - cursor;
+        if (r < targetRows - 1 && wordsLeft <= rowsLeft - 1 && slice.length > 0) break;
+        const nextWord = items[cursor];
+        const nextEm = rowEm + (slice.length > 0 ? 0.28 : 0) + nextWord.em;
+        if (r < targetRows - 1 && slice.length > 0 && nextEm > budget) break;
+        slice.push(nextWord);
+        rowEm = nextEm;
+        cursor += 1;
+      }
+      if (slice.length) rawRows.push(slice);
+    }
+  }
+
+  const maxFont = Math.min(62, Math.max(28, Math.round(innerW * 0.24)));
+  const rowGap = Math.max(2, Math.round(innerH * 0.015));
+
+  const sized = rawRows.map((rowWords) => {
+    let rowEm = 0;
+    for (let i = 0; i < rowWords.length; i++) {
+      rowEm += rowWords[i].em + (i > 0 ? 0.26 : 0);
+    }
+    const naturalFont = innerW / Math.max(1.85, rowEm * 1.08);
+    const fontSize = Math.max(13, Math.min(maxFont, Math.floor(naturalFont)));
+    const lineHeight = Math.round(fontSize * 1.02);
+    return {
+      words: rowWords,
+      fontSize,
+      lineHeight,
+      wordGap: Math.max(4, Math.round(fontSize * 0.24)),
+      letterSpacing: Number((-Math.min(1.6, fontSize * 0.032)).toFixed(2)),
+    };
+  });
+
+  const totalH =
+    sized.reduce((acc, row) => acc + row.lineHeight, 0) + Math.max(0, sized.length - 1) * rowGap;
+  const maxAllowedH = innerH * 0.94;
+  if (totalH > maxAllowedH && totalH > 0) {
+    const scale = maxAllowedH / totalH;
+    for (let i = 0; i < sized.length; i++) {
+      const f = Math.max(12, Math.floor(sized[i].fontSize * scale));
+      sized[i].fontSize = f;
+      sized[i].lineHeight = Math.max(13, Math.round(f * 1.03));
+      sized[i].wordGap = Math.max(3, Math.round(f * 0.24));
+      sized[i].letterSpacing = Number((-Math.min(1.4, f * 0.03)).toFixed(2));
+    }
+  }
+
+  return sized.map((row, idx) => ({
+    ...row,
+    marginBottom: idx === sized.length - 1 ? 0 : rowGap,
+  }));
+};
+
+const resolvePosterWordRole = (animMode, rowWordCount, rowIndex, wordIndexInRow, globalIndex, word, durationMs) => {
+  if (animMode === 'curtain') return 'curtain';
+  if (animMode === 'slam') return 'slam';
+  if (rowWordCount === 1 || /[!?]/.test(word) || (rowWordCount <= 2 && durationMs >= 750)) {
+    return 'hero';
+  }
+  if (rowWordCount >= 2 && (rowIndex + globalIndex) % 3 === 1) {
+    return 'snap';
+  }
+  return 'curtain';
+};
+
+const POSTER_BLEED_X = 14;
+const POSTER_BLEED_Y = 12;
+
+const PosterKineticWord = React.memo(function PosterKineticWord({
+  word,
+  index,
+  rowIndex,
+  wordIndexInRow,
+  rowWordCount,
+  durationMs,
+  totalSpanMs,
+  animMode,
+  segStart,
+  segEnd,
+  lineProgress,
+  isLast,
+  wordGap,
+  fontSize,
+  lineHeight,
+  letterSpacing,
+  settledColor,
+  activeColor,
+  activeShadowColor,
+  glassOn,
+}) {
+  const s0 = Math.max(0, Math.min(0.992, segStart));
+  const s1 = Math.max(s0 + 0.008, Math.min(1, segEnd));
+  const wordSpan = Math.max(0.004, s1 - s0);
+  const safeTotalMs = Math.max(200, totalSpanMs || 1000);
+  const attack = Math.min(wordSpan * 0.75, Math.max(0.004, 175 / safeTotalMs));
+
+  const k0 = s0;
+  const kOp = s0 + attack * 0.32;
+  const kPeak = s0 + attack * 0.62;
+  const kSettle = s0 + attack;
+  const coolStep = Math.min(0.055, Math.max(0.002, 110 / safeTotalMs));
+
+  let kEnd;
+  let kCool;
+  if (s1 <= 0.998) {
+    kEnd = s1;
+    kCool = Math.min(1, s1 + coolStep);
+  } else {
+    const tailGap = Math.max(0.0005, Math.min((s1 - kSettle) * 0.45, coolStep));
+    kEnd = s1 - tailGap;
+    kCool = s1;
+  }
+
+  const isHeld = (durationMs || 0) >= 850;
+  const role = resolvePosterWordRole(animMode, rowWordCount, rowIndex, wordIndexInRow, index, word, durationMs || 0);
+  const dir = (index + rowIndex) % 2 === 0 ? -1 : 1;
+
+  const baseOpacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [k0, kOp, kEnd, kCool],
+        outputRange: [0, 1, 1, 0.86],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, k0, kOp, kEnd, kCool]
+  );
+
+  const accentOpacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [k0, kOp, kPeak, kEnd, kCool],
+        outputRange: isHeld ? [0, 1, 1, 1, 0] : [0, 1, 0.96, 0.88, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, k0, kOp, kPeak, kEnd, kCool, isHeld]
+  );
+
+  const scale = useMemo(() => {
+    const swellScale = isHeld ? 1.07 : 1;
+    if (role === 'hero') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle, kEnd, kCool],
+        outputRange: [1.38, 0.95, 1, swellScale, 1],
+        extrapolate: 'clamp',
+      });
+    }
+    if (role === 'slam') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle, kEnd, kCool],
+        outputRange: [1.32, 0.96, 1, swellScale, 1],
+        extrapolate: 'clamp',
+      });
+    }
+    if (role === 'snap') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle, kEnd, kCool],
+        outputRange: [0.8, 1.07, 1, swellScale, 1],
+        extrapolate: 'clamp',
+      });
+    }
+    return lineProgress.interpolate({
+      inputRange: [k0, kPeak, kSettle, kEnd, kCool],
+      outputRange: [0.94, 1.02, 1, swellScale, 1],
+      extrapolate: 'clamp',
+    });
+  }, [lineProgress, role, isHeld, k0, kPeak, kSettle, kEnd, kCool]);
+
+  const translateY = useMemo(() => {
+    if (role === 'curtain') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [fontSize * 0.68, -fontSize * 0.04, 0],
+        extrapolate: 'clamp',
+      });
+    }
+    if (role === 'hero') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [14, -3, 0],
+        extrapolate: 'clamp',
+      });
+    }
+    if (role === 'slam') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [12, -2.5, 0],
+        extrapolate: 'clamp',
+      });
+    }
+    return lineProgress.interpolate({
+      inputRange: [k0, kPeak, kSettle],
+      outputRange: [4, -1, 0],
+      extrapolate: 'clamp',
+    });
+  }, [lineProgress, role, fontSize, k0, kPeak, kSettle]);
+
+  const translateX = useMemo(() => {
+    if (role === 'snap') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [dir * 22, -dir * 2, 0],
+        extrapolate: 'clamp',
+      });
+    }
+    return 0;
+  }, [lineProgress, role, dir, k0, kPeak, kSettle]);
+
+  const rotate = useMemo(() => {
+    if (role === 'hero') {
+      const mag = 2.6 + ((index * 5 + rowIndex * 3) % 10) * 0.09;
+      const startDeg = `${(dir * Math.min(3.5, mag)).toFixed(2)}deg`;
+      const counterDeg = `${(-dir * 0.55).toFixed(2)}deg`;
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [startDeg, counterDeg, '0deg'],
+        extrapolate: 'clamp',
+      });
+    }
+    if (role === 'slam') {
+      const slamDir = index % 2 === 0 ? -1 : 1;
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [`${(slamDir * 3).toFixed(2)}deg`, `${(-slamDir * 0.5).toFixed(2)}deg`, '0deg'],
+        extrapolate: 'clamp',
+      });
+    }
+    if (role === 'snap') {
+      return lineProgress.interpolate({
+        inputRange: [k0, kPeak, kSettle],
+        outputRange: [`${(dir * 2.4).toFixed(2)}deg`, `${(-dir * 0.4).toFixed(2)}deg`, '0deg'],
+        extrapolate: 'clamp',
+      });
+    }
+    return '0deg';
+  }, [lineProgress, role, index, rowIndex, dir, k0, kPeak, kSettle]);
+
+  const transformStyle = useMemo(
+    () => [{ translateX }, { translateY }, { scale }, { rotate }],
+    [translateX, translateY, scale, rotate]
+  );
+
+  const typography = useMemo(
+    () => ({
+      fontSize,
+      lineHeight,
+      letterSpacing,
+      fontWeight: '900',
+    }),
+    [fontSize, lineHeight, letterSpacing]
+  );
+
+  return (
+    <View
+      style={{
+        marginRight: isLast ? 0 : wordGap,
+        overflow: 'visible',
+      }}
+    >
+      <Animated.View
+        style={{
+          position: 'relative',
+          overflow: 'visible',
+          transform: transformStyle,
+        }}
+      >
+        <Animated.Text
+          numberOfLines={1}
+          style={[
+            typography,
+            {
+              color: settledColor,
+              opacity: baseOpacity,
+            },
+          ]}
+        >
+          {word}
+        </Animated.Text>
+        <Animated.Text
+          pointerEvents="none"
+          numberOfLines={1}
+          style={[
+            typography,
+            {
+              position: 'absolute',
+              left: -POSTER_BLEED_X,
+              right: -(POSTER_BLEED_X + 4),
+              top: -POSTER_BLEED_Y,
+              bottom: -POSTER_BLEED_Y,
+              paddingLeft: POSTER_BLEED_X,
+              paddingRight: POSTER_BLEED_X,
+              paddingVertical: POSTER_BLEED_Y,
+              color: activeColor,
+              opacity: accentOpacity,
+              textShadowColor: activeShadowColor,
+              textShadowOffset: ZERO_SHADOW_OFFSET,
+              textShadowRadius: glassOn ? (isHeld ? 12 : 9) : 0,
+            },
+          ]}
+        >
+          {word}
+        </Animated.Text>
+      </Animated.View>
+    </View>
+  );
+});
+
+const FullscreenPosterCard = React.memo(function FullscreenPosterCard({
+  timings,
+  lineIdentity,
+  animMode,
+  isPlaying,
+  syncPosition,
+  syncFetchedAt,
+  getNowPosMs,
+  panelSize,
+  panelPad,
+  glassOn,
+  isLight,
+  accentColor,
+  songHasTurkish = false,
+}) {
+  const lineProgress = useRef(new Animated.Value(0)).current;
+  const stageAnim = useRef(new Animated.Value(0)).current;
+  const activeLineAnimRef = useRef(null);
+  const animRef = useRef({
+    running: false,
+    identity: '',
+    baseP: 0,
+    startedAt: 0,
+    durationMs: 0,
+  });
+
+  useEffect(() => {
+    stageAnim.setValue(0);
+    const entry = Animated.timing(stageAnim, {
+      toValue: 1,
+      duration: 130,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    entry.start();
+    return () => entry.stop();
+  }, [lineIdentity, stageAnim]);
+
+  const stageScale = useMemo(
+    () =>
+      stageAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.97, 1],
+        extrapolate: 'clamp',
+      }),
+    [stageAnim]
+  );
+
+  const stageTranslateY = useMemo(
+    () =>
+      stageAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [6, 0],
+        extrapolate: 'clamp',
+      }),
+    [stageAnim]
+  );
+
+  const getCurrentLineP = useCallback((now) => {
+    const cur = animRef.current;
+    if (!cur.running) return cur.baseP;
+    const elapsed = now - cur.startedAt;
+    if (elapsed <= 0) return cur.baseP;
+    const frac = cur.durationMs > 0 ? Math.min(1, elapsed / cur.durationMs) : 1;
+    return Math.max(0, Math.min(1, cur.baseP + (1 - cur.baseP) * frac));
+  }, []);
+
+  const getCurrentLineMs = useCallback(
+    (now) => {
+      const cur = animRef.current;
+      if (cur.running && now < cur.startedAt) {
+        return timings.spanStartMs + (now - cur.startedAt);
+      }
+      const curP = getCurrentLineP(now);
+      return timings.spanStartMs + curP * timings.totalSpanMs;
+    },
+    [getCurrentLineP, timings.spanStartMs, timings.totalSpanMs]
+  );
+
+  useEffect(() => {
+    const words = timings.words;
+    if (!words.length) return undefined;
+
+    const now = Date.now();
+    const livePosMs = typeof getNowPosMs === 'function' ? getNowPosMs() : (syncPosition || 0) * 1000;
+    const expectedP = Math.max(0, Math.min(1, (livePosMs - timings.spanStartMs) / timings.totalSpanMs));
+    const expectedMs = Math.min(timings.spanEndMs, livePosMs);
+    const cur = animRef.current;
+    const sameLine = cur.identity === lineIdentity;
+
+    if (!isPlaying) {
+      let frozenP = expectedP;
+      if (sameLine) {
+        const curP = getCurrentLineP(now);
+        const curMs = getCurrentLineMs(now);
+        if (cur.running || Math.abs(expectedMs - curMs) <= 120) {
+          frozenP = curP;
+        }
+      }
+      if (activeLineAnimRef.current) {
+        activeLineAnimRef.current.stop();
+        activeLineAnimRef.current = null;
+      }
+      lineProgress.stopAnimation();
+      lineProgress.setValue(frozenP);
+      animRef.current = {
+        running: false,
+        identity: lineIdentity,
+        baseP: frozenP,
+        startedAt: now,
+        durationMs: 0,
+      };
+      return undefined;
+    }
+
+    if (sameLine && cur.running) {
+      const curMs = getCurrentLineMs(now);
+      if (Math.abs(expectedMs - curMs) <= 120) {
+        return undefined;
+      }
+    }
+
+    if (sameLine && !cur.running && cur.baseP >= 0.999 && expectedP >= 0.999) {
+      return undefined;
+    }
+
+    const preDelayMs = livePosMs < timings.spanStartMs ? Math.max(0, Math.round(timings.spanStartMs - livePosMs)) : 0;
+    let p0 = preDelayMs > 0 ? 0 : expectedP;
+    if (sameLine && !cur.running && preDelayMs === 0) {
+      const curMs = timings.spanStartMs + cur.baseP * timings.totalSpanMs;
+      if (Math.abs(expectedMs - curMs) <= 120) {
+        p0 = cur.baseP;
+      }
+    }
+
+    if (activeLineAnimRef.current) {
+      activeLineAnimRef.current.stop();
+      activeLineAnimRef.current = null;
+    }
+    lineProgress.stopAnimation();
+    lineProgress.setValue(p0);
+
+    if (p0 >= 0.999) {
+      animRef.current = {
+        running: false,
+        identity: lineIdentity,
+        baseP: 1,
+        startedAt: now,
+        durationMs: 0,
+      };
+      return undefined;
+    }
+
+    const remMs = Math.max(16, Math.round((1 - p0) * timings.totalSpanMs));
+    const composite = Animated.timing(lineProgress, {
+      toValue: 1,
+      duration: remMs,
+      delay: preDelayMs,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+
+    animRef.current = {
+      running: true,
+      identity: lineIdentity,
+      baseP: p0,
+      startedAt: now + preDelayMs,
+      durationMs: remMs,
+    };
+    activeLineAnimRef.current = composite;
+    composite.start(({ finished }) => {
+      if (finished && animRef.current.identity === lineIdentity && activeLineAnimRef.current === composite) {
+        activeLineAnimRef.current = null;
+        animRef.current = {
+          running: false,
+          identity: lineIdentity,
+          baseP: 1,
+          startedAt: Date.now(),
+          durationMs: 0,
+        };
+      }
+    });
+    return undefined;
+  }, [
+    timings,
+    lineIdentity,
+    isPlaying,
+    syncPosition,
+    syncFetchedAt,
+    getNowPosMs,
+    lineProgress,
+    getCurrentLineP,
+    getCurrentLineMs,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (activeLineAnimRef.current) {
+        activeLineAnimRef.current.stop();
+        activeLineAnimRef.current = null;
+      }
+      lineProgress.stopAnimation();
+    },
+    [lineProgress]
+  );
+
+  const innerSize = Math.max(80, panelSize - panelPad * 2);
+  const rows = useMemo(
+    () => buildPosterRows(timings.words, innerSize, innerSize, lineIdentity, songHasTurkish),
+    [timings.words, innerSize, lineIdentity, songHasTurkish]
+  );
+
+  const settledColor = isLight ? '#0F172A' : '#FFFFFF';
+  const activeColor = glassOn
+    ? isLight
+      ? toRgba(accentColor, 1)
+      : mixWithWhite(accentColor, 0.16)
+    : toRgba(accentColor, 1);
+  const activeShadowColor = glassOn
+    ? toRgba(accentColor, isLight ? 0.36 : 0.65)
+    : 'transparent';
+
+  return (
+    <Animated.View
+      style={{
+        width: '100%',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        overflow: 'visible',
+        transform: [{ translateY: stageTranslateY }, { scale: stageScale }],
+      }}
+    >
+      {rows.map((row, rIdx) => (
+        <View
+          key={`${lineIdentity}-row-${rIdx}`}
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'nowrap',
+            alignItems: 'baseline',
+            marginBottom: row.marginBottom,
+            overflow: 'visible',
+          }}
+        >
+          {row.words.map((item, wIdx) => (
+            <PosterKineticWord
+              key={`${lineIdentity}-pw-${item.index}`}
+              word={item.upper}
+              index={item.index}
+              rowIndex={rIdx}
+              wordIndexInRow={wIdx}
+              rowWordCount={row.words.length}
+              durationMs={item.durationMs}
+              totalSpanMs={timings.totalSpanMs}
+              animMode={animMode}
+              segStart={item.segStart}
+              segEnd={item.segEnd}
+              lineProgress={lineProgress}
+              isLast={wIdx === row.words.length - 1}
+              wordGap={row.wordGap}
+              fontSize={row.fontSize}
+              lineHeight={row.lineHeight}
+              letterSpacing={row.letterSpacing}
+              settledColor={settledColor}
+              activeColor={activeColor}
+              activeShadowColor={activeShadowColor}
+              glassOn={glassOn}
+            />
+          ))}
+        </View>
+      ))}
+    </Animated.View>
+  );
+});
+
+const SpiderHalftoneOverlay = React.memo(function SpiderHalftoneOverlay({
+  dotColor = '#000000',
+  dotOpacity = 0.2,
+  cellSize = 8,
+  dotRadius = 1.45,
+  vignette = false,
+}) {
+  const rawId = useId();
+  const uid = useMemo(() => rawId.replace(/[^a-zA-Z0-9_-]/g, ''), [rawId]);
+  const [dims, setDims] = useState({ w: 0, h: 0 });
+  const handleLayout = useCallback((e) => {
+    const nw = Math.round(e.nativeEvent.layout.width);
+    const nh = Math.round(e.nativeEvent.layout.height);
+    if (nw > 0 && nh > 0) {
+      setDims((prev) => (shouldUpdateLayoutSize(prev, { w: nw, h: nh }, 2) ? { w: nw, h: nh } : prev));
+    }
+  }, []);
+
+  const patId = `shp_${uid}`;
+  const gradId = `shg_${uid}`;
+  const maskId = `shm_${uid}`;
+  const q1 = cellSize * 0.25;
+  const q3 = cellSize * 0.75;
+
+  if (!vignette) {
+    return (
+      <Svg pointerEvents="none" width="100%" height="100%" style={StyleSheet.absoluteFill}>
+        <Defs>
+          <Pattern id={patId} width={cellSize} height={cellSize} patternUnits="userSpaceOnUse">
+            <Circle cx={q1} cy={q1} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+            <Circle cx={q3} cy={q3} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+          </Pattern>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${patId})`} />
+      </Svg>
+    );
+  }
+
+  return (
+    <View pointerEvents="none" collapsable={false} onLayout={handleLayout} style={StyleSheet.absoluteFill}>
+      {dims.w > 0 && dims.h > 0 ? (
+        <Svg
+          pointerEvents="none"
+          width={dims.w}
+          height={dims.h}
+          viewBox={`0 0 ${dims.w} ${dims.h}`}
+          style={StyleSheet.absoluteFill}
+        >
+          <Defs>
+            <Pattern id={patId} width={cellSize} height={cellSize} patternUnits="userSpaceOnUse">
+              <Circle cx={q1} cy={q1} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+              <Circle cx={q3} cy={q3} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+            </Pattern>
+            <SvgRadialGradient id={gradId} cx="50%" cy="50%" rx="60%" ry="68%" fx="50%" fy="50%">
+              <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0.12} />
+              <Stop offset="42%" stopColor="#FFFFFF" stopOpacity={0.22} />
+              <Stop offset="72%" stopColor="#FFFFFF" stopOpacity={0.62} />
+              <Stop offset="92%" stopColor="#FFFFFF" stopOpacity={0.92} />
+              <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={1} />
+            </SvgRadialGradient>
+            <Mask
+              id={maskId}
+              x={0}
+              y={0}
+              width={dims.w}
+              height={dims.h}
+              maskUnits="userSpaceOnUse"
+              maskContentUnits="userSpaceOnUse"
+            >
+              <Rect x={0} y={0} width={dims.w} height={dims.h} fill={`url(#${gradId})`} />
+            </Mask>
+          </Defs>
+          <Rect x={0} y={0} width={dims.w} height={dims.h} fill={`url(#${patId})`} mask={`url(#${maskId})`} />
+        </Svg>
+      ) : null}
+    </View>
+  );
+});
+
+const SpiderHalftoneBackdrop = React.memo(function SpiderHalftoneBackdrop({
+  dotColor = '#FFFFFF',
+  dotOpacity = 0.14,
+  cellSize = 14,
+  dotRadius = 1.8,
+  fallbackWidth = 0,
+  fallbackHeight = 0,
+  rightClearance = 0,
+  orientation,
+}) {
+  const rawId = useId();
+  const uid = useMemo(() => rawId.replace(/[^a-zA-Z0-9_-]/g, ''), [rawId]);
+  const safeRight = Math.max(0, Math.round(rightClearance || 0));
+  const fbW = Math.max(0, Math.round(fallbackWidth));
+  const fbH = Math.max(0, Math.round(fallbackHeight));
+  const resolvedOrientation = orientation || (fbW > fbH ? 'landscape' : 'portrait');
+  const expectedRef = useRef({
+    orientation: resolvedOrientation,
+    rightClearance: safeRight,
+    fbW,
+    fbH,
+  });
+  expectedRef.current = {
+    orientation: resolvedOrientation,
+    rightClearance: safeRight,
+    fbW,
+    fbH,
+  };
+  const [dims, setDims] = useState({ w: 0, h: 0, orientation: '', rightClearance: -1 });
+  const handleLayout = useCallback((e) => {
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Math.round(layout.width);
+    const nh = Math.round(layout.height);
+    if (!Number.isFinite(nw) || !Number.isFinite(nh) || nw <= 0 || nh <= 0) return;
+    const exp = expectedRef.current;
+    if (exp.fbW > 0 && nw > exp.fbW + 4) return;
+    if (exp.fbH > 0 && nh > exp.fbH + 4) return;
+    if (
+      exp.rightClearance === 0 &&
+      isStaleOrientationLayout(nw, nh, exp.orientation === 'landscape', 4)
+    ) {
+      return;
+    }
+    setDims((prev) => {
+      const sameContext =
+        prev.orientation === exp.orientation && prev.rightClearance === exp.rightClearance;
+      if (sameContext && !shouldUpdateLayoutSize(prev, { w: nw, h: nh }, 2)) {
+        return prev;
+      }
+      return {
+        w: nw,
+        h: nh,
+        orientation: exp.orientation,
+        rightClearance: exp.rightClearance,
+      };
+    });
+  }, []);
+
+  const dimsFresh =
+    dims.orientation === resolvedOrientation &&
+    dims.rightClearance === safeRight &&
+    dims.w > 0 &&
+    dims.h > 0;
+  const w = dimsFresh ? dims.w : fbW;
+  const h = dimsFresh ? dims.h : fbH;
+  const patId = `shbp_${uid}`;
+  const gradId = `shbg_${uid}`;
+  const maskId = `shbm_${uid}`;
+  const fadeGradId = `shbfg_${uid}`;
+  const fadeMaskId = `shbfm_${uid}`;
+  const q1 = cellSize * 0.25;
+  const q3 = cellSize * 0.75;
+  const containerStyle =
+    safeRight > 0
+      ? { position: 'absolute', top: 0, left: 0, bottom: 0, right: safeRight, overflow: 'hidden' }
+      : StyleSheet.absoluteFill;
+
+  return (
+    <View pointerEvents="none" collapsable={false} onLayout={handleLayout} style={containerStyle}>
+      {w > 0 && h > 0 ? (
+        safeRight > 0 ? (
+          <Svg pointerEvents="none" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
+            <Defs>
+              <Pattern id={patId} width={cellSize} height={cellSize} patternUnits="userSpaceOnUse">
+                <Circle cx={q1} cy={q1} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+                <Circle cx={q3} cy={q3} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+              </Pattern>
+              <SvgRadialGradient id={gradId} cx="50%" cy="50%" rx="68%" ry="68%" fx="50%" fy="50%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0} />
+                <Stop offset="34%" stopColor="#FFFFFF" stopOpacity={0} />
+                <Stop offset="54%" stopColor="#FFFFFF" stopOpacity={0.22} />
+                <Stop offset="74%" stopColor="#FFFFFF" stopOpacity={0.62} />
+                <Stop offset="90%" stopColor="#FFFFFF" stopOpacity={0.92} />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={1} />
+              </SvgRadialGradient>
+              <Mask
+                id={maskId}
+                x={0}
+                y={0}
+                width={w}
+                height={h}
+                maskUnits="userSpaceOnUse"
+                maskContentUnits="userSpaceOnUse"
+              >
+                <Rect x={0} y={0} width={w} height={h} fill={`url(#${gradId})`} />
+              </Mask>
+              <SvgLinearGradient id={fadeGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={1} />
+                <Stop offset="76%" stopColor="#FFFFFF" stopOpacity={1} />
+                <Stop offset="90%" stopColor="#FFFFFF" stopOpacity={0.35} />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+              </SvgLinearGradient>
+              <Mask
+                id={fadeMaskId}
+                x={0}
+                y={0}
+                width={w}
+                height={h}
+                maskUnits="userSpaceOnUse"
+                maskContentUnits="userSpaceOnUse"
+              >
+                <Rect x={0} y={0} width={w} height={h} fill={`url(#${fadeGradId})`} />
+              </Mask>
+            </Defs>
+            <G mask={`url(#${fadeMaskId})`}>
+              <Rect x={0} y={0} width={w} height={h} fill={`url(#${patId})`} mask={`url(#${maskId})`} />
+            </G>
+          </Svg>
+        ) : (
+          <Svg pointerEvents="none" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={StyleSheet.absoluteFill}>
+            <Defs>
+              <Pattern id={patId} width={cellSize} height={cellSize} patternUnits="userSpaceOnUse">
+                <Circle cx={q1} cy={q1} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+                <Circle cx={q3} cy={q3} r={dotRadius} fill={dotColor} fillOpacity={dotOpacity} />
+              </Pattern>
+              <SvgRadialGradient id={gradId} cx="50%" cy="50%" rx="68%" ry="68%" fx="50%" fy="50%">
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0} />
+                <Stop offset="34%" stopColor="#FFFFFF" stopOpacity={0} />
+                <Stop offset="54%" stopColor="#FFFFFF" stopOpacity={0.22} />
+                <Stop offset="74%" stopColor="#FFFFFF" stopOpacity={0.62} />
+                <Stop offset="90%" stopColor="#FFFFFF" stopOpacity={0.92} />
+                <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={1} />
+              </SvgRadialGradient>
+              <Mask
+                id={maskId}
+                x={0}
+                y={0}
+                width={w}
+                height={h}
+                maskUnits="userSpaceOnUse"
+                maskContentUnits="userSpaceOnUse"
+              >
+                <Rect x={0} y={0} width={w} height={h} fill={`url(#${gradId})`} />
+              </Mask>
+            </Defs>
+            <Rect x={0} y={0} width={w} height={h} fill={`url(#${patId})`} mask={`url(#${maskId})`} />
+          </Svg>
+        )
+      ) : null}
+    </View>
+  );
+});
+
+const SPIDER_GROUP_PATTERNS = {
+  2: [[1, 1]],
+  3: [
+    [1, 2],
+    [2, 1],
+  ],
+  4: [
+    [1, 2, 1],
+    [2, 2],
+    [1, 3],
+  ],
+  5: [
+    [1, 2, 2],
+    [2, 1, 2],
+    [2, 3],
+  ],
+  6: [
+    [1, 2, 2, 1],
+    [2, 2, 2],
+    [2, 1, 3],
+  ],
+  7: [
+    [1, 3, 2, 1],
+    [2, 2, 2, 1],
+    [2, 3, 2],
+  ],
+  8: [
+    [1, 3, 2, 2],
+    [2, 2, 2, 2],
+    [2, 3, 1, 2],
+  ],
+  9: [
+    [1, 3, 2, 3],
+    [2, 3, 2, 2],
+    [2, 2, 3, 2],
+  ],
+  10: [
+    [2, 3, 2, 3],
+    [1, 3, 3, 3],
+    [2, 2, 3, 3],
+  ],
+};
+
+const SPIDER_POS_BANDS = [0.1, 0.5, 0.86];
+
+const buildSpiderComicLayout = (words, stageW, stageH, seedKey, isLandscape, songHasTurkish = false) => {
+  if (!words || !words.length || stageW <= 0 || stageH <= 0) return [];
+  const lineText = words.map((w) => String(w.text || '')).join(' ');
+  const items = words.map((w, idx) => {
+    const upper = toLocaleAwareUpper(w.text, lineText, songHasTurkish);
+    return {
+      ...w,
+      index: idx,
+      upper,
+      em: estimatePosterWordEm(upper),
+      hasBreakPunct: /(?:[,;:—–\-?!.]|\.\.\.)["'”’)\]]*$/.test(upper),
+    };
+  });
+
+  const seed = hashPosterSeed(seedKey);
+  const n = items.length;
+  const rawGroups = [];
+
+  if (n === 1) {
+    rawGroups.push(items);
+  } else {
+    const hasPunct = items.some((it, i) => i < n - 1 && it.hasBreakPunct);
+    if (hasPunct) {
+      let current = [];
+      let currentEm = 0;
+      const maxPerBox = n > 12 ? 4 : 3;
+      for (let i = 0; i < n; i++) {
+        const it = items[i];
+        const nextEm = currentEm + (current.length > 0 ? 0.3 : 0) + it.em;
+        if (current.length > 0 && (current.length >= maxPerBox || (nextEm > 10.5 && rawGroups.length < 4))) {
+          rawGroups.push(current);
+          current = [it];
+          currentEm = it.em;
+        } else {
+          current.push(it);
+          currentEm = nextEm;
+        }
+        if (it.hasBreakPunct && i < n - 1 && rawGroups.length < 4) {
+          rawGroups.push(current);
+          current = [];
+          currentEm = 0;
+        }
+      }
+      if (current.length) rawGroups.push(current);
+    } else if (SPIDER_GROUP_PATTERNS[n]) {
+      const variants = SPIDER_GROUP_PATTERNS[n];
+      const pattern = variants[seed % variants.length];
+      let cursor = 0;
+      for (let g = 0; g < pattern.length && cursor < n; g++) {
+        const target = pattern[g];
+        const slice = [];
+        let em = 0;
+        for (let k = 0; k < target && cursor < n; k++) {
+          const w = items[cursor];
+          const nextEm = em + (slice.length > 0 ? 0.3 : 0) + w.em;
+          if (slice.length > 0 && nextEm > 11 && rawGroups.length < 4) break;
+          slice.push(w);
+          em = nextEm;
+          cursor += 1;
+        }
+        if (slice.length) rawGroups.push(slice);
+      }
+      while (cursor < n) {
+        const slice = items.slice(cursor, cursor + 3);
+        rawGroups.push(slice);
+        cursor += slice.length;
+      }
+    } else {
+      const targetBoxes = Math.min(5, Math.max(3, Math.ceil(n / 3)));
+      let cursor = 0;
+      for (let b = 0; b < targetBoxes && cursor < n; b++) {
+        const boxesLeft = targetBoxes - b;
+        const wordsLeft = n - cursor;
+        const take = Math.max(1, Math.min(4, Math.ceil(wordsLeft / boxesLeft)));
+        rawGroups.push(items.slice(cursor, cursor + take));
+        cursor += take;
+      }
+    }
+  }
+
+  const usableW = Math.max(140, stageW - 16);
+  const usableH = Math.max(110, stageH - 14);
+  const boxCount = rawGroups.length;
+  const whiteIndex = boxCount >= 2 ? 1 + ((seed >> 3) % (boxCount - 1)) : -1;
+  const baseFontTarget = isLandscape
+    ? Math.max(22, Math.min(31, Math.round(Math.min(usableW * 0.056, usableH * 0.125))))
+    : Math.max(21, Math.min(29, Math.round(Math.min(usableW * 0.072, usableH * 0.068))));
+
+  const boxes = rawGroups.map((grp, bIdx) => {
+    const text = grp.map((w) => w.upper).join(' ');
+    const em = estimatePosterWordEm(text);
+    const isPunch = grp.length === 1 && (/[!?]/.test(text) || text.length <= 7);
+    const isWhite = bIdx === whiteIndex;
+    const rawFont = isPunch ? Math.min(isLandscape ? 36 : 34, baseFontTarget + 4) : baseFontTarget;
+    const bSeed = hashPosterSeed(`${seedKey}-b-${bIdx}`);
+    const tiltDir = (bIdx + (seed & 1)) % 2 === 0 ? -1 : 1;
+    const tiltMag = 0.65 + ((bSeed % 12) / 11) * 1.1;
+    const tiltDeg = Number((tiltDir * Math.min(1.8, tiltMag)).toFixed(2));
+    return {
+      index: bIdx,
+      text,
+      em,
+      isPunch,
+      isWhite,
+      fontSize: rawFont,
+      segStart: grp[0].segStart,
+      segEnd: grp[grp.length - 1].segEnd,
+      tiltDeg,
+      bSeed,
+    };
+  });
+
+  const estimateBoxDims = (box, fontSize) => {
+    const padH = Math.max(11, Math.round(fontSize * 0.62));
+    const padV = Math.max(7, Math.round(fontSize * 0.34));
+    const textW = box.em * fontSize * 1.06;
+    const w = Math.ceil(textW + padH * 2 + 12);
+    const lineHeight = Math.round(fontSize * 1.12);
+    const lines = w > usableW ? Math.ceil(textW / Math.max(80, usableW - padH * 2 - 12)) : 1;
+    const clampedW = Math.min(usableW, w);
+    const h = Math.ceil(lines * lineHeight + padV * 2 + 12);
+    return { w: clampedW, h, padH, padV, lineHeight };
+  };
+
+  const baseGap = isLandscape ? Math.max(16, Math.min(24, Math.round(usableW * 0.03))) : 14;
+  const rawRows = [];
+  let bCursor = 0;
+  while (bCursor < boxes.length) {
+    const remaining = boxes.length - bCursor;
+    const cur = boxes[bCursor];
+    const next = boxes[bCursor + 1];
+    const third = boxes[bCursor + 2];
+
+    if (
+      isLandscape &&
+      third &&
+      remaining !== 4 &&
+      (remaining >= 5 || (remaining === 3 && usableH < 175))
+    ) {
+      const d1 = estimateBoxDims(cur, cur.fontSize);
+      const d2 = estimateBoxDims(next, next.fontSize);
+      const d3 = estimateBoxDims(third, third.fontSize);
+      if (d1.w + d2.w + d3.w + baseGap * 2 <= usableW * 0.96) {
+        rawRows.push([cur, next, third]);
+        bCursor += 3;
+        continue;
+      }
+    }
+
+    const canTryPair =
+      Boolean(next) &&
+      (boxes.length >= 3 || (isLandscape && boxes.length === 2 && usableH < 170));
+    const preferSingleFirst =
+      !isLandscape && boxes.length === 3 && bCursor === 0 && seed % 2 === 1;
+    const preferSingleFirstLand =
+      isLandscape && boxes.length === 3 && bCursor === 0 && seed % 2 === 1 && usableH >= 175;
+    if (canTryPair && !preferSingleFirst && !preferSingleFirstLand) {
+      const d1 = estimateBoxDims(cur, cur.fontSize);
+      const d2 = estimateBoxDims(next, next.fontSize);
+      if (d1.w + d2.w + baseGap <= usableW * 0.96) {
+        rawRows.push([cur, next]);
+        bCursor += 2;
+        continue;
+      }
+    }
+
+    rawRows.push([cur]);
+    bCursor += 1;
+  }
+
+  const rowGapBase = Math.max(10, Math.min(22, Math.round(usableH * 0.048)));
+
+  const computeRowMetrics = (scaleFactor) =>
+    rawRows.map((rowBoxes) => {
+      const measured = rowBoxes.map((box) => {
+        const minF = 20;
+        const maxF = box.isPunch ? (isLandscape ? 36 : 34) : isLandscape ? 32 : 31;
+        let f = Math.max(minF, Math.min(maxF, Math.round(box.fontSize * scaleFactor)));
+        let dims = estimateBoxDims(box, f);
+        if (rowBoxes.length === 1 && dims.w >= usableW) {
+          const fitF = Math.floor((usableW - 36) / Math.max(1, box.em * 1.08));
+          f = Math.max(minF, Math.min(f, fitF));
+          dims = estimateBoxDims(box, f);
+        }
+        return { box, fontSize: f, ...dims };
+      });
+      if (measured.length >= 2) {
+        const gapsTotal = baseGap * (measured.length - 1);
+        const sumW = measured.reduce((acc, m) => acc + m.w, 0);
+        if (sumW + gapsTotal > usableW) {
+          const shrink = (usableW - gapsTotal) / Math.max(1, sumW);
+          for (let i = 0; i < measured.length; i++) {
+            const f = Math.max(20, Math.floor(measured[i].fontSize * shrink));
+            measured[i] = { box: measured[i].box, fontSize: f, ...estimateBoxDims(measured[i].box, f) };
+          }
+        }
+      }
+      const rowH = Math.max(...measured.map((m) => m.h));
+      return { items: measured, rowH };
+    });
+
+  let scaleFactor = 1;
+  let metrics = computeRowMetrics(scaleFactor);
+  let totalH =
+    metrics.reduce((acc, r) => acc + r.rowH, 0) + Math.max(0, metrics.length - 1) * rowGapBase;
+
+  if (totalH > usableH * 0.96 && totalH > 0) {
+    scaleFactor = Math.max(0.65, (usableH * 0.94) / totalH);
+    metrics = computeRowMetrics(scaleFactor);
+    totalH =
+      metrics.reduce((acc, r) => acc + r.rowH, 0) + Math.max(0, metrics.length - 1) * rowGapBase;
+  }
+
+  const finalRowGap =
+    metrics.length > 1
+      ? Math.max(8, Math.min(rowGapBase, Math.floor((usableH - metrics.reduce((a, r) => a + r.rowH, 0)) / (metrics.length - 1))))
+      : 0;
+
+  const bandOffset = seed % SPIDER_POS_BANDS.length;
+  return metrics.map((row, rIdx) => {
+    const count = row.items.length;
+    if (count >= 2) {
+      const sumW = row.items.reduce((acc, m) => acc + m.w, 0);
+      const baseContentW = sumW + baseGap * (count - 1);
+      const spareW = Math.max(0, usableW - baseContentW);
+      const maxGap = isLandscape ? 42 : 24;
+      const extraGap = Math.floor((spareW * 0.35) / (count - 1));
+      const itemGap = Math.min(maxGap, baseGap + extraGap);
+      const rowContentW = sumW + itemGap * (count - 1);
+      const remW = Math.max(0, usableW - rowContentW);
+      const jitter = (((row.items[0].box.bSeed >> 3) % 9) / 8 - 0.5) * 0.14;
+      let anchorRatio = 0.5;
+      if (metrics.length > 1) {
+        const leanRight = (seed + rIdx) % 2 === 1;
+        anchorRatio = (leanRight ? 0.74 : 0.24) + jitter;
+      } else {
+        anchorRatio = 0.5 + jitter * 0.4;
+      }
+      anchorRatio = Math.max(0.04, Math.min(0.96, anchorRatio));
+      const rowOffsetLeft = Math.round(remW * anchorRatio);
+      const staggerParity = (seed + rIdx) % 2;
+
+      return {
+        isMulti: true,
+        rowOffsetLeft,
+        itemGap,
+        marginBottom: rIdx === metrics.length - 1 ? 0 : finalRowGap,
+        items: row.items.map((m, i) => ({
+          ...m.box,
+          fontSize: m.fontSize,
+          lineHeight: m.lineHeight,
+          padH: m.padH,
+          padV: m.padV,
+          maxWidth: Math.max(96, Math.min(usableW - rowOffsetLeft, m.w + 12)),
+          offsetTop: (i + staggerParity) % 2 === 1 ? (count === 3 && i === 1 ? 9 : 7) : 0,
+        })),
+      };
+    }
+
+    const m = row.items[0];
+    const isCenteredSingle = metrics.length === 1;
+    const spareW = Math.max(0, usableW - m.w);
+    const jitter = (((m.box.bSeed >> 4) % 10) / 9 - 0.5) * 0.14;
+    let posRatio = 0.5;
+    if (metrics.length === 2) {
+      const leanRight = (seed + rIdx) % 2 === 1;
+      posRatio = (leanRight ? 0.76 : 0.22) + jitter;
+    } else if (metrics.length >= 3) {
+      const baseBand = SPIDER_POS_BANDS[(rIdx + bandOffset) % SPIDER_POS_BANDS.length];
+      posRatio = baseBand + jitter;
+    }
+    posRatio = Math.max(0.03, Math.min(0.94, posRatio));
+    const marginLeft = isCenteredSingle ? 0 : Math.round(spareW * posRatio);
+    return {
+      isMulti: false,
+      isCentered: isCenteredSingle,
+      marginLeft,
+      marginBottom: rIdx === metrics.length - 1 ? 0 : finalRowGap,
+      items: [
+        {
+          ...m.box,
+          fontSize: m.fontSize,
+          lineHeight: m.lineHeight,
+          padH: m.padH,
+          padV: m.padV,
+          maxWidth: isCenteredSingle ? usableW : Math.max(120, usableW - marginLeft),
+          offsetTop: 0,
+        },
+      ],
+    };
+  });
+};
+
+const SpiderComicBox = React.memo(function SpiderComicBox({
+  boxIndex,
+  text,
+  segStart,
+  segEnd,
+  totalSpanMs,
+  lineProgress,
+  isWhite,
+  fontSize,
+  lineHeight,
+  padH,
+  padV,
+  tiltDeg,
+  maxWidth,
+  offsetTop,
+  marginLeft = 0,
+}) {
+  const s0 = Math.max(0, Math.min(0.94, segStart));
+  const safeTotalMs = Math.max(200, totalSpanMs || 1000);
+  const rawPop = Math.max(0.014, 140 / safeTotalMs);
+  const popDur = Math.min(rawPop, Math.max(0.014, (1 - s0) * 0.85));
+  const pOp = s0 + popDur * 0.42;
+  const pPeak = s0 + popDur * 0.62;
+  const pSettle = Math.min(0.996, s0 + popDur);
+
+  const gSpan = Math.min(pSettle - s0, Math.max(0.01, 105 / safeTotalMs));
+  const g1 = s0 + gSpan * 0.24;
+  const g2 = s0 + gSpan * 0.56;
+  const g3 = s0 + gSpan;
+  const glitchDir = (boxIndex || 0) % 2 === 0 ? 1 : -1;
+
+  const opacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, pOp, 1],
+        outputRange: [0, 1, 1],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, pOp]
+  );
+
+  const scale = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, pPeak, pSettle],
+        outputRange: [0.88, 1.02, 1],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, pPeak, pSettle]
+  );
+
+  const translateY = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, pSettle],
+        outputRange: [6, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, pSettle]
+  );
+
+  const glitchX = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [glitchDir * 3.5, -glitchDir * 2.2, glitchDir * 0.9, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3, glitchDir]
+  );
+
+  const cyanOpacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [0, 0.34, 0.14, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3]
+  );
+
+  const cyanX = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [-glitchDir * 5, -glitchDir * 3.5, -glitchDir * 1, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3, glitchDir]
+  );
+
+  const cyanY = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [-1.5, -1, 0, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3]
+  );
+
+  const crimsonOpacity = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [0, 0.32, 0.12, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3]
+  );
+
+  const crimsonX = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [glitchDir * 5, glitchDir * 3.5, glitchDir * 1, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3, glitchDir]
+  );
+
+  const crimsonY = useMemo(
+    () =>
+      lineProgress.interpolate({
+        inputRange: [s0, g1, g2, g3],
+        outputRange: [1.5, 1, 0, 0],
+        extrapolate: 'clamp',
+      }),
+    [lineProgress, s0, g1, g2, g3]
+  );
+
+  const [boxFrame, setBoxFrame] = useState(null);
+  const handleBoxLayout = useCallback((e) => {
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const { x, y, width, height } = layout;
+    if (
+      Number.isFinite(x) &&
+      Number.isFinite(y) &&
+      Number.isFinite(width) &&
+      Number.isFinite(height) &&
+      width > 0 &&
+      height > 0
+    ) {
+      setBoxFrame((prev) =>
+        prev &&
+        Math.abs(prev.x - x) < 0.5 &&
+        Math.abs(prev.y - y) < 0.5 &&
+        Math.abs(prev.w - width) < 0.5 &&
+        Math.abs(prev.h - height) < 0.5
+          ? prev
+          : { x, y, w: width, h: height }
+      );
+    }
+  }, []);
+
+  const frameOverlayStyle = boxFrame
+    ? {
+        position: 'absolute',
+        left: boxFrame.x,
+        top: boxFrame.y,
+        width: boxFrame.w,
+        height: boxFrame.h,
+      }
+    : StyleSheet.absoluteFill;
+
+  const rotateStr = `${tiltDeg}deg`;
+
+  return (
+    <Animated.View
+      style={{
+        position: 'relative',
+        alignSelf: 'flex-start',
+        maxWidth,
+        marginTop: offsetTop,
+        marginLeft,
+        opacity,
+        transform: [{ translateX: glitchX }, { translateY }, { scale }, { rotate: rotateStr }],
+      }}
+    >
+      <View
+        pointerEvents="none"
+        style={[
+          frameOverlayStyle,
+          {
+            backgroundColor: '#000000',
+            borderRadius: 3,
+            transform: [{ translateX: -7 }, { translateY: 7 }],
+          },
+        ]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          frameOverlayStyle,
+          {
+            borderRadius: 3,
+            borderWidth: 2,
+            borderColor: '#00E5FF',
+            backgroundColor: 'rgba(0,229,255,0.22)',
+            opacity: cyanOpacity,
+            transform: [{ translateX: cyanX }, { translateY: cyanY }],
+          },
+        ]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          frameOverlayStyle,
+          {
+            borderRadius: 3,
+            borderWidth: 2,
+            borderColor: '#FF1744',
+            backgroundColor: 'rgba(255,23,68,0.22)',
+            opacity: crimsonOpacity,
+            transform: [{ translateX: crimsonX }, { translateY: crimsonY }],
+          },
+        ]}
+      />
+      <View
+        onLayout={handleBoxLayout}
+        style={{
+          alignSelf: 'flex-start',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: isWhite ? '#FFFFFF' : '#FFE600',
+          borderWidth: 3,
+          borderColor: '#000000',
+          borderRadius: 3,
+          paddingHorizontal: padH,
+          paddingVertical: padV,
+          overflow: 'hidden',
+        }}
+      >
+        <SpiderHalftoneOverlay
+          dotColor={isWhite ? '#000000' : '#E59A00'}
+          dotOpacity={isWhite ? 0.08 : 0.28}
+          cellSize={8}
+          dotRadius={isWhite ? 1.25 : 1.4}
+          vignette={!isWhite}
+        />
+        <Text
+          numberOfLines={2}
+          adjustsFontSizeToFit
+          minimumFontScale={0.78}
+          style={{
+            fontSize,
+            lineHeight,
+            fontWeight: '900',
+            fontStyle: 'italic',
+            letterSpacing: -0.4,
+            textAlign: 'center',
+            color: '#000000',
+            paddingHorizontal: 2,
+          }}
+        >
+          {text}
+        </Text>
+      </View>
+    </Animated.View>
+  );
+});
+
+const FullscreenSpiderPoster = React.memo(function FullscreenSpiderPoster({
+  timings,
+  lineIdentity,
+  isPlaying,
+  syncPosition,
+  syncFetchedAt,
+  getNowPosMs,
+  stageWidth,
+  stageHeight,
+  isLandscape,
+  songHasTurkish = false,
+}) {
+  const lineProgress = useRef(new Animated.Value(0)).current;
+  const stageGlitch = useRef(new Animated.Value(0)).current;
+  const lastGlitchIdentityRef = useRef('');
+  const activeLineAnimRef = useRef(null);
+  const animRef = useRef({
+    running: false,
+    identity: '',
+    baseP: 0,
+    startedAt: 0,
+    durationMs: 0,
+  });
+
+  useEffect(() => {
+    if (!isPlaying) {
+      stageGlitch.stopAnimation();
+      stageGlitch.setValue(0);
+      return undefined;
+    }
+    if (lastGlitchIdentityRef.current === lineIdentity) {
+      return undefined;
+    }
+    lastGlitchIdentityRef.current = lineIdentity;
+    stageGlitch.stopAnimation();
+    stageGlitch.setValue(1);
+    const kick = Animated.timing(stageGlitch, {
+      toValue: 0,
+      duration: 110,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    kick.start();
+    return () => {
+      kick.stop();
+      stageGlitch.setValue(0);
+    };
+  }, [lineIdentity, isPlaying, stageGlitch]);
+
+  const stageGlitchDir = useMemo(() => (hashPosterSeed(lineIdentity) % 2 === 0 ? 1 : -1), [lineIdentity]);
+  const stageGlitchX = useMemo(
+    () =>
+      stageGlitch.interpolate({
+        inputRange: [0, 0.35, 0.7, 1],
+        outputRange: [0, -stageGlitchDir * 1.5, stageGlitchDir * 3, -stageGlitchDir * 2],
+        extrapolate: 'clamp',
+      }),
+    [stageGlitch, stageGlitchDir]
+  );
+
+  const getCurrentLineP = useCallback((now) => {
+    const cur = animRef.current;
+    if (!cur.running) return cur.baseP;
+    const elapsed = now - cur.startedAt;
+    if (elapsed <= 0) return cur.baseP;
+    const frac = cur.durationMs > 0 ? Math.min(1, elapsed / cur.durationMs) : 1;
+    return Math.max(0, Math.min(1, cur.baseP + (1 - cur.baseP) * frac));
+  }, []);
+
+  const getCurrentLineMs = useCallback(
+    (now) => {
+      const cur = animRef.current;
+      if (cur.running && now < cur.startedAt) {
+        return timings.spanStartMs + (now - cur.startedAt);
+      }
+      const curP = getCurrentLineP(now);
+      return timings.spanStartMs + curP * timings.totalSpanMs;
+    },
+    [getCurrentLineP, timings.spanStartMs, timings.totalSpanMs]
+  );
+
+  useEffect(() => {
+    const words = timings.words;
+    if (!words.length) return undefined;
+
+    const now = Date.now();
+    const livePosMs = typeof getNowPosMs === 'function' ? getNowPosMs() : (syncPosition || 0) * 1000;
+    const expectedP = Math.max(0, Math.min(1, (livePosMs - timings.spanStartMs) / timings.totalSpanMs));
+    const expectedMs = Math.min(timings.spanEndMs, livePosMs);
+    const cur = animRef.current;
+    const sameLine = cur.identity === lineIdentity;
+
+    if (!isPlaying) {
+      let frozenP = expectedP;
+      if (sameLine) {
+        const curP = getCurrentLineP(now);
+        const curMs = getCurrentLineMs(now);
+        if (cur.running || Math.abs(expectedMs - curMs) <= 120) {
+          frozenP = curP;
+        }
+      }
+      if (activeLineAnimRef.current) {
+        activeLineAnimRef.current.stop();
+        activeLineAnimRef.current = null;
+      }
+      lineProgress.stopAnimation();
+      lineProgress.setValue(frozenP);
+      animRef.current = {
+        running: false,
+        identity: lineIdentity,
+        baseP: frozenP,
+        startedAt: now,
+        durationMs: 0,
+      };
+      return undefined;
+    }
+
+    if (sameLine && cur.running) {
+      const curMs = getCurrentLineMs(now);
+      if (Math.abs(expectedMs - curMs) <= 120) {
+        return undefined;
+      }
+    }
+
+    if (sameLine && !cur.running && cur.baseP >= 0.999 && expectedP >= 0.999) {
+      return undefined;
+    }
+
+    const preDelayMs = livePosMs < timings.spanStartMs ? Math.max(0, Math.round(timings.spanStartMs - livePosMs)) : 0;
+    let p0 = preDelayMs > 0 ? 0 : expectedP;
+    if (sameLine && !cur.running && preDelayMs === 0) {
+      const curMs = timings.spanStartMs + cur.baseP * timings.totalSpanMs;
+      if (Math.abs(expectedMs - curMs) <= 120) {
+        p0 = cur.baseP;
+      }
+    }
+
+    if (activeLineAnimRef.current) {
+      activeLineAnimRef.current.stop();
+      activeLineAnimRef.current = null;
+    }
+    lineProgress.stopAnimation();
+    lineProgress.setValue(p0);
+
+    if (p0 >= 0.999) {
+      animRef.current = {
+        running: false,
+        identity: lineIdentity,
+        baseP: 1,
+        startedAt: now,
+        durationMs: 0,
+      };
+      return undefined;
+    }
+
+    const remMs = Math.max(16, Math.round((1 - p0) * timings.totalSpanMs));
+    const composite = Animated.timing(lineProgress, {
+      toValue: 1,
+      duration: remMs,
+      delay: preDelayMs,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+
+    animRef.current = {
+      running: true,
+      identity: lineIdentity,
+      baseP: p0,
+      startedAt: now + preDelayMs,
+      durationMs: remMs,
+    };
+    activeLineAnimRef.current = composite;
+    composite.start(({ finished }) => {
+      if (finished && animRef.current.identity === lineIdentity && activeLineAnimRef.current === composite) {
+        activeLineAnimRef.current = null;
+        animRef.current = {
+          running: false,
+          identity: lineIdentity,
+          baseP: 1,
+          startedAt: Date.now(),
+          durationMs: 0,
+        };
+      }
+    });
+    return undefined;
+  }, [
+    timings,
+    lineIdentity,
+    isPlaying,
+    syncPosition,
+    syncFetchedAt,
+    getNowPosMs,
+    lineProgress,
+    getCurrentLineP,
+    getCurrentLineMs,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (activeLineAnimRef.current) {
+        activeLineAnimRef.current.stop();
+        activeLineAnimRef.current = null;
+      }
+      lineProgress.stopAnimation();
+      stageGlitch.stopAnimation();
+    },
+    [lineProgress, stageGlitch]
+  );
+
+  const rows = useMemo(
+    () => buildSpiderComicLayout(timings.words, stageWidth, stageHeight, lineIdentity, isLandscape, songHasTurkish),
+    [timings.words, stageWidth, stageHeight, lineIdentity, isLandscape, songHasTurkish]
+  );
+
+  return (
+    <Animated.View
+      style={{
+        flex: 1,
+        width: '100%',
+        paddingLeft: 10,
+        paddingRight: 6,
+        paddingTop: 4,
+        paddingBottom: 10,
+        justifyContent: 'center',
+        overflow: 'visible',
+        transform: [{ translateX: stageGlitchX }],
+      }}
+    >
+      {rows.map((row, rIdx) => {
+        if (row.isMulti) {
+          return (
+            <View
+              key={`${lineIdentity}-srow-${rIdx}`}
+              style={{
+                width: '100%',
+                flexDirection: 'row',
+                alignItems: 'flex-start',
+                justifyContent: 'flex-start',
+                paddingLeft: row.rowOffsetLeft,
+                marginBottom: row.marginBottom,
+                overflow: 'visible',
+              }}
+            >
+              {row.items.map((item, idxInRow) => (
+                <SpiderComicBox
+                  key={`${lineIdentity}-sb-${item.index}`}
+                  boxIndex={item.index}
+                  text={item.text}
+                  segStart={item.segStart}
+                  segEnd={item.segEnd}
+                  totalSpanMs={timings.totalSpanMs}
+                  lineProgress={lineProgress}
+                  isWhite={item.isWhite}
+                  fontSize={item.fontSize}
+                  lineHeight={item.lineHeight}
+                  padH={item.padH}
+                  padV={item.padV}
+                  tiltDeg={item.tiltDeg}
+                  maxWidth={item.maxWidth}
+                  offsetTop={item.offsetTop}
+                  marginLeft={idxInRow === 0 ? 0 : row.itemGap}
+                />
+              ))}
+            </View>
+          );
+        }
+        const item = row.items[0];
+        return (
+          <View
+            key={`${lineIdentity}-srow-${rIdx}`}
+            style={{
+              alignSelf: row.isCentered ? 'center' : 'flex-start',
+              marginLeft: row.isCentered ? 3 : row.marginLeft,
+              marginBottom: row.marginBottom,
+              overflow: 'visible',
+            }}
+          >
+            <SpiderComicBox
+              key={`${lineIdentity}-sb-${item.index}`}
+              boxIndex={item.index}
+              text={item.text}
+              segStart={item.segStart}
+              segEnd={item.segEnd}
+              totalSpanMs={timings.totalSpanMs}
+              lineProgress={lineProgress}
+              isWhite={item.isWhite}
+              fontSize={item.fontSize}
+              lineHeight={item.lineHeight}
+              padH={item.padH}
+              padV={item.padV}
+              tiltDeg={item.tiltDeg}
+              maxWidth={item.maxWidth}
+              offsetTop={item.offsetTop}
+            />
+          </View>
+        );
+      })}
+    </Animated.View>
+  );
+});
+
+const resolveLineSeekTime = (lines, lineIdx) => {
+  if (!Array.isArray(lines) || !lines.length || lineIdx < 0 || lineIdx >= lines.length) return null;
+  const extractTime = (entry) => {
+    if (!entry) return null;
+    if (typeof entry.t === 'number' && Number.isFinite(entry.t) && entry.t >= 0) {
+      return entry.t;
+    }
+    if (Array.isArray(entry.words) && entry.words.length > 0) {
+      const first = entry.words[0];
+      if (first) {
+        if (typeof first.startMs === 'number' && Number.isFinite(first.startMs) && first.startMs >= 0) {
+          return first.startMs / 1000;
+        }
+        if (typeof first.t === 'number' && Number.isFinite(first.t) && first.t >= 0) {
+          return first.t;
+        }
+        if (typeof first.start === 'number' && Number.isFinite(first.start) && first.start >= 0) {
+          return first.start;
+        }
+      }
+    }
+    return null;
+  };
+  const direct = extractTime(lines[lineIdx]);
+  if (direct !== null) return direct;
+  for (let offset = 1; offset < lines.length; offset++) {
+    const prevT = lineIdx - offset >= 0 ? extractTime(lines[lineIdx - offset]) : null;
+    if (prevT !== null) return prevT;
+    const nextT = lineIdx + offset < lines.length ? extractTime(lines[lineIdx + offset]) : null;
+    if (nextT !== null) return nextT;
+  }
+  return null;
+};
+
+const findActiveLineIdx = (lines, posSec) => {
+  let active = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].t <= posSec + 0.05) active = i;
+    else break;
+  }
+  return active;
+};
+
+const FullscreenInactiveLyricLine = React.memo(function FullscreenInactiveLyricLine({
+  line,
+  lineIdx,
+  passed,
+  lineSeekable,
+  sideFont,
+  sideLineHeight,
+  glassOn,
+  isLight,
+  linePressHighlight,
+  lyricSideStyle,
+  inactivePadH,
+  onPressIn,
+  onSeekLine,
+  onLineLayout,
+}) {
+  const handlePress = useCallback(() => {
+    onSeekLine(line, lineIdx);
+  }, [onSeekLine, line, lineIdx]);
+
+  const handleLayout = useCallback(
+    (event) => {
+      onLineLayout(lineIdx, event.nativeEvent.layout.y);
+    },
+    [onLineLayout, lineIdx]
+  );
+
+  const lineText = line.text || '♪';
+  const lineA11yLabel = `Satıra atla: ${line.text || 'Müzik'}`;
+  const baseOpacity = glassOn ? (passed ? 0.78 : 0.36) : passed ? 0.8 : 0.38;
+
+  return (
+    <Pressable
+      disabled={!lineSeekable}
+      onPressIn={onPressIn}
+      onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={lineA11yLabel}
+      onLayout={handleLayout}
+      style={({ pressed }) => [
+        {
+          alignSelf: 'stretch',
+          overflow: 'visible',
+          borderRadius: glassOn ? 12 : 10,
+          backgroundColor: pressed && lineSeekable ? linePressHighlight : 'transparent',
+          paddingHorizontal: inactivePadH,
+          marginHorizontal: -inactivePadH,
+          paddingVertical: glassOn ? 10 : 8,
+          marginVertical: glassOn ? -2 : 0,
+        },
+      ]}
+    >
+      {({ pressed }) => (
+        <Text
+          style={[
+            lyricSideStyle,
+            {
+              fontSize: sideFont,
+              lineHeight: sideLineHeight,
+              opacity: pressed && lineSeekable ? 0.94 : baseOpacity,
+              fontWeight: '500',
+              textAlign: 'left',
+              width: '100%',
+            },
+            glassOn && {
+              color: isLight ? '#0F172A' : '#FFFFFF',
+            },
+          ]}
+        >
+          {lineText}
+        </Text>
+      )}
+    </Pressable>
+  );
+});
+
+const FullscreenLyricsFades = React.memo(function FullscreenLyricsFades({
+  isLight,
+  fsTopPad,
+  bottomFadeH,
+}) {
+  const fadeTopColors = useMemo(
+    () =>
+      isLight
+        ? ['rgba(243,245,248,0.96)', 'rgba(243,245,248,0.68)', 'rgba(243,245,248,0.22)', 'rgba(243,245,248,0)']
+        : ['rgba(13,17,29,0.96)', 'rgba(13,17,29,0.68)', 'rgba(13,17,29,0.22)', 'rgba(13,17,29,0)'],
+    [isLight]
+  );
+  const fadeBottomColors = useMemo(
+    () =>
+      isLight
+        ? ['rgba(243,245,248,0)', 'rgba(243,245,248,0.28)', 'rgba(243,245,248,0.76)', 'rgba(243,245,248,0.96)']
+        : ['rgba(13,17,29,0)', 'rgba(13,17,29,0.28)', 'rgba(13,17,29,0.76)', 'rgba(13,17,29,0.96)'],
+    [isLight]
+  );
+
+  return (
+    <>
+      <LinearGradient
+        pointerEvents="none"
+        colors={fadeTopColors}
+        locations={[0, 0.38, 0.74, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: fsTopPad + 56,
+          zIndex: 1,
+        }}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={fadeBottomColors}
+        locations={[0, 0.28, 0.62, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={{
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: bottomFadeH,
+          zIndex: 1,
+        }}
+      />
+    </>
+  );
+});
+
+const FullscreenLyricsControls = React.memo(function FullscreenLyricsControls({
+  topOffset,
+  rightOffset,
+  glassOn,
+  isLight,
+  accentColor,
+  cardColor,
+  hairlineColor,
+  textColor,
+  titleColor,
+  showSyncBtn,
+  showAnimStyleBtn,
+  showCloseBtn,
+  animIconName,
+  animA11yLabel,
+  isAnimAccentActive,
+  layoutIconName,
+  layoutA11yLabel,
+  isLayoutAccentActive,
+  onSync,
+  onCycleAnimMode,
+  onToggleLayout,
+  onClose,
+}) {
+  const glassShadow = isLight
+    ? {
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.12,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 5,
+      }
+    : GLASS.control.shadow;
+  const glassPillBg = isLight ? 'rgba(255,255,255,0.72)' : 'rgba(20,26,42,0.72)';
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={{
+        position: 'absolute',
+        top: topOffset,
+        right: rightOffset,
+        flexDirection: 'row',
+        alignItems: 'center',
+        zIndex: 4,
+      }}
+    >
+      {showSyncBtn &&
+        (glassOn ? (
+          <View
+            style={[
+              {
+                borderRadius: 999,
+                marginRight: 8,
+                backgroundColor: glassPillBg,
+              },
+              glassShadow,
+            ]}
+          >
+            <View style={{ borderRadius: 999, overflow: 'hidden' }}>
+              <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" />
+              <Pressable
+                onPress={onSync}
+                accessibilityRole="button"
+                accessibilityLabel="Çalan şarkı sözüne eşitle"
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                }}
+              >
+                <Ionicons name="sync-outline" size={17} color={accentColor} />
+                <Text style={{ color: isLight ? '#0F172A' : '#FFFFFF', fontSize: 13, fontWeight: '700', marginLeft: 6 }}>
+                  Eşitle
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <Pressable
+            onPress={onSync}
+            accessibilityRole="button"
+            accessibilityLabel="Çalan şarkı sözüne eşitle"
+            style={{
+              elevation: 2,
+              flexDirection: 'row',
+              alignItems: 'center',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              marginRight: 8,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: hairlineColor,
+              backgroundColor: cardColor,
+            }}
+          >
+            <Ionicons name="sync-outline" size={17} color={accentColor} />
+            <Text style={{ color: textColor, fontSize: 13, fontWeight: '700', marginLeft: 6 }}>Eşitle</Text>
+          </Pressable>
+        ))}
+      {showAnimStyleBtn ? (
+        glassOn ? (
+          <View
+            style={[
+              {
+                width: 36,
+                height: 36,
+                borderRadius: 999,
+                marginRight: 8,
+                backgroundColor: glassPillBg,
+              },
+              glassShadow,
+            ]}
+          >
+            <Pressable
+              onPress={onCycleAnimMode}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel={animA11yLabel}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 999,
+                overflow: 'hidden',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <LiquidGlassCircleOverlay
+                size={36}
+                isDark={!isLight}
+                accentColor={isAnimAccentActive ? accentColor : undefined}
+                active={isAnimAccentActive}
+              />
+              <Ionicons
+                name={animIconName}
+                size={17}
+                color={isAnimAccentActive ? accentColor : isLight ? '#0F172A' : '#FFFFFF'}
+              />
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={onCycleAnimMode}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            accessibilityRole="button"
+            accessibilityLabel={animA11yLabel}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 999,
+              marginRight: 8,
+              alignItems: 'center',
+              justifyContent: 'center',
+              elevation: 2,
+              borderWidth: 1,
+              borderColor: isAnimAccentActive ? accentColor : hairlineColor,
+              backgroundColor: cardColor,
+            }}
+          >
+            <Ionicons name={animIconName} size={17} color={accentColor} />
+          </Pressable>
+        )
+      ) : null}
+      {glassOn ? (
+        <View
+          style={[
+            {
+              width: 36,
+              height: 36,
+              borderRadius: 999,
+              marginRight: showCloseBtn ? 8 : 0,
+              backgroundColor: glassPillBg,
+            },
+            glassShadow,
+          ]}
+        >
+          <Pressable
+            onPress={onToggleLayout}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            accessibilityRole="button"
+            accessibilityLabel={layoutA11yLabel}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 999,
+              overflow: 'hidden',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <LiquidGlassCircleOverlay
+              size={36}
+              isDark={!isLight}
+              accentColor={isLayoutAccentActive ? accentColor : undefined}
+              active={isLayoutAccentActive}
+            />
+            <Ionicons
+              name={layoutIconName}
+              size={17}
+              color={isLayoutAccentActive ? accentColor : isLight ? '#0F172A' : '#FFFFFF'}
+            />
+          </Pressable>
+        </View>
+      ) : (
+        <Pressable
+          onPress={onToggleLayout}
+          hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+          accessibilityRole="button"
+          accessibilityLabel={layoutA11yLabel}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 999,
+            marginRight: showCloseBtn ? 8 : 0,
+            alignItems: 'center',
+            justifyContent: 'center',
+            elevation: 2,
+            borderWidth: 1,
+            borderColor: isLayoutAccentActive ? accentColor : hairlineColor,
+            backgroundColor: cardColor,
+          }}
+        >
+          <Ionicons name={layoutIconName} size={17} color={accentColor} />
+        </Pressable>
+      )}
+      {showCloseBtn ? (
+        glassOn ? (
+          <View
+            style={[
+              {
+                width: 36,
+                height: 36,
+                borderRadius: 999,
+                backgroundColor: glassPillBg,
+              },
+              glassShadow,
+            ]}
+          >
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Tam ekran şarkı sözlerini kapat"
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 999,
+                overflow: 'hidden',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <LiquidGlassCircleOverlay size={36} isDark={!isLight} />
+              <Ionicons name="close" size={18} color={isLight ? '#0F172A' : '#FFFFFF'} />
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={onClose}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Tam ekran şarkı sözlerini kapat"
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 999,
+              alignItems: 'center',
+              justifyContent: 'center',
+              elevation: 2,
+              borderWidth: 1,
+              borderColor: hairlineColor,
+              backgroundColor: cardColor,
+            }}
+          >
+            <Ionicons name="close" size={18} color={titleColor || textColor} />
+          </Pressable>
+        )
+      ) : null}
+    </View>
+  );
+});
+
+export const LyricsBox = React.memo(function LyricsBox({
+  lyrics, position = 0, fetchedAt = 0, isPlaying = false, trackKey, fullscreen = false, bottomPadding = 110, rightPadding = 0, isLandscape = false, onClose, onPress, onSeekLine, onSeek,
+}) {
+  const { C, ACCENT, s, id: themeId, shape, soundShape, classicUi, isLight, hapticsEnabled } = useTheme();
+  const hapticsOn = hapticsEnabled !== false;
+  const isSpiderTheme = Boolean(
+    shape?.skin === 'spider' ||
+    soundShape?.skin === 'spider' ||
+    shape?.fx === 'spider' ||
+    soundShape?.fx === 'spider' ||
+    (typeof themeId === 'string' && themeId.toLowerCase().includes('spider'))
+  );
   const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
   const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const r = useResponsive();
-  const [, setLocalTick] = useState(0);
+  const [localTick, setLocalTick] = useState(0);
   const [showLyricsSync, setShowLyricsSync] = useState(false);
+  const showLyricsSyncRef = useRef(false);
+  const updateShowLyricsSync = useCallback((nextVal) => {
+    if (showLyricsSyncRef.current !== nextVal) {
+      showLyricsSyncRef.current = nextVal;
+      setShowLyricsSync(nextVal);
+    }
+  }, []);
+  const [spiderStageSize, setSpiderStageSize] = useState({ w: 0, h: 0, orientation: r.orientation });
+  const orientationRef = useRef(r.orientation);
+  orientationRef.current = r.orientation;
+  const stageWRef = useRef(r.width);
+  stageWRef.current = r.width;
+  const stageHRef = useRef(r.height);
+  stageHRef.current = r.height;
+  const isTabletRef = useRef(r.isTablet);
+  isTabletRef.current = r.isTablet;
+  const prevOrientationRef = useRef(r.orientation);
+  const lyricsOffsetsOrientationRef = useRef(r.orientation);
+  const [fullscreenLayout, setFullscreenLayout] = useState(() => persistedFullscreenLayout);
+  const [listAnimMode, setListAnimMode] = useState(() => persistedListAnimMode);
+  const [posterAnimMode, setPosterAnimMode] = useState(() => persistedPosterAnimMode);
+  const isPosterMode = fullscreenLayout === 'poster';
+  const isSpiderPoster = isSpiderTheme && isPosterMode;
+  const isStoryMode = listAnimMode === 'story';
+  const handleSpiderStageLayout = useCallback((e) => {
+    const layout = e && e.nativeEvent ? e.nativeEvent.layout : null;
+    if (!layout) return;
+    const nw = Math.round(layout.width);
+    const nh = Math.round(layout.height);
+    if (!Number.isFinite(nw) || !Number.isFinite(nh) || nw <= 40 || nh <= 40) return;
+    if (nw > stageWRef.current + 2 || nh > stageHRef.current + 2) return;
+    const curOrientation = orientationRef.current;
+    if (!isTabletRef.current && isStaleOrientationLayout(nw, nh, curOrientation === 'landscape', 4)) {
+      return;
+    }
+    setSpiderStageSize((prev) => {
+      if (prev.orientation === curOrientation && !shouldUpdateLayoutSize(prev, { w: nw, h: nh }, 2)) {
+        return prev;
+      }
+      return { w: nw, h: nh, orientation: curOrientation };
+    });
+  }, []);
+  const toggleFullscreenLayout = useCallback(() => {
+    setFullscreenLayout((prev) => {
+      const next = prev === 'list' ? 'poster' : 'list';
+      persistedFullscreenLayout = next;
+      return next;
+    });
+  }, []);
+  const cycleAnimMode = useCallback(() => {
+    if (fullscreenLayout === 'poster') {
+      setPosterAnimMode((prev) => {
+        const next = prev === 'choreo' ? 'curtain' : prev === 'curtain' ? 'slam' : 'choreo';
+        persistedPosterAnimMode = next;
+        return next;
+      });
+    } else {
+      setListAnimMode((prev) => {
+        const next = prev === 'karaoke' ? 'story' : 'karaoke';
+        persistedListAnimMode = next;
+        return next;
+      });
+    }
+  }, [fullscreenLayout]);
+  const prevPosterModeRef = useRef(isPosterMode);
+  const idxRef = useRef(-1);
   const clockKey = trackKey || (lyrics && lyrics.key);
   const incomingPos = (position || 0) + (isPlaying && fetchedAt ? Math.max(0, (Date.now() - fetchedAt) / 1000) : 0);
   const positionClock = useRef({ pos: incomingPos, inputPos: position, fetchedAt, at: Date.now(), key: clockKey, isPlaying });
@@ -2722,54 +5742,93 @@ export const LyricsBox = React.memo(function LyricsBox({
   const lyricsViewportHeight = useRef(0);
   const lyricsContentHeightRef = useRef(0);
   const currentScrollYRef = useRef(0);
+  const lastScrollAtRef = useRef(0);
   const hasInitialScrolledRef = useRef(false);
-  const scrollRafRef = useRef(null);
+  const scheduleScrollRafRef = useRef(null);
+  const queuedScrollReqRef = useRef(null);
   const pendingLyricsScroll = useRef(null);
   const userLyricsScroll = useRef(false);
   const lyricsTouchStart = useRef(null);
   const lyricsTouchMoved = useRef(false);
+  const seekHoldUntilRef = useRef(0);
 
-  const cancelSmoothLyricsScroll = useCallback(() => {
-    if (scrollRafRef.current !== null) {
-      cancelAnimationFrame(scrollRafRef.current);
-      scrollRafRef.current = null;
+  const cancelScheduledLyricsScroll = useCallback(() => {
+    if (scheduleScrollRafRef.current !== null) {
+      cancelAnimationFrame(scheduleScrollRafRef.current);
+      scheduleScrollRafRef.current = null;
     }
+    queuedScrollReqRef.current = null;
   }, []);
 
-  useEffect(() => () => cancelSmoothLyricsScroll(), [cancelSmoothLyricsScroll]);
+  useEffect(
+    () => () => {
+      cancelScheduledLyricsScroll();
+    },
+    [cancelScheduledLyricsScroll]
+  );
 
   useEffect(() => {
-    cancelSmoothLyricsScroll();
+    cancelScheduledLyricsScroll();
     lyricsLineOffsets.current = [];
     hasInitialScrolledRef.current = false;
     pendingLyricsScroll.current = null;
     currentScrollYRef.current = 0;
+    lastScrollAtRef.current = 0;
     lyricsContentHeightRef.current = 0;
-  }, [clockKey, cancelSmoothLyricsScroll]);
+    seekHoldUntilRef.current = 0;
+  }, [clockKey, cancelScheduledLyricsScroll]);
 
   useEffect(() => {
-    cancelSmoothLyricsScroll();
+    cancelScheduledLyricsScroll();
     hasInitialScrolledRef.current = false;
     if (!fullscreen) {
       userLyricsScroll.current = false;
-      setShowLyricsSync(false);
+      updateShowLyricsSync(false);
       pendingLyricsScroll.current = null;
+      seekHoldUntilRef.current = 0;
     }
-  }, [fullscreen, cancelSmoothLyricsScroll]);
+  }, [fullscreen, cancelScheduledLyricsScroll, updateShowLyricsSync]);
 
   useEffect(
     () => () => {
       lyricsTouchStart.current = null;
       lyricsTouchMoved.current = false;
-      cancelSmoothLyricsScroll();
+      cancelScheduledLyricsScroll();
     },
-    [cancelSmoothLyricsScroll]
+    [cancelScheduledLyricsScroll]
   );
 
   const clockNow = Date.now();
   const clock = positionClock.current;
+  const seekHoldActive = clock.key === clockKey && clockNow < seekHoldUntilRef.current;
   if (clock.key !== clockKey) {
+    seekHoldUntilRef.current = 0;
     positionClock.current = { pos: incomingPos, inputPos: position, fetchedAt, at: clockNow, key: clockKey, isPlaying };
+  } else if (seekHoldActive) {
+    const expectedPos = clock.pos + (clock.isPlaying ? (clockNow - clock.at) / 1000 : 0);
+    if (clock.isPlaying !== isPlaying) {
+      positionClock.current = {
+        pos: expectedPos,
+        inputPos: position,
+        fetchedAt,
+        at: clockNow,
+        key: clockKey,
+        isPlaying,
+      };
+    } else if (
+      (clock.inputPos !== position || clock.fetchedAt !== fetchedAt) &&
+      Math.abs(incomingPos - expectedPos) <= 1.2
+    ) {
+      seekHoldUntilRef.current = 0;
+      positionClock.current = {
+        pos: incomingPos,
+        inputPos: position,
+        fetchedAt,
+        at: clockNow,
+        key: clockKey,
+        isPlaying,
+      };
+    }
   } else if (clock.isPlaying !== isPlaying) {
     const expectedPos = clock.pos + (clock.isPlaying ? (clockNow - clock.at) / 1000 : 0);
     const diff = incomingPos - expectedPos;
@@ -2800,12 +5859,6 @@ export const LyricsBox = React.memo(function LyricsBox({
     positionClock.current = { pos: correctedPos, inputPos: position, fetchedAt, at: clockNow, key: clockKey, isPlaying };
   }
 
-  useEffect(() => {
-    if (!isPlaying) return undefined;
-    const timer = setInterval(() => setLocalTick((tick) => tick + 1), fullscreen ? 80 : 150);
-    return () => clearInterval(timer);
-  }, [isPlaying, fullscreen]);
-
   const getNowPosMs = useCallback(() => {
     const c = positionClock.current;
     const sec = c.isPlaying ? c.pos + Math.max(0, Date.now() - c.at) / 1000 : c.pos;
@@ -2816,12 +5869,49 @@ export const LyricsBox = React.memo(function LyricsBox({
     ? positionClock.current.pos + Math.max(0, clockNow - positionClock.current.at) / 1000
     : positionClock.current.pos;
 
-  const lines = lyrics && lyrics.status === 'ok' && Array.isArray(lyrics.lines) ? lyrics.lines : [];
-  let idx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].t <= displayPos + 0.05) idx = i;
-    else break;
-  }
+  const lines = useMemo(
+    () => (lyrics && lyrics.status === 'ok' && Array.isArray(lyrics.lines) ? lyrics.lines : []),
+    [lyrics]
+  );
+  const lineSeekableFlags = useMemo(
+    () => lines.map((_, i) => resolveLineSeekTime(lines, i) !== null),
+    [lines]
+  );
+  const songHasTurkish = useMemo(() => {
+    if (!lines.length) return false;
+    for (let i = 0; i < lines.length; i++) {
+      if (TURKISH_UNIQUE_RE.test(String((lines[i] && lines[i].text) || ''))) return true;
+    }
+    return false;
+  }, [lines]);
+  const idx = findActiveLineIdx(lines, displayPos);
+  idxRef.current = idx;
+
+  useEffect(() => {
+    if (!isPlaying || !lines.length) return undefined;
+    let alive = true;
+    let timer = null;
+    const scheduleNext = () => {
+      if (!alive) return;
+      const nowSec = getNowPosMs() / 1000;
+      const cur = findActiveLineIdx(lines, nowSec);
+      if (cur !== idxRef.current) {
+        setLocalTick((tick) => tick + 1);
+        return;
+      }
+      const nextLine = lines[cur + 1];
+      if (!nextLine || typeof nextLine.t !== 'number' || !Number.isFinite(nextLine.t)) {
+        return;
+      }
+      const waitMs = Math.max(16, Math.min(30000, Math.ceil((nextLine.t - 0.05 - nowSec) * 1000) + 8));
+      timer = setTimeout(scheduleNext, waitMs);
+    };
+    scheduleNext();
+    return () => {
+      alive = false;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [isPlaying, lines, idx, position, fetchedAt, clockKey, localTick, getNowPosMs]);
 
   const show = (i) => (i >= 0 && i < lines.length ? lines[i].text || '♪' : ' ');
   const lineAnim = useRef(new Animated.Value(1)).current;
@@ -2894,25 +5984,73 @@ export const LyricsBox = React.memo(function LyricsBox({
     [compactBoxAlign, compactRollY]
   );
 
-  const renderFullscreenActiveLine = (activeFont, activeLineHeight) => (
-    <FullscreenKaraokeLine
-      timings={fullscreenLineTimings}
-      lineIdentity={`${clockKey || ''}-${idx}`}
-      isPlaying={isPlaying}
-      syncPosition={position}
-      syncFetchedAt={fetchedAt}
-      getNowPosMs={getNowPosMs}
-      fontSize={activeFont}
-      lineHeight={activeLineHeight}
-      glassOn={glassOn}
-      isLight={isLight}
-      accentColor={ACCENT}
-      titleColor={C.title}
-      subColor={C.sub}
-    />
-  );
+  const renderFullscreenActiveLine = (activeFont, activeLineHeight) => {
+    if (isStoryMode) {
+      return (
+        <FullscreenStoryLine
+          timings={fullscreenLineTimings}
+          lineIdentity={`${clockKey || ''}-${idx}`}
+          isPlaying={isPlaying}
+          syncPosition={position}
+          syncFetchedAt={fetchedAt}
+          getNowPosMs={getNowPosMs}
+          fontSize={activeFont}
+          lineHeight={activeLineHeight}
+          glassOn={glassOn}
+          isLight={isLight}
+          accentColor={ACCENT}
+          titleColor={C.title}
+          textColor={C.text}
+        />
+      );
+    }
+    return (
+      <FullscreenKaraokeLine
+        timings={fullscreenLineTimings}
+        lineIdentity={`${clockKey || ''}-${idx}`}
+        isPlaying={isPlaying}
+        syncPosition={position}
+        syncFetchedAt={fetchedAt}
+        getNowPosMs={getNowPosMs}
+        fontSize={activeFont}
+        lineHeight={activeLineHeight}
+        glassOn={glassOn}
+        isLight={isLight}
+        accentColor={ACCENT}
+        titleColor={C.title}
+        subColor={C.sub}
+      />
+    );
+  };
 
-  const fsTopPad = Math.max(12, r.insets.top + 6);
+  useLayoutEffect(() => {
+    if (prevOrientationRef.current === r.orientation) return;
+    prevOrientationRef.current = r.orientation;
+    lyricsOffsetsOrientationRef.current = r.orientation;
+    cancelScheduledLyricsScroll();
+    lyricsLineOffsets.current = [];
+    lyricsViewportHeight.current = 0;
+    lyricsContentHeightRef.current = 0;
+    hasInitialScrolledRef.current = false;
+    lastScrollAtRef.current = 0;
+    if (fullscreen && !isPosterMode && !userLyricsScroll.current) {
+      pendingLyricsScroll.current = idxRef.current >= 0 ? idxRef.current : 0;
+    } else {
+      pendingLyricsScroll.current = null;
+    }
+  }, [r.orientation, fullscreen, isPosterMode, cancelScheduledLyricsScroll]);
+
+  const isLand = r.isLandscape;
+  const stageW = r.width;
+  const stageH = r.height;
+  const edgeInsets = r.edgeInsets || getEdgeInsets(r.insets, isLand, !r.isTablet);
+  const effTopInset = edgeInsets.top;
+  const effLeftInset = edgeInsets.left;
+  const effRightInset = edgeInsets.right;
+  const effBottomInset = edgeInsets.bottom;
+  const effRightPad = isLand ? Math.max(0, rightPadding || 0) : 0;
+  const effBottomPad = Math.max(bottomPadding || 0, effBottomInset);
+  const fsTopPad = Math.max(12, effTopInset + 6);
 
   const clampScrollY = useCallback((rawY) => {
     const floored = Math.max(0, rawY);
@@ -2923,353 +6061,646 @@ export const LyricsBox = React.memo(function LyricsBox({
     return floored;
   }, []);
 
-  const startSmoothLyricsScroll = useCallback(
-    (rawTargetY, durationMs = 480) => {
-      cancelSmoothLyricsScroll();
-      const targetY = clampScrollY(rawTargetY);
-      const startY = currentScrollYRef.current;
-      const deltaY = targetY - startY;
-      if (Math.abs(deltaY) < 0.5) {
-        currentScrollYRef.current = targetY;
-        if (lyricsScrollRef.current) {
-          lyricsScrollRef.current.scrollTo({ y: targetY, animated: false });
-        }
-        return;
-      }
-      const dur = Math.max(120, durationMs);
-      const startedAt = Date.now();
-      const step = () => {
-        const elapsed = Date.now() - startedAt;
-        const t = Math.max(0, Math.min(1, elapsed / dur));
-        const eased = 1 - Math.pow(1 - t, 3.2);
-        const nextY = startY + deltaY * eased;
-        currentScrollYRef.current = nextY;
-        if (lyricsScrollRef.current) {
-          lyricsScrollRef.current.scrollTo({ y: nextY, animated: false });
-        }
-        if (t < 1) {
-          scrollRafRef.current = requestAnimationFrame(step);
-        } else {
-          scrollRafRef.current = null;
-        }
-      };
-      scrollRafRef.current = requestAnimationFrame(step);
-    },
-    [cancelSmoothLyricsScroll, clampScrollY]
-  );
-
   const scrollToLyricsLine = useCallback(
-    (lineIndex, animated = true, durationOverride) => {
+    (lineIndex, animated = true) => {
       const targetIndex = Math.max(0, Math.min(lines.length - 1, lineIndex));
       const lineY = lyricsLineOffsets.current[targetIndex];
-      if (!Number.isFinite(lineY)) {
+      if (!Number.isFinite(lineY) || lyricsViewportHeight.current <= 0) {
         pendingLyricsScroll.current = targetIndex;
         return;
       }
       pendingLyricsScroll.current = null;
       const rawTargetY = glassOn
-        ? lineY - (fsTopPad + Math.max(0, (Math.max(120, lyricsViewportHeight.current - fsTopPad - bottomPadding) - 60) / 2))
+        ? lineY - (fsTopPad + Math.max(0, (Math.max(120, lyricsViewportHeight.current - fsTopPad - effBottomPad) - 60) / 2))
         : lineY - Math.max(0, (lyricsViewportHeight.current - 60) / 2);
       const targetY = clampScrollY(rawTargetY);
-      if (!animated) {
-        cancelSmoothLyricsScroll();
-        currentScrollYRef.current = targetY;
-        if (lyricsScrollRef.current) lyricsScrollRef.current.scrollTo({ y: targetY, animated: false });
-        hasInitialScrolledRef.current = true;
+      const shouldAnimate = Boolean(animated && hasInitialScrolledRef.current);
+      if (hasInitialScrolledRef.current && Math.abs(targetY - currentScrollYRef.current) < 2) {
         return;
       }
-      const distance = Math.abs(targetY - currentScrollYRef.current);
-      const dur = typeof durationOverride === 'number' ? durationOverride : distance > 180 ? 560 : 480;
+      currentScrollYRef.current = targetY;
+      lastScrollAtRef.current = Date.now();
       hasInitialScrolledRef.current = true;
-      startSmoothLyricsScroll(targetY, dur);
+      if (lyricsScrollRef.current) {
+        lyricsScrollRef.current.scrollTo({ y: targetY, animated: shouldAnimate });
+      }
     },
-    [lines.length, glassOn, fsTopPad, bottomPadding, clampScrollY, cancelSmoothLyricsScroll, startSmoothLyricsScroll]
+    [lines.length, glassOn, fsTopPad, effBottomPad, clampScrollY]
+  );
+
+  const scheduleLyricsScroll = useCallback(
+    (lineIndex, animated) => {
+      const prev = queuedScrollReqRef.current;
+      const resolvedAnimated =
+        typeof animated === 'boolean'
+          ? prev && prev.lineIndex === lineIndex && prev.animated === true && animated === false
+            ? true
+            : animated
+          : prev && prev.lineIndex === lineIndex && typeof prev.animated === 'boolean'
+            ? prev.animated
+            : undefined;
+      queuedScrollReqRef.current = { lineIndex, animated: resolvedAnimated };
+      if (scheduleScrollRafRef.current !== null) return;
+      scheduleScrollRafRef.current = requestAnimationFrame(() => {
+        scheduleScrollRafRef.current = null;
+        const req = queuedScrollReqRef.current;
+        queuedScrollReqRef.current = null;
+        if (!req) return;
+        const shouldAnimate =
+          typeof req.animated === 'boolean' ? req.animated : hasInitialScrolledRef.current;
+        scrollToLyricsLine(req.lineIndex, shouldAnimate);
+      });
+    },
+    [scrollToLyricsLine]
   );
 
   const syncLyricsToPlayback = useCallback(() => {
     userLyricsScroll.current = false;
-    setShowLyricsSync(false);
-    requestAnimationFrame(() => scrollToLyricsLine(Math.max(0, idx), true, 560));
-  }, [idx, scrollToLyricsLine]);
+    updateShowLyricsSync(false);
+    scheduleLyricsScroll(Math.max(0, idxRef.current), true);
+  }, [scheduleLyricsScroll, updateShowLyricsSync]);
+
+  const seekCtxRef = useRef({ lines, position, fetchedAt, isPlaying, clockKey, onSeekLine, onSeek, hapticsOn });
+  seekCtxRef.current = { lines, position, fetchedAt, isPlaying, clockKey, onSeekLine, onSeek, hapticsOn };
+
+  const handleSeekLine = useCallback(
+    (line, lineIdx) => {
+      if (lyricsTouchMoved.current) return;
+      const ctx = seekCtxRef.current;
+      const targetSec = resolveLineSeekTime(ctx.lines, lineIdx);
+      if (targetSec === null) return;
+      const now = Date.now();
+      positionClock.current = {
+        pos: targetSec,
+        inputPos: ctx.position,
+        fetchedAt: ctx.fetchedAt,
+        at: now,
+        key: ctx.clockKey,
+        isPlaying: ctx.isPlaying,
+      };
+      seekHoldUntilRef.current = now + 2400;
+      userLyricsScroll.current = false;
+      updateShowLyricsSync(false);
+      setLocalTick((tick) => tick + 1);
+      scheduleLyricsScroll(lineIdx, true);
+      if (ctx.hapticsOn) {
+        try {
+          Haptics.selectionAsync().catch(() => {});
+        } catch {}
+      }
+      if (typeof ctx.onSeekLine === 'function') {
+        ctx.onSeekLine(targetSec, line, lineIdx);
+      } else if (typeof ctx.onSeek === 'function') {
+        ctx.onSeek(targetSec);
+      } else {
+        fetchJson(`/seek?pos=${targetSec.toFixed(1)}`, { timeout: 2500 }).catch(() => {});
+      }
+    },
+    [scheduleLyricsScroll, updateShowLyricsSync]
+  );
+
+  const handleLinePressIn = useCallback(() => {
+    lyricsTouchMoved.current = false;
+  }, []);
+
+  const handleInactiveLineLayout = useCallback(
+    (lineIdx, y) => {
+      if (!Number.isFinite(y) || lyricsOffsetsOrientationRef.current !== orientationRef.current) return;
+      lyricsLineOffsets.current[lineIdx] = y;
+      if (
+        lineIdx === pendingLyricsScroll.current &&
+        !userLyricsScroll.current &&
+        lyricsViewportHeight.current > 0
+      ) {
+        scheduleLyricsScroll(lineIdx, false);
+      }
+    },
+    [scheduleLyricsScroll]
+  );
+
+  const handleActiveLineLayout = useCallback(
+    (event) => {
+      const lineIdx = idxRef.current;
+      if (lineIdx < 0) return;
+      const nextY = event.nativeEvent.layout.y;
+      if (!Number.isFinite(nextY) || lyricsOffsetsOrientationRef.current !== orientationRef.current) return;
+      const prevY = lyricsLineOffsets.current[lineIdx];
+      lyricsLineOffsets.current[lineIdx] = nextY;
+      if (userLyricsScroll.current || lyricsViewportHeight.current <= 0) return;
+      if (queuedScrollReqRef.current && queuedScrollReqRef.current.lineIndex === lineIdx) return;
+      const needsInitialSnap = !hasInitialScrolledRef.current;
+      const wasPending = lineIdx === pendingLyricsScroll.current;
+      const deltaY = Number.isFinite(prevY) ? Math.abs(nextY - prevY) : 0;
+      const recentlyScrolled = Date.now() - lastScrollAtRef.current < 260;
+      const movedMeaningfully =
+        hasInitialScrolledRef.current && deltaY > (recentlyScrolled ? 18 : 6);
+      if (needsInitialSnap || wasPending || movedMeaningfully) {
+        scheduleLyricsScroll(lineIdx, false);
+      }
+    },
+    [scheduleLyricsScroll]
+  );
 
   useEffect(() => {
-    if (!fullscreen || userLyricsScroll.current || idx < 0) return;
-    const shouldAnimate = hasInitialScrolledRef.current;
-    requestAnimationFrame(() => scrollToLyricsLine(idx, shouldAnimate));
-  }, [fullscreen, idx, scrollToLyricsLine]);
+    const wasPoster = prevPosterModeRef.current;
+    prevPosterModeRef.current = isPosterMode;
+    if (!fullscreen) return;
+    if (isPosterMode) {
+      cancelScheduledLyricsScroll();
+      userLyricsScroll.current = false;
+      updateShowLyricsSync(false);
+    } else if (wasPoster) {
+      cancelScheduledLyricsScroll();
+      lyricsLineOffsets.current = [];
+      hasInitialScrolledRef.current = false;
+      currentScrollYRef.current = 0;
+      lastScrollAtRef.current = 0;
+      lyricsContentHeightRef.current = 0;
+      userLyricsScroll.current = false;
+      updateShowLyricsSync(false);
+      const targetIdx = idxRef.current >= 0 ? idxRef.current : 0;
+      pendingLyricsScroll.current = targetIdx;
+    }
+  }, [fullscreen, isPosterMode, cancelScheduledLyricsScroll, updateShowLyricsSync]);
+
+  useEffect(() => {
+    if (!fullscreen || isPosterMode || userLyricsScroll.current || idx < 0) return;
+    scheduleLyricsScroll(idx);
+  }, [fullscreen, isPosterMode, idx, scheduleLyricsScroll]);
 
   if (!lines.length) return null;
 
   if (fullscreen) {
-    const activeFont = r.fs(isLandscape ? 27 : 23, 20, 32);
-    const sideFont = r.fs(isLandscape ? 21 : 18.5, 16, 25);
-    const padH = isLandscape ? Math.max(40, r.insets.left + 24, r.insets.right + 24) : Math.max(18, r.insets.left + 12, r.insets.right + 12);
-    const fadeTopColors = isLight
-      ? ['rgba(243,245,248,0.96)', 'rgba(243,245,248,0.68)', 'rgba(243,245,248,0.22)', 'rgba(243,245,248,0)']
-      : ['rgba(13,17,29,0.96)', 'rgba(13,17,29,0.68)', 'rgba(13,17,29,0.22)', 'rgba(13,17,29,0)'];
-    const fadeBottomColors = isLight
-      ? ['rgba(243,245,248,0)', 'rgba(243,245,248,0.28)', 'rgba(243,245,248,0.76)', 'rgba(243,245,248,0.96)']
-      : ['rgba(13,17,29,0)', 'rgba(13,17,29,0.28)', 'rgba(13,17,29,0.76)', 'rgba(13,17,29,0.96)'];
+    const activeFont = r.fs(isLand ? 27 : 23, 20, 32);
+    const sideFont = r.fs(isLand ? 21 : 18.5, 16, 25);
+    const sideLineHeight = Math.round(sideFont * 1.42);
+    const activeLineHeight = Math.round(activeFont * 1.42);
+    const padH = isLand
+      ? Math.max(40, effLeftInset + 24, effRightInset + 24)
+      : Math.max(18, effLeftInset + 12, effRightInset + 12);
+    const padL = effRightPad > 0 ? Math.max(36, effLeftInset + 24) : padH;
+    const padR = effRightPad > 0 ? Math.max(effRightPad, effRightInset + 12) : padH;
+    const bleedL = Math.min(padL, KARAOKE_BLEED_X);
+    const bleedR = Math.min(padR, KARAOKE_BLEED_X);
+    const inactivePadH = Math.min(padL, padR, glassOn ? 12 : 8);
+    const linePressHighlight = glassOn
+      ? isLight
+        ? 'rgba(15,23,42,0.06)'
+        : 'rgba(255,255,255,0.08)'
+      : C.subtle;
+    const bottomFadeH = effRightPad > 0 ? Math.min(54, effBottomPad + 24) : effBottomPad + 48;
+
+    const posterPadLeft = Math.max(16, effLeftInset + 8);
+    const posterPadRight =
+      effRightPad > 0 ? Math.max(effRightPad, effRightInset + 8) : Math.max(16, effRightInset + 8);
+    const posterPadTop = isLand ? 14 : Math.max(54, effTopInset + 46);
+    const posterPadBottom = isLand ? Math.max(14, effBottomPad) : Math.max(16, effBottomPad + 8);
+    const spiderPadLeft = isLand ? Math.max(16, effLeftInset + 10) : Math.max(14, effLeftInset + 10);
+    const spiderPadRight =
+      effRightPad > 0
+        ? Math.max(effRightPad + 18, effRightInset + 18)
+        : Math.max(isLand ? 16 : 14, effRightInset + 10);
+    const spiderPadTop = Math.max(isLand ? 18 : 12, effTopInset + 8) + 48;
+    const spiderPadBottom = isLand
+      ? Math.max(20, effBottomPad + 10)
+      : Math.max(24, effBottomPad + 16);
+    const availW = Math.max(120, stageW - posterPadLeft - posterPadRight);
+    const availH = Math.max(120, stageH - posterPadTop - posterPadBottom);
+    const spiderAvailW = Math.max(140, stageW - spiderPadLeft - spiderPadRight);
+    const spiderAvailH = Math.max(120, stageH - spiderPadTop - spiderPadBottom);
+    const spiderStageMatches =
+      spiderStageSize.orientation === r.orientation &&
+      spiderStageSize.w > 40 &&
+      spiderStageSize.h > 40;
+    const effectiveSpiderW = spiderStageMatches ? spiderStageSize.w : spiderAvailW;
+    const effectiveSpiderH = spiderStageMatches ? spiderStageSize.h : spiderAvailH;
+    const maxPanel = 360;
+    const panelSize = Math.round(Math.max(120, Math.min(availW, availH, maxPanel)));
+    const panelPad = panelSize < 240 ? 18 : panelSize < 300 ? 20 : 24;
+    const showAnimStyleBtn = !isSpiderPoster;
+    const animIconName = isPosterMode
+      ? posterAnimMode === 'curtain'
+        ? 'layers-outline'
+        : posterAnimMode === 'slam'
+          ? 'flash-outline'
+          : 'sparkles'
+      : isStoryMode
+        ? 'sparkles'
+        : 'sparkles-outline';
+    const animA11yLabel = isPosterMode
+      ? posterAnimMode === 'choreo'
+        ? 'Animasyon stilini değiştir: Perde'
+        : posterAnimMode === 'curtain'
+          ? 'Animasyon stilini değiştir: Vurgu'
+          : 'Animasyon stilini değiştir: Koreografi'
+      : isStoryMode
+        ? 'Animasyon stilini değiştir: Karaoke'
+        : 'Animasyon stilini değiştir: Story';
+    const isAnimAccentActive = isPosterMode ? posterAnimMode !== 'choreo' : isStoryMode;
+    const layoutIconName = isPosterMode ? 'list-outline' : 'albums-outline';
+    const layoutA11yLabel = isPosterMode ? 'Görünümü değiştir: Liste' : 'Görünümü değiştir: Poster';
+    const isLayoutAccentActive = isPosterMode;
+    const showSyncBtn = !isPosterMode && showLyricsSync;
+    const showCloseBtn = typeof onClose === 'function';
+
+    const posterInnerContent =
+      idx >= 0 && fullscreenLineTimings.words.length > 0 ? (
+        <FullscreenPosterCard
+          key={`${clockKey || ''}-${idx}`}
+          timings={fullscreenLineTimings}
+          lineIdentity={`${clockKey || ''}-${idx}`}
+          animMode={posterAnimMode}
+          isPlaying={isPlaying}
+          syncPosition={position}
+          syncFetchedAt={fetchedAt}
+          getNowPosMs={getNowPosMs}
+          panelSize={panelSize}
+          panelPad={panelPad}
+          glassOn={glassOn}
+          isLight={isLight}
+          accentColor={ACCENT}
+          songHasTurkish={songHasTurkish}
+        />
+      ) : (
+        <View style={{ width: '100%', alignItems: 'center', justifyContent: 'center' }}>
+          <Text
+            style={{
+              fontSize: 42,
+              fontWeight: '900',
+              color: isLight ? 'rgba(15,23,42,0.34)' : 'rgba(255,255,255,0.34)',
+            }}
+          >
+            ♪
+          </Text>
+        </View>
+      );
 
     return (
       <View
+        collapsable={false}
         style={{
           flex: 1,
           width: '100%',
-          paddingLeft: glassOn ? 0 : padH,
-          paddingRight: glassOn ? 0 : padH,
-          paddingTop: glassOn ? 0 : fsTopPad,
-          paddingBottom: glassOn ? 0 : bottomPadding,
+          paddingLeft: 0,
+          paddingRight: 0,
+          paddingTop: glassOn || isPosterMode ? 0 : fsTopPad,
+          paddingBottom: glassOn || isPosterMode ? 0 : effBottomPad,
           overflow: glassOn ? 'visible' : undefined,
         }}
       >
-        <Pressable
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Tam ekran şarkı sözlerini kapat"
+        <View
+          onStartShouldSetResponder={() => true}
           style={StyleSheet.absoluteFill}
         />
-        <ScrollView
-          ref={lyricsScrollRef}
-          style={{ flex: 1, width: '100%' }}
-          contentContainerStyle={{
-            paddingHorizontal: glassOn ? padH : 0,
-            paddingTop: glassOn ? fsTopPad + 22 : 14,
-            paddingBottom: glassOn ? bottomPadding + 34 : 28,
-          }}
-          showsVerticalScrollIndicator={false}
-          scrollEventThrottle={16}
-          onScroll={(event) => {
-            if (scrollRafRef.current === null) {
-              currentScrollYRef.current = event.nativeEvent.contentOffset.y;
-            }
-          }}
-          onContentSizeChange={(_w, h) => {
-            if (Number.isFinite(h) && h > 0) {
-              lyricsContentHeightRef.current = h;
-            }
-          }}
-          onLayout={(event) => {
-            lyricsViewportHeight.current = event.nativeEvent.layout.height;
-            if (pendingLyricsScroll.current !== null) {
-              const targetIndex = pendingLyricsScroll.current;
-              const shouldAnimate = hasInitialScrolledRef.current;
-              requestAnimationFrame(() => scrollToLyricsLine(targetIndex, shouldAnimate));
-            }
-          }}
-          onScrollBeginDrag={() => {
-            cancelSmoothLyricsScroll();
-            userLyricsScroll.current = true;
-            setShowLyricsSync(true);
-            lyricsTouchMoved.current = true;
-          }}
-          onTouchStart={(event) => {
-            const { pageX, pageY } = event.nativeEvent;
-            lyricsTouchStart.current = { pageX, pageY };
-            lyricsTouchMoved.current = false;
-          }}
-          onTouchMove={(event) => {
-            if (!lyricsTouchStart.current) return;
-            const { pageX, pageY } = event.nativeEvent;
-            if (Math.abs(pageX - lyricsTouchStart.current.pageX) > 10 || Math.abs(pageY - lyricsTouchStart.current.pageY) > 10) {
-              cancelSmoothLyricsScroll();
-              lyricsTouchMoved.current = true;
-              userLyricsScroll.current = true;
-              setShowLyricsSync(true);
-            }
-          }}
-          onTouchEnd={() => {
-            if (lyricsTouchStart.current && !lyricsTouchMoved.current && onClose) onClose();
-            lyricsTouchStart.current = null;
-          }}
-          onTouchCancel={() => {
-            lyricsTouchStart.current = null;
-            lyricsTouchMoved.current = false;
-          }}
-        >
-          {lines.map((line, lineIdx) => {
-            const active = lineIdx === idx;
-            const passed = lineIdx < idx;
-            if (active) {
-              const activeLineHeight = Math.round(activeFont * 1.42);
-              return (
-                <Animated.View
-                  key={`${line.t}-${lineIdx}`}
-                  onLayout={(event) => {
-                    lyricsLineOffsets.current[lineIdx] = event.nativeEvent.layout.y;
-                    if (lineIdx === pendingLyricsScroll.current || !userLyricsScroll.current) {
-                      const shouldAnimate = hasInitialScrolledRef.current;
-                      requestAnimationFrame(() => scrollToLyricsLine(lineIdx, shouldAnimate));
-                    }
-                  }}
-                  style={[
-                    {
-                      flexDirection: 'row',
-                      flexWrap: 'wrap',
-                      alignItems: 'flex-start',
-                      overflow: 'visible',
-                      marginVertical: 9,
-                      width: '100%',
-                    },
-                    glassOn && {
-                      width: undefined,
-                      alignSelf: 'stretch',
-                      overflow: 'visible',
-                      paddingHorizontal: 20,
-                      marginHorizontal: -20,
-                      paddingVertical: 10,
-                      marginVertical: -1,
-                    },
-                    lineTransitionStyle,
-                  ]}
-                >
-                  {renderFullscreenActiveLine(activeFont, activeLineHeight)}
-                </Animated.View>
-              );
-            }
-            return (
-              <Text
-                key={`${line.t}-${lineIdx}`}
-                onLayout={(event) => {
-                  lyricsLineOffsets.current[lineIdx] = event.nativeEvent.layout.y;
-                  if (lineIdx === pendingLyricsScroll.current) {
-                    const shouldAnimate = hasInitialScrolledRef.current;
-                    requestAnimationFrame(() => scrollToLyricsLine(lineIdx, shouldAnimate));
-                  }
-                }}
-                style={[
-                  s.lyricSide,
-                  {
-                    fontSize: sideFont,
-                    lineHeight: Math.round(sideFont * 1.42),
-                    opacity: glassOn ? (passed ? 0.78 : 0.36) : passed ? 0.8 : 0.38,
-                    fontWeight: '500',
-                    marginVertical: 8,
-                    textAlign: 'left',
-                    width: '100%',
-                  },
-                  glassOn && {
-                    width: undefined,
-                    alignSelf: 'stretch',
-                    overflow: 'visible',
-                    paddingHorizontal: 12,
-                    marginHorizontal: -12,
-                    paddingVertical: 10,
-                    marginVertical: -2,
-                    color: isLight ? '#0F172A' : '#FFFFFF',
-                    textShadowColor: isLight ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.32)',
-                    textShadowOffset: { width: 0, height: 0 },
-                    textShadowRadius: 4,
-                  },
-                ]}
-              >
-                {line.text || '♪'}
-              </Text>
-            );
-          })}
-        </ScrollView>
-        {glassOn ? (
-          <>
-            <LinearGradient
-              pointerEvents="none"
-              colors={fadeTopColors}
-              locations={[0, 0.38, 0.74, 1]}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: fsTopPad + 56,
-                zIndex: 1,
-              }}
-            />
-            <LinearGradient
-              pointerEvents="none"
-              colors={fadeBottomColors}
-              locations={[0, 0.28, 0.62, 1]}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              style={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: bottomPadding + 48,
-                zIndex: 1,
-              }}
-            />
-          </>
+        {isSpiderPoster ? (
+          <SpiderHalftoneBackdrop
+            dotColor={isLight ? '#000000' : '#FFFFFF'}
+            dotOpacity={isLight ? (glassOn ? 0.11 : 0.14) : glassOn ? 0.11 : 0.14}
+            cellSize={14}
+            dotRadius={1.8}
+            fallbackWidth={Math.max(0, stageW - effRightPad)}
+            fallbackHeight={stageH}
+            rightClearance={effRightPad}
+            orientation={r.orientation}
+          />
         ) : null}
-        {showLyricsSync &&
-          (glassOn ? (
+        {isPosterMode ? (
+          isSpiderPoster ? (
             <View
-              style={[
-                {
-                  position: 'absolute',
-                  top: Math.max(12, r.insets.top + 8),
-                  right: Math.max(14, r.insets.right + 12),
-                  zIndex: 3,
-                  borderRadius: 999,
-                  backgroundColor: isLight ? 'rgba(255,255,255,0.72)' : 'rgba(20,26,42,0.72)',
-                },
-                isLight
-                  ? {
-                      shadowColor: '#0F172A',
-                      shadowOpacity: 0.12,
-                      shadowRadius: 12,
-                      shadowOffset: { width: 0, height: 4 },
-                      elevation: 5,
-                    }
-                  : GLASS.control.shadow,
-              ]}
+              pointerEvents="none"
+              style={{
+                flex: 1,
+                width: '100%',
+                paddingLeft: spiderPadLeft,
+                paddingRight: spiderPadRight,
+                paddingTop: spiderPadTop,
+                paddingBottom: spiderPadBottom,
+              }}
             >
-              <View style={{ borderRadius: 999, overflow: 'hidden' }}>
-                <LiquidGlassOverlay radius={999} isDark={!isLight} variant="pill" />
-                <Pressable
-                  onPress={syncLyricsToPlayback}
-                  accessibilityRole="button"
-                  accessibilityLabel="Çalan şarkı sözüne eşitle"
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
-                  }}
-                >
-                  <Ionicons name="sync-outline" size={17} color={ACCENT} />
-                  <Text style={{ color: isLight ? '#0F172A' : '#FFFFFF', fontSize: 13, fontWeight: '700', marginLeft: 6 }}>
-                    Eşitle
-                  </Text>
-                </Pressable>
+              <View
+                pointerEvents="none"
+                onLayout={handleSpiderStageLayout}
+                style={{
+                  flex: 1,
+                  width: '100%',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'visible',
+                }}
+              >
+                {idx >= 0 && fullscreenLineTimings.words.length > 0 ? (
+                  <FullscreenSpiderPoster
+                    key={`${clockKey || ''}-${idx}`}
+                    timings={fullscreenLineTimings}
+                    lineIdentity={`${clockKey || ''}-${idx}`}
+                    isPlaying={isPlaying}
+                    syncPosition={position}
+                    syncFetchedAt={fetchedAt}
+                    getNowPosMs={getNowPosMs}
+                    stageWidth={effectiveSpiderW}
+                    stageHeight={effectiveSpiderH}
+                    isLandscape={isLand}
+                    songHasTurkish={songHasTurkish}
+                  />
+                ) : (
+                  <View
+                    style={{
+                      position: 'relative',
+                      alignSelf: 'center',
+                      transform: [{ rotate: '-1.4deg' }],
+                    }}
+                  >
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        StyleSheet.absoluteFill,
+                        {
+                          backgroundColor: '#000000',
+                          borderRadius: 3,
+                          transform: [{ translateX: -6 }, { translateY: 6 }],
+                        },
+                      ]}
+                    />
+                    <View
+                      style={{
+                        minWidth: 74,
+                        minHeight: 60,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: '#FFE600',
+                        borderWidth: 3,
+                        borderColor: '#000000',
+                        borderRadius: 3,
+                        paddingHorizontal: 22,
+                        paddingVertical: 12,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <SpiderHalftoneOverlay
+                        dotColor="#E59A00"
+                        dotOpacity={0.28}
+                        cellSize={8}
+                        dotRadius={1.4}
+                        vignette
+                      />
+                      <Text
+                        style={{
+                          fontSize: 30,
+                          lineHeight: 34,
+                          fontWeight: '900',
+                          fontStyle: 'italic',
+                          textAlign: 'center',
+                          color: '#000000',
+                          paddingRight: 2,
+                        }}
+                      >
+                        ♪
+                      </Text>
+                    </View>
+                  </View>
+                )}
               </View>
             </View>
           ) : (
-            <Pressable
-              onPress={syncLyricsToPlayback}
-              accessibilityRole="button"
-              accessibilityLabel="Çalan şarkı sözüne eşitle"
+            <View
+              pointerEvents="none"
               style={{
-                position: 'absolute',
-                top: Math.max(12, r.insets.top + 8),
-                right: Math.max(14, r.insets.right + 12),
-                zIndex: 3,
-                elevation: 2,
-                flexDirection: 'row',
+                flex: 1,
+                width: '100%',
+                paddingLeft: posterPadLeft,
+                paddingRight: posterPadRight,
+                paddingTop: posterPadTop,
+                paddingBottom: posterPadBottom,
                 alignItems: 'center',
-                paddingHorizontal: 14,
-                paddingVertical: 10,
-                borderRadius: 999,
-                borderWidth: 1,
-                borderColor: C.hairline,
-                backgroundColor: C.card,
+                justifyContent: 'center',
               }}
             >
-              <Ionicons name="sync-outline" size={17} color={ACCENT} />
-              <Text style={{ color: C.text, fontSize: 13, fontWeight: '700', marginLeft: 6 }}>Eşitle</Text>
-            </Pressable>
-          ))}
+              {glassOn ? (
+                <LiquidGlass
+                  variant="card"
+                  radius={28}
+                  isDark={!isLight}
+                  style={[
+                    { width: panelSize, height: panelSize },
+                    isLight
+                      ? {
+                          shadowColor: '#0F172A',
+                          shadowOpacity: 0.14,
+                          shadowRadius: 24,
+                          shadowOffset: { width: 0, height: 10 },
+                          elevation: 10,
+                        }
+                      : GLASS.card.shadow,
+                  ]}
+                  contentStyle={{
+                    padding: panelPad,
+                    justifyContent: 'center',
+                    alignItems: 'flex-start',
+                  }}
+                >
+                  {posterInnerContent}
+                </LiquidGlass>
+              ) : (
+                <View
+                  style={{
+                    width: panelSize,
+                    height: panelSize,
+                    backgroundColor: C.card,
+                    borderWidth: 1,
+                    borderColor: C.hairline,
+                    borderRadius: 24,
+                    padding: panelPad,
+                    justifyContent: 'center',
+                    alignItems: 'flex-start',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {posterInnerContent}
+                </View>
+              )}
+            </View>
+          )
+        ) : (
+          <ScrollView
+            ref={lyricsScrollRef}
+            scrollsToTop={false}
+            style={{ flex: 1, width: '100%' }}
+            contentContainerStyle={{
+              paddingLeft: padL,
+              paddingRight: padR,
+              paddingTop: glassOn ? fsTopPad + 22 : 14,
+              paddingBottom: glassOn ? effBottomPad + (effRightPad > 0 ? 22 : 34) : 28,
+            }}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={64}
+            onScroll={(event) => {
+              currentScrollYRef.current = event.nativeEvent.contentOffset.y;
+            }}
+            onContentSizeChange={(_w, h) => {
+              if (Number.isFinite(h) && h > 0) {
+                lyricsContentHeightRef.current = h;
+              }
+            }}
+            onLayout={(event) => {
+              const nextH = event.nativeEvent.layout.height;
+              if (!Number.isFinite(nextH) || nextH <= 0 || nextH > stageHRef.current + 2) return;
+              const prevH = lyricsViewportHeight.current;
+              const changed = shouldUpdateLayoutSpan(prevH, nextH, 2, 40);
+              if (changed) {
+                lyricsViewportHeight.current = nextH;
+              }
+              if (userLyricsScroll.current) return;
+              if (lyricsOffsetsOrientationRef.current !== orientationRef.current) return;
+              const targetIndex =
+                pendingLyricsScroll.current !== null
+                  ? pendingLyricsScroll.current
+                  : (!hasInitialScrolledRef.current || changed) && idx >= 0
+                    ? idx
+                    : null;
+              if (targetIndex !== null && Number.isFinite(lyricsLineOffsets.current[targetIndex])) {
+                scheduleLyricsScroll(targetIndex, false);
+              }
+            }}
+            onScrollBeginDrag={() => {
+              cancelScheduledLyricsScroll();
+              userLyricsScroll.current = true;
+              updateShowLyricsSync(true);
+              lyricsTouchMoved.current = true;
+            }}
+            onTouchStart={(event) => {
+              const { pageX, pageY } = event.nativeEvent;
+              lyricsTouchStart.current = { pageX, pageY };
+              lyricsTouchMoved.current = false;
+            }}
+            onTouchMove={(event) => {
+              if (!lyricsTouchStart.current) return;
+              const { pageX, pageY } = event.nativeEvent;
+              if (Math.abs(pageX - lyricsTouchStart.current.pageX) > 10 || Math.abs(pageY - lyricsTouchStart.current.pageY) > 10) {
+                cancelScheduledLyricsScroll();
+                lyricsTouchMoved.current = true;
+                userLyricsScroll.current = true;
+                updateShowLyricsSync(true);
+              }
+            }}
+            onTouchEnd={() => {
+              lyricsTouchStart.current = null;
+            }}
+            onTouchCancel={() => {
+              lyricsTouchStart.current = null;
+              lyricsTouchMoved.current = false;
+            }}
+          >
+            {lines.map((line, lineIdx) => {
+              const active = lineIdx === idx;
+              const lineSeekable = Boolean(lineSeekableFlags[lineIdx]);
+
+              if (active) {
+                const lineA11yLabel = `Satıra atla: ${line.text || 'Müzik'}`;
+                return (
+                  <Pressable
+                    key={`${line.t}-${lineIdx}`}
+                    disabled={!lineSeekable}
+                    onPressIn={handleLinePressIn}
+                    onPress={() => handleSeekLine(line, lineIdx)}
+                    accessibilityRole="button"
+                    accessibilityLabel={lineA11yLabel}
+                    onLayout={handleActiveLineLayout}
+                    style={({ pressed }) => [
+                      {
+                        alignSelf: 'stretch',
+                        overflow: 'visible',
+                        borderRadius: glassOn ? 14 : 10,
+                        backgroundColor: pressed && lineSeekable ? linePressHighlight : 'transparent',
+                        paddingLeft: bleedL,
+                        marginLeft: -bleedL,
+                        paddingRight: bleedR,
+                        marginRight: -bleedR,
+                        paddingVertical: glassOn ? 10 : 8,
+                        marginVertical: glassOn ? -1 : 1,
+                      },
+                    ]}
+                  >
+                    <Animated.View
+                      style={[
+                        {
+                          flexDirection: 'row',
+                          flexWrap: 'wrap',
+                          alignItems: 'flex-start',
+                          alignSelf: 'stretch',
+                          overflow: 'visible',
+                          paddingLeft: bleedL,
+                          marginLeft: -bleedL,
+                          paddingRight: bleedR,
+                          marginRight: -bleedR,
+                          paddingVertical: 14,
+                          marginVertical: -14,
+                        },
+                        lineTransitionStyle,
+                      ]}
+                    >
+                      {renderFullscreenActiveLine(activeFont, activeLineHeight)}
+                    </Animated.View>
+                  </Pressable>
+                );
+              }
+
+              return (
+                <FullscreenInactiveLyricLine
+                  key={`${line.t}-${lineIdx}`}
+                  line={line}
+                  lineIdx={lineIdx}
+                  passed={lineIdx < idx}
+                  lineSeekable={lineSeekable}
+                  sideFont={sideFont}
+                  sideLineHeight={sideLineHeight}
+                  glassOn={glassOn}
+                  isLight={isLight}
+                  linePressHighlight={linePressHighlight}
+                  lyricSideStyle={s.lyricSide}
+                  inactivePadH={inactivePadH}
+                  onPressIn={handleLinePressIn}
+                  onSeekLine={handleSeekLine}
+                  onLineLayout={handleInactiveLineLayout}
+                />
+              );
+            })}
+          </ScrollView>
+        )}
+        {glassOn && !isPosterMode ? (
+          <FullscreenLyricsFades
+            isLight={isLight}
+            fsTopPad={fsTopPad}
+            bottomFadeH={bottomFadeH}
+          />
+        ) : null}
+        <FullscreenLyricsControls
+          topOffset={Math.max(isLand ? 18 : 12, effTopInset + 8)}
+          rightOffset={
+            effRightPad > 0
+              ? Math.max(effRightPad, effRightInset + 12)
+              : Math.max(14, effRightInset + 12)
+          }
+          glassOn={glassOn}
+          isLight={isLight}
+          accentColor={ACCENT}
+          cardColor={C.card}
+          hairlineColor={C.hairline}
+          textColor={C.text}
+          titleColor={C.title}
+          showSyncBtn={showSyncBtn}
+          showAnimStyleBtn={showAnimStyleBtn}
+          showCloseBtn={showCloseBtn}
+          animIconName={animIconName}
+          animA11yLabel={animA11yLabel}
+          isAnimAccentActive={isAnimAccentActive}
+          layoutIconName={layoutIconName}
+          layoutA11yLabel={layoutA11yLabel}
+          isLayoutAccentActive={isLayoutAccentActive}
+          onSync={syncLyricsToPlayback}
+          onCycleAnimMode={cycleAnimMode}
+          onToggleLayout={toggleFullscreenLayout}
+          onClose={onClose}
+        />
       </View>
     );
   }
@@ -3456,9 +6887,11 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
   visible, onClose, onRefresh, loading, selectedPlaylist, listData, onPlayTrack,
 }) {
   const { C, ACCENT, shape, classicUi, isLight } = useTheme();
-  const glassOn = Boolean(C.isLiquidGlass);
+  const hasBitmapTexture = Boolean(shape && (shape.pixel || shape.skin));
+  const glassOn = Boolean(C.isLiquidGlass && !hasBitmapTexture);
   const isDark = !isLight;
   const r = useResponsive();
+  const edgeInsets = r.edgeInsets || getEdgeInsets(r.insets, r.isLandscape, !r.isTablet);
   const trackCount = listData.tracks ? listData.tracks.length : 0;
   const keyExtractor = useCallback((item, i) => `${item.uri}_${i}`, []);
   const renderItem = useCallback(
@@ -3481,8 +6914,8 @@ export const SpotifyListModal = React.memo(function SpotifyListModal({
 
   if (!visible) return null;
 
-  const padH = Math.max(12, r.insets.left + 10, r.insets.right + 10);
-  const padV = Math.max(12, r.insets.top + 8, r.insets.bottom + 8);
+  const padH = Math.max(12, edgeInsets.left + 10, edgeInsets.right + 10);
+  const padV = Math.max(12, edgeInsets.top + 8, edgeInsets.bottom + 8);
   const cardRadius = glassOn ? 24 : classicUi ? 20 : Math.min(shape.card, 24);
   const borderCol = glassOn ? (isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)') : classicUi ? C.hairline : C.line;
   const titleColor = glassOn ? (isDark ? '#f8fafc' : '#0f172a') : C.title;
